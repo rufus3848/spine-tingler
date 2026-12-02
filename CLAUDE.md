@@ -33,7 +33,8 @@ All RemoteEvents/BindableEvents are created at runtime by the scripts (nothing t
 `GameStarted`, `FlashlightFlash` (MonsterAI), `SpinetinglerSFX`, `DropItem`,
 `ServerStorage.PlankBreakSound` (TombGenerator), `ReturnToMenu` (SpinetinglerSession).
 Monster state is shared through attributes on the monster model (`State`, `FlashCount`,
-`AttackCount`, `BreakCount`, `Crawl`, `TargetUserId`, `Jumpscare`). Lights tagged
+`AttackCount`, `BreakCount`, `Crawl`, `TargetUserId`, `Jumpscare`). `Room_1` carries a
+`MonsterStart` attribute (centre of the cultist chamber behind it), where the first monster spawns. Lights tagged
 `TombFlicker` are flickered client-side by `TorchFlicker`.
 
 ## Rules

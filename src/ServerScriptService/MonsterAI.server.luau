@@ -10,7 +10,9 @@
 	THE MONSTER:
 	- Uses ServerStorage.MonsterRig (the skinned mesh creature) when it exists,
 	  otherwise the old block-built black creature below.
-	- It appears out of sight behind you, stands still for the GRACE PERIOD,
+	- The first one appears in the cultist chamber behind the spawn room and
+	  has to tear through its planks to get out (START_IN_CULTIST_ROOM).
+	- Later ones appear out of sight behind you, stand still for the GRACE PERIOD,
 	  then stares at you, then hunts the nearest player.
 	- It re-appears every few rooms (random). See the config below.
 	- Sometimes it waits for you in the NEXT room, behind the planks.
@@ -54,7 +56,8 @@ local STARE_ENABLED = true
 local STARE_TIME = 3 -- seconds
 
 -- When it appears
-local FIRST_SPAWN_ROOM = 3 -- first appearance when you reach this room (1 = right as the game starts)
+local FIRST_SPAWN_ROOM = 1 -- first appearance when you reach this room (1 = right as the game starts)
+local START_IN_CULTIST_ROOM = true -- the first one appears in the boarded-up cultist chamber behind the spawn room
 local SPAWN_EVERY_MIN = 2 -- after that it appears again every MIN-MAX rooms (random)
 local SPAWN_EVERY_MAX = 4
 local REPLACE_EXISTING = false -- if one is still alive when the next is due, it is replaced by a fresh one behind you
@@ -1157,6 +1160,15 @@ local function rollInterval()
 end
 
 local nextSpawnRoom = FIRST_SPAWN_ROOM -- the room that triggers the next appearance
+local cultistRoomUsed = not START_IN_CULTIST_ROOM
+
+-- The middle of the summoning circle in the cultist chamber (set by the tomb generator)
+local function cultistSpot()
+	local folder = workspace:FindFirstChild("TombRooms")
+	local room1 = folder and folder:FindFirstChild("Room_1")
+	local spot = room1 and room1:GetAttribute("MonsterStart")
+	return typeof(spot) == "Vector3" and spot or nil
+end
 local respawnAt = nil -- set when the monster got lost and needs replacing
 local nextSpawnCheck = 0
 local startTime = os.clock()
@@ -1220,7 +1232,14 @@ task.spawn(function()
 					nextSpawnRoom = furthest + rollInterval()
 				elseif due or respawnDue then
 					nextSpawnCheck = now + 1
-					local spot, roomIdx = pickSpawnSpot(rooms, furthest)
+					local spot, roomIdx
+					if not cultistRoomUsed then
+						cultistRoomUsed = true
+						spot, roomIdx = cultistSpot(), 1
+					end
+					if not spot then
+						spot, roomIdx = pickSpawnSpot(rooms, furthest)
+					end
 					if spot then
 						if M then
 							dprint("replacing the old monster")
