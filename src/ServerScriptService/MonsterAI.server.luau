@@ -10,7 +10,7 @@
 	THE MONSTER:
 	- Uses ServerStorage.MonsterRig (the skinned mesh creature) when it exists,
 	  otherwise the old block-built black creature below.
-	- The first one appears in the boarded-up Cultist room next to the start and
+	- The first one appears in the cultist chamber behind the spawn room and
 	  has to tear through its planks to get out (START_IN_CULTIST_ROOM).
 	- Later ones appear out of sight behind you, stand still for the GRACE PERIOD,
 	  then stares at you, then hunts the nearest player.
@@ -57,7 +57,7 @@ local STARE_TIME = 3 -- seconds
 
 -- When it appears
 local FIRST_SPAWN_ROOM = 1 -- first appearance when you reach this room (1 = right as the game starts)
-local START_IN_CULTIST_ROOM = true -- the first one appears in the boarded-up Cultist room next to the start
+local START_IN_CULTIST_ROOM = true -- the first one appears in the boarded-up cultist chamber behind the spawn room
 local SPAWN_EVERY_MIN = 2 -- after that it appears again every MIN-MAX rooms (random)
 local SPAWN_EVERY_MAX = 4
 local REPLACE_EXISTING = false -- if one is still alive when the next is due, it is replaced by a fresh one behind you
@@ -452,17 +452,14 @@ local function getRooms()
 	local list = {}
 	for _, room in ipairs(folder:GetChildren()) do
 		local idx = tonumber(string.match(room.Name, "^Room_(%d+)$"))
-		-- set by the tomb generator: the middle of the floor and how far the piece reaches
-		local center, half = room:GetAttribute("Center"), room:GetAttribute("Half")
-		if idx and typeof(center) == "Vector3" and typeof(half) == "Vector3" then
-			-- clear spots on the floor (halfway from the middle to each doorway)
-			local spots = {}
-			for _, s in ipairs(room:GetChildren()) do
-				if s.Name == "SpawnSpot" and s:IsA("BasePart") then
-					table.insert(spots, s.Position - Vector3.new(0, s.Size.Y / 2, 0))
-				end
-			end
-			table.insert(list, { idx = idx, center = center, half = half, spots = spots })
+		local floor = room:FindFirstChild("Floor")
+		if idx and floor and floor:IsA("BasePart") then
+			table.insert(list, {
+				idx = idx,
+				-- the floor is 2 studs thick and centred 1 below the walking surface
+				center = floor.Position + Vector3.new(0, 1, 0),
+				half = floor.Size.X / 2,
+			})
 		end
 	end
 	return list
@@ -471,7 +468,7 @@ end
 local function roomIndexAt(rooms, pos)
 	for _, r in ipairs(rooms) do
 		local off = pos - r.center
-		if math.abs(off.X) <= r.half.X and math.abs(off.Z) <= r.half.Z and off.Y > -8 and off.Y < r.half.Y * 2 + 8 then
+		if math.abs(off.X) <= r.half and math.abs(off.Z) <= r.half and off.Y > -8 and off.Y < 40 then
 			return r.idx
 		end
 	end
@@ -664,8 +661,15 @@ local function spawnMonster(spot, roomIdx)
 end
 
 --// SPAWN LOCATION ----------------------------------------------
--- Each room has a clear spot halfway between its middle and each of its doorways
--- (the "SpawnSpot" parts the tomb generator leaves), so it never appears inside a prop.
+-- Four clear spots per room, on the lines running through the doorways.
+-- (Room props never sit on those lines, so the monster can't spawn inside one.)
+local SPOT_OFFSETS = {}
+for _, d in ipairs({ 18, 28 }) do
+	table.insert(SPOT_OFFSETS, Vector3.new(d, 0, 0))
+	table.insert(SPOT_OFFSETS, Vector3.new(-d, 0, 0))
+	table.insert(SPOT_OFFSETS, Vector3.new(0, 0, d))
+	table.insert(SPOT_OFFSETS, Vector3.new(0, 0, -d))
+end
 
 -- Picks a spot in the current room or any room behind the furthest player,
 -- at least MIN_SPAWN_DISTANCE from everyone, preferring spots nobody can see.
@@ -702,7 +706,8 @@ local function pickSpawnSpot(rooms, furthest)
 				roomOk = r.idx <= furthest
 			end
 			if roomOk then
-				for _, spot in ipairs(r.spots) do
+				for _, off in ipairs(SPOT_OFFSETS) do
+					local spot = r.center + off
 					local nearest, seen = math.huge, false
 					for _, p in ipairs(positions) do
 						nearest = math.min(nearest, (p - spot).Magnitude)
@@ -1157,16 +1162,12 @@ end
 local nextSpawnRoom = FIRST_SPAWN_ROOM -- the room that triggers the next appearance
 local cultistRoomUsed = not START_IN_CULTIST_ROOM
 
--- Inside the boarded-up Cultist room (the tomb generator marks it with "MonsterStart")
+-- The middle of the summoning circle in the cultist chamber (set by the tomb generator)
 local function cultistSpot()
 	local folder = workspace:FindFirstChild("TombRooms")
-	for _, room in ipairs(folder and folder:GetChildren() or {}) do
-		local spot = room:GetAttribute("MonsterStart")
-		if typeof(spot) == "Vector3" then
-			return spot
-		end
-	end
-	return nil
+	local room1 = folder and folder:FindFirstChild("Room_1")
+	local spot = room1 and room1:GetAttribute("MonsterStart")
+	return typeof(spot) == "Vector3" and spot or nil
 end
 local respawnAt = nil -- set when the monster got lost and needs replacing
 local nextSpawnCheck = 0
