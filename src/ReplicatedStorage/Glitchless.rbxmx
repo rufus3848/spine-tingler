@@ -1,0 +1,5718 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4"><Item class="ModuleScript" referent="RBX00000010"><Properties><string name="Name">Glitchless</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless for Roblox: game observability for coding agents (https://glitchless.gg).
+--
+-- Put this module in ReplicatedStorage (by Rojo, Wally or the Creator Store model) and start it from one server Script:
+--
+--   local Glitchless = require(game:GetService("ReplicatedStorage").Glitchless)
+--   Glitchless.init({ service = "my-game", clientToken = "gl_pub_…" })
+--
+-- That measures every player's frames, hitches, errors and connection (the GlitchlessClient LocalScript it ships is
+-- put in StarterPlayerScripts), the server's own frames, players and errors, and sends it all from the server, the
+-- only place Roblox lets a script make HTTP requests (turn on Allow HTTP Requests in Game Settings → Security).
+-- What the game says goes through the same module, from a server Script with the player first, or from a LocalScript
+-- for the player whose device it runs on:
+--
+--   Glitchless.levelStart(player, "desert_loop", { mode = "ranked" })   -- server
+--   Glitchless.track(player, "boost_used", { kind = "nitro" })
+--   Glitchless.server.track("race_started", { racers = 8 })            -- the server's own session
+--   Glitchless.track("settings_opened")                                -- LocalScript
+--
+-- A call made before Glitchless has started (a LocalScript that runs before GlitchlessClient, a server Script that runs
+-- before the one that calls init, a PlayerAdded handler that runs before Glitchless's) waits for it, and is made when
+-- it starts: a client's at the time it was made.
+--
+-- See README.md for every call, SPEC §5e for what goes on the wire, and PRIVACY.md for what is sent about players
+-- (no user ID, name or display name, ever).
+
+local RunService = game:GetService("RunService")
+
+local Glitchless = {}
+
+Glitchless.VERSION = "0.3.0"
+Glitchless.SDK = "glitchless-roblox/0.3.0"
+
+local Json = require(script.Json)
+
+local server: any = nil
+local client: any = nil
+
+-- ───────────────────────────── calls made before Glitchless starts ─────────────────────────────
+--
+-- On a client, the GlitchlessClient LocalScript starts Glitchless, and the game's own LocalScripts may run before it;
+-- on the server, a Script that calls Glitchless may run before the one that calls init, and a game's PlayerAdded
+-- handler before Glitchless's. Such calls are held here and made when Glitchless starts (or, for a player Glitchless
+-- hadn't seen join yet, when it does). Held calls are bounded (128: past that they are dropped, with one warning in
+-- Studio), and only the latest zone, properties (merged by key), gauges and on/off choice of each session are kept.
+-- A client's are made at the time they were made; a server's at the time Glitchless starts, since every session
+-- starts then (and only scripts racing init at boot make them).
+--
+-- Glitchless starts the client from its own GlitchlessClient script, never from the first call a game makes: on
+-- Roblox the connections and threads a call starts belong to the script that made it, and a LocalScript that is
+-- destroyed (one in StarterCharacterScripts, at every respawn) would take Glitchless's frame measuring with it.
+
+local MAX_HELD = 128
+local SERVER = table.freeze({}) -- the target of a call for the server's own session
+type Held = { kind: string?, target: any, ts: number, data: any, run: (Held) -> () }
+local held: { Held } = {}
+local heldDropped = 0
+local heldWarned = false
+
+local function nowMs(): number
+	local ok, t = pcall(function()
+		return workspace:GetServerTimeNow()
+	end)
+	return math.floor((if ok then t else os.time()) * 1000)
+end
+
+local function heldOf(kind: string, target: any): (Held?, number?)
+	for i, h in held do
+		if h.kind == kind and h.target == target then
+			return h, i
+		end
+	end
+	return nil, nil
+end
+
+local function hold(h: Held)
+	if h.kind then
+		local _, i = heldOf(h.kind, h.target)
+		if i then
+			table.remove(held, i) -- the latest goes last, in its place in time
+		end
+	end
+	if #held >= MAX_HELD then
+		heldDropped += 1
+		if heldDropped == 1 and RunService:IsStudio() then
+			warn("[glitchless] more than " .. MAX_HELD .. " calls were made before Glitchless started: the rest are dropped")
+		end
+		return
+	end
+	table.insert(held, h)
+	if not heldWarned and RunService:IsStudio() then
+		heldWarned = true
+		task.delay(30, function()
+			if not server and not client and #held > 0 then
+				warn("[glitchless] " .. #held .. " calls are waiting for Glitchless to start: call Glitchless.init({ service = ..., clientToken = ... }) from a server Script")
+			end
+		end)
+	end
+end
+
+-- Makes the held calls for `target` (a player Glitchless has just seen join), or all of them (nil: it just started).
+local function release(target: any?)
+	if #held == 0 then
+		return
+	end
+	local now, keep = {}, {}
+	for _, h in held do
+		table.insert(if target == nil or h.target == target then now else keep, h)
+	end
+	held = keep
+	for _, h in now do
+		if client then
+			client.at = h.ts
+		end
+		local ok, err = pcall(h.run, h)
+		if client then
+			client.at = nil
+		end
+		if not ok and RunService:IsStudio() then
+			warn("[glitchless] a call made before Glitchless started failed: " .. tostring(err))
+		end
+	end
+end
+
+-- Drops the held calls of a player who left before Glitchless saw them join.
+local function forget(target: any)
+	local keep = {}
+	for _, h in held do
+		if h.target ~= target then
+			table.insert(keep, h)
+		end
+	end
+	held = keep
+end
+
+-- Holds a call made with `args` (the player first on the server) to be made again by `again`. `kind` keeps only the
+-- latest of its kind for the session ("zone", "enabled", "group:<kind>"); "props" and "ctx" merge into the one held.
+local function holdCall(target: any, kind: string?, again: (...any) -> ...any, args: any)
+	hold({
+		kind = kind,
+		target = target,
+		ts = nowMs(),
+		data = nil,
+		run = function()
+			again(table.unpack(args, 1, args.n))
+		end,
+	})
+end
+
+local function holdMerged(target: any, kind: string, values: any, again: (any) -> ())
+	local h = heldOf(kind, target)
+	local merged = if h then h.data else {}
+	if type(values) == "table" then
+		for k, v in values do
+			merged[k] = v
+		end
+	end
+	hold({ kind = kind, target = target, ts = nowMs(), data = merged, run = function(self)
+		again(self.data)
+	end })
+end
+
+-- Whether a call made now is to be held, and for which session: on the server before init (the player first, or
+-- SERVER), and for a player Glitchless hasn't seen join yet; on a client before it starts (target nil).
+local function holding(player: any): (boolean, any)
+	if server then
+		return server:awaiting(player), player
+	elseif client then
+		return false, nil
+	end
+	return true, if RunService:IsServer() then player else nil
+end
+
+-- Starts Glitchless. On the server, `options` needs `service` (the game's name in Glitchless) and `clientToken`; see
+-- README.md for the rest. On a client (a LocalScript) it takes none, and the shipped GlitchlessClient script calls it
+-- for you. A second call does nothing. Calls made before it are made now.
+function Glitchless.init(options: any?)
+	if RunService:IsServer() then
+		if not server then
+			server = require(script.Server).start(script, options :: any)
+			server.onPlayer = release
+			server.onPlayerGone = forget
+			release(nil)
+		end
+	elseif not client then
+		client = require(script.Client).start(script, options)
+		release(nil)
+	end
+	return Glitchless
+end
+
+-- A call for a player's session: on the server the player comes first; on a client there's no player argument.
+-- `kind`: only the latest call of this kind waits for Glitchless to start (see holdCall).
+local function call(name: string, fn: (any, any, ...any) -> ...any, kind: string?): (...any) -> ...any
+	local f
+	f = function(...)
+		if server then
+			local args = table.pack(...)
+			local s = server:sessionOf(args[1])
+			if not s then
+				if server:awaiting(args[1]) then
+					holdCall(args[1], kind, f, args)
+				end
+				return nil
+			end
+			return fn(server, s, table.unpack(args, 2, args.n))
+		elseif client then
+			return fn(client, nil, ...)
+		end
+		holdCall(if RunService:IsServer() then (...) else nil, kind, f, table.pack(...))
+		return nil
+	end
+	return f
+end
+
+-- ───────────────────────────── levels, deaths and events ─────────────────────────────
+
+-- A level, stage, race or round begins: every event after it carries it. `attrs` say what the attempt is.
+Glitchless.levelStart = call("levelStart", function(impl, s, level, attrs)
+	if s then
+		local l = (require(script.Words) :: any).name(level)
+		if l then
+			s:levelStart(l, attrs)
+			impl:changed(s.player)
+		end
+	else
+		impl:levelStart(level, attrs)
+	end
+end)
+
+-- The level was beaten: { durationS = seconds, score = n } (both optional).
+Glitchless.levelComplete = call("levelComplete", function(impl, s, level, info)
+	if s then
+		s:levelComplete(level, info)
+	else
+		impl:levelComplete(level, info)
+	end
+end)
+
+-- The player lost the level: { cause = "fell" }.
+Glitchless.levelFail = call("levelFail", function(impl, s, level, info)
+	if s then
+		s:levelFail(level, info)
+	else
+		impl:levelFail(level, info)
+	end
+end)
+
+-- The player left the level before it ended (back to the lobby, a restart). Never a fail.
+Glitchless.levelAbandon = call("levelAbandon", function(impl, s, level)
+	if s then
+		s:levelAbandon(level)
+	else
+		impl:levelAbandon(level)
+	end
+end)
+
+-- The player died: { cause = "lava" }. On the server, deaths of the character's Humanoid are sent by themselves
+-- (`deaths = false` turns that off); the first call to death from a server script turns them off, as the game then
+-- reports its own, with their causes.
+Glitchless.death = call("death", function(impl, s, info)
+	if s then
+		impl.gameDeaths = true
+		impl:death(impl.entries[s.player], if type(info) == "table" then info else {})
+	else
+		impl:death(info)
+	end
+end)
+
+-- Any event of the game's own: Glitchless.track(player, "boost_used", { kind = "nitro", lap = 2 }).
+Glitchless.track = call("track", function(impl, s, name, attrs)
+	if s then
+		s:track(name, attrs)
+	else
+		impl:track(name, attrs)
+	end
+end)
+
+-- A stream of events (coins, hits, kills), added up and sent once a window: Glitchless.count(player, "coin", { source = "track" }, 5).
+Glitchless.count = call("count", function(impl, s, name, what, n)
+	if s then
+		s:count(name, what, n)
+	else
+		impl:count(name, what, n)
+	end
+end)
+
+-- What holds for the session in the game's words (a mode, a car class, a rank tier): { car_class = "s" }.
+-- Glitchless.clearProperty removes one.
+local setProperties = call("setProperties", function(impl, s, props)
+	if s then
+		s:setProperties(props)
+	else
+		impl:setProperties(props)
+	end
+end)
+
+local clearProperty = call("clearProperty", function(impl, s, key)
+	if s then
+		s:setProperties({}, nil, { key })
+	else
+		impl:clearProperty(key)
+	end
+end)
+
+-- Before Glitchless starts, properties wait merged: each key's latest value, Json.null for one cleared.
+local function heldProps(target: any, values: any)
+	holdMerged(target, "props", values, function(merged)
+		if target == nil then
+			setProperties(merged)
+		else
+			setProperties(target, merged)
+		end
+	end)
+end
+
+function Glitchless.setProperties(...)
+	local args = table.pack(...)
+	local wait, target = holding(args[1])
+	if wait then
+		heldProps(target, if target == nil then args[1] else args[2])
+		return
+	end
+	setProperties(...)
+end
+
+function Glitchless.clearProperty(...)
+	local args = table.pack(...)
+	local wait, target = holding(args[1])
+	if wait then
+		local key = if target == nil then args[1] else args[2]
+		if type(key) == "string" then
+			heldProps(target, { [key] = Json.null })
+		end
+		return
+	end
+	clearProperty(...)
+end
+
+-- Where the player is in an open world (a region, a room); nil clears it.
+Glitchless.setZone = call("setZone", function(impl, s, zone)
+	if s then
+		s:setZone(zone)
+		impl:changed(s.player)
+	else
+		impl:setZone(zone)
+	end
+end, "zone")
+
+-- An error the game caught itself, with attributes.
+local reportError = call("error", function(impl, s, err, attrs, stack)
+	if s then
+		impl:reportError(s, "manual", tostring(err), stack, attrs, nil)
+	else
+		impl:error(err, attrs, stack)
+	end
+end)
+
+-- The stack is read where the game called, so an error that waited for Glitchless to start keeps its own.
+function Glitchless.error(...)
+	local args = table.pack(...)
+	local stack = debug.traceback("", 2)
+	if RunService:IsServer() then
+		reportError(args[1], args[2], args[3], stack)
+	else
+		reportError(args[1], args[2], stack)
+	end
+end
+
+-- ───────────────────────────── groups (server) ─────────────────────────────
+
+-- The match, party or run the player's next events belong to. Match and party IDs come from the game's server and
+-- are sent hashed; Glitchless.setGroup(player, "run") makes a run ID and returns it. Until the game sets a match of
+-- its own, a server's players and the server share one: the server itself (serverAsMatch).
+function Glitchless.setGroup(player: Player, kind: string, id: string?, attrs: { [string]: any }?): string?
+	if not RunService:IsServer() then
+		warn("[glitchless] setGroup is the server's call: a match is set where it is made")
+		return nil
+	end
+	local wait, target = holding(player)
+	if wait then
+		-- made when Glitchless starts; a run's ID is made then too, so none is returned now
+		holdCall(target, "group:" .. tostring(kind), Glitchless.setGroup, table.pack(player, kind, id, attrs))
+		return nil
+	end
+	local s = server:sessionOf(player)
+	if not s then
+		return nil
+	end
+	local sent
+	if id == nil and kind ~= "run" then
+		server:endGroup(s, kind)
+	else
+		sent = server:setGroup(s, kind, id, attrs)
+	end
+	server:changed(player)
+	return sent
+end
+
+-- Ends a group: the match, party or run is over for this player.
+function Glitchless.endGroup(player: Player, kind: string)
+	if not RunService:IsServer() then
+		return
+	end
+	local wait, target = holding(player)
+	if wait then
+		holdCall(target, "group:" .. tostring(kind), Glitchless.endGroup, table.pack(player, kind))
+		return
+	end
+	local s = server:sessionOf(player)
+	if s then
+		server:endGroup(s, kind)
+		server:changed(player)
+	end
+end
+
+-- ───────────────────────────── the client's gauges ─────────────────────────────
+
+-- Numbers to watch on the player's device (enemies alive, particles), attached to each frame window and hitch, where a
+-- number that only climbs reads as a leak. A LocalScript's call.
+function Glitchless.setContext(gauges: { [string]: number })
+	if not server and not client then
+		holdMerged(if RunService:IsServer() then SERVER else nil, "ctx", gauges, Glitchless.setContext)
+		return
+	end
+	if client then
+		client:setContext(gauges)
+	elseif server then
+		-- on the server: gauges of the server's own windows
+		for k, v in gauges do
+			if type(k) == "string" and type(v) == "number" then
+				server.ticks:gauge(k, v)
+			end
+		end
+	end
+end
+
+-- ───────────────────────────── the player's off switch ─────────────────────────────
+
+-- The player's "share performance data" setting (SPEC §4d): false stops measuring and sending for them at once and
+-- drops what was waiting; true starts a new session. The choice is kept in the game's DataStore (key "u<UserId>"
+-- in the "Glitchless" store) and read when they next join. From a LocalScript: Glitchless.setEnabled(on); from the
+-- server: Glitchless.setEnabled(player, on).
+function Glitchless.setEnabled(a: any, b: any?)
+	local wait, target = holding(a)
+	if wait then
+		local on = if RunService:IsServer() then b == true else a == true
+		hold({ kind = "enabled", target = target, ts = nowMs(), data = on, run = function()
+			if target == nil then
+				Glitchless.setEnabled(on)
+			else
+				Glitchless.setEnabled(target, on)
+			end
+		end })
+		return
+	end
+	if server then
+		local entry = server:entryOf(a)
+		if entry then
+			if b then
+				server:turnOn(entry)
+			else
+				server:turnOff(entry, true)
+			end
+		end
+	elseif client then
+		client:setEnabled(a == true)
+	end
+end
+
+-- Whether Glitchless is on for the player. Before it has started (or seen the player join), whether a call made now
+-- will be kept for it: true, unless setEnabled(false) was called meanwhile.
+function Glitchless.isEnabled(player: Player?): boolean
+	local wait, target = holding(player)
+	if wait then
+		if RunService:IsServer() and not (typeof(player) == "Instance" and (player :: any):IsA("Player")) then
+			return false
+		end
+		local h = heldOf("enabled", target)
+		return if h then h.data == true else true
+	end
+	if server then
+		local entry = server:entryOf(player)
+		return entry ~= nil and entry.on and entry.session ~= nil
+	elseif client then
+		return client:isEnabled()
+	end
+	return false
+end
+
+-- ───────────────────────────── the server's own session ─────────────────────────────
+
+-- The server's own events: its level (the map it runs), its match, its errors, the game's events about the server.
+Glitchless.server = {}
+
+local function serverCall(name: string, fn: (any, any, ...any) -> ...any, kind: string?): (...any) -> ...any
+	local f
+	f = function(...)
+		if not server then
+			if not RunService:IsServer() then
+				warn("[glitchless] Glitchless.server." .. name .. " is for server scripts")
+			elseif kind == "props" then
+				holdMerged(SERVER, "props", (...), function(merged)
+					f(merged)
+				end)
+			else
+				holdCall(SERVER, kind, f, table.pack(...))
+			end
+			return nil
+		end
+		return fn(server, server.serverSession, ...)
+	end
+	return f
+end
+
+Glitchless.server.levelStart = serverCall("levelStart", function(_, s, level, attrs)
+	local l = (require(script.Words) :: any).name(level)
+	if l then
+		s:levelStart(l, attrs)
+	end
+end)
+Glitchless.server.levelComplete = serverCall("levelComplete", function(_, s, level, info)
+	s:levelComplete(level, info)
+end)
+Glitchless.server.levelFail = serverCall("levelFail", function(_, s, level, info)
+	s:levelFail(level, info)
+end)
+Glitchless.server.track = serverCall("track", function(_, s, name, attrs)
+	s:track(name, attrs)
+end)
+Glitchless.server.count = serverCall("count", function(_, s, name, what, n)
+	s:count(name, what, n)
+end)
+Glitchless.server.setProperties = serverCall("setProperties", function(_, s, props)
+	s:setProperties(props)
+end, "props")
+Glitchless.server.setZone = serverCall("setZone", function(_, s, zone)
+	s:setZone(zone)
+end, "zone")
+Glitchless.server.setGroup = serverCall("setGroup", function(impl, s, kind, id, attrs)
+	if id == nil and kind ~= "run" then
+		impl:endGroup(s, kind)
+		return nil
+	end
+	return impl:setGroup(s, kind, id, attrs)
+end)
+Glitchless.server.endGroup = serverCall("endGroup", function(impl, s, kind)
+	impl:endGroup(s, kind)
+end)
+local serverError = serverCall("error", function(impl, s, err, attrs, stack)
+	impl:reportError(s, "manual", tostring(err), stack, attrs, nil)
+end)
+
+function Glitchless.server.error(err: any, attrs: any?)
+	serverError(err, attrs, debug.traceback("", 2))
+end
+
+-- ───────────────────────────── the map ─────────────────────────────
+
+-- A top-down picture of the place for heatmaps (SPEC §5e `map`), drawn by the server: one ray straight down per
+-- pixel, coloured by what it hits, with dark lines where the height jumps. From a server Script, after the place is
+-- built:
+--   task.spawn(Glitchless.captureMap, { zone = "hall", area = workspace.Zones.Hall })
+--   task.spawn(Glitchless.captureMap)                  -- the whole place
+-- Options: `level` or `zone` (the map is that level's or zone's; neither: the whole place), `area` (a part, model or
+-- folder whose parts bound it: a zone's volume), `bounds` ({ min = { x, z }, max = { x, z } } in studs, instead of
+-- an area), `top` (rays start here: below a roof), `size` (pixels on the longer side, 256; 512 at most), `exclude`
+-- (instances left out; players' characters always are). It takes a few seconds, at most 3 ms of each frame, and
+-- returns { axis = "xz", bounds, size, image, top, bottom }. Started, it sends the map (once per version is enough:
+-- a board uses the latest); in Studio's Edit mode (the command bar, or an agent over Studio's MCP server), it only
+-- draws it and prints its bounds.
+function Glitchless.captureMap(options: any?): any
+	local opts = if type(options) == "table" then options else {}
+	if RunService:IsRunning() and not RunService:IsServer() then
+		warn("[glitchless] captureMap is the server's call: the server has the whole place")
+		return nil
+	end
+	if not RunService:IsRunning() then
+		local map, why = require(script.Map).capture(opts)
+		if not map then
+			warn("[glitchless] the map wasn't drawn: " .. tostring(why))
+			return nil
+		end
+		print(string.format("[glitchless] map drawn (not sent: Glitchless isn't running): %d×%d px, %s", map.size[1], map.size[2], game:GetService("HttpService"):JSONEncode({ axis = map.axis, bounds = map.bounds })))
+		return map
+	end
+	-- a script that runs before init: wait for it (a minute at most)
+	local deadline = os.clock() + 60
+	while not server and os.clock() < deadline do
+		task.wait(0.5)
+	end
+	if not server then
+		warn("[glitchless] captureMap waited a minute for Glitchless.init: the map isn't sent")
+		return nil
+	end
+	return (server:captureMap(opts))
+end
+
+-- The place's extent on the x and z axes in studs, or an area's (a part, model or folder: a zone's volume), with the
+-- heights its parts reach: { min = { x, z }, max = { x, z }, top, bottom }. Printed as JSON too, for an agent to read
+-- in Studio's Output when it takes the top-down picture itself (README: "A map from Studio"). Works anywhere, started
+-- or not, Edit mode included.
+function Glitchless.mapBounds(area: Instance?, exclude: { Instance }?): any
+	local b = require(script.Map).bounds(area, exclude)
+	if not b then
+		warn("[glitchless] no parts to bound" .. (if area then " in " .. area:GetFullName() else ""))
+		return nil
+	end
+	print("[glitchless] map bounds" .. (if area then " of " .. area:GetFullName() else "") .. ": " .. game:GetService("HttpService"):JSONEncode({ axis = "xz", bounds = { min = b.min, max = b.max }, top = b.top, bottom = b.bottom }))
+	return b
+end
+
+-- Sends what is waiting now, within the request budget (the server sends every 15 s by itself, and everything as
+-- it closes).
+function Glitchless.flush()
+	if server then
+		server:closeWindows()
+		for _, entry in server.entries do
+			if entry.session then
+				server:flushSession(entry.session, false)
+			end
+		end
+		server:flushSession(server.serverSession, true)
+	elseif client then
+		client:closeWindow()
+	end
+end
+
+return Glitchless
+]]></ProtectedString></Properties><Item class="ModuleScript" referent="RBX00000001"><Properties><string name="Name">Client</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless on a player's Roblox client (SPEC §5e): it measures what only the device can see and hands it to the
+-- server, which sends it (a client can't make HTTP requests on Roblox).
+--   - frames: each frame's time from one PreRender to the next, with what the Stats service says the frame cost
+--     (render CPU and GPU time, physics, draw calls, triangles, instances) and ContentProvider's asset queue, into a
+--     frame window every 5 s with its hitches (Frames.luau);
+--   - the network: the round trip to the server (Player:GetNetworkPing) and the data in and out, once a second;
+--   - errors from the game's LocalScripts (ScriptContext.Error), scrubbed of players' names here and again on the
+--     server;
+--   - the kind of device, in Roblox's own words (Computer, Phone, Tablet, Console, VR: Roblox doesn't tell a script
+--     the OS), on a console which one from its controller (Xbox, PlayStation), its screen and graphics quality;
+--   - the game's calls from LocalScripts (track, count, levels, deaths, properties, zones), passed on as they are;
+--     calls made before the client started wait in init.luau and are made here when it starts, each at its own time.
+-- Everything goes to the server over the module's RemoteEvent, once a window (or within a second of an error). While
+-- the window isn't focused (alt-tabbed, a phone in the background) no frames are measured.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ScriptContext = game:GetService("ScriptContext")
+local Stats = game:GetService("Stats")
+local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
+
+local Json = require(script.Parent.Json)
+local Words = require(script.Parent.Words)
+local Errors = require(script.Parent.Errors)
+local Frames = require(script.Parent.Frames)
+local Session = require(script.Parent.Session)
+
+local Client = {}
+Client.__index = Client
+
+local MAX_BUFFER = 256
+
+local function nowMs(): number
+	return math.floor(workspace:GetServerTimeNow() * 1000)
+end
+
+-- Roblox's own words for the kind of device, from what input it has and its screen (Roblox doesn't tell scripts the
+-- OS). A phone and a tablet are touch with no keyboard, told apart by the screen's shorter side.
+function Client.platform(): string
+	local ok, vr = pcall(function()
+		return game:GetService("VRService").VREnabled
+	end)
+	if ok and vr then
+		return "VR"
+	end
+	local tenFoot = false
+	pcall(function()
+		tenFoot = GuiService:IsTenFootInterface()
+	end)
+	if tenFoot then
+		return "Console"
+	end
+	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+		local camera = workspace.CurrentCamera
+		local size = camera and camera.ViewportSize
+		if size and math.min(size.X, size.Y) >= 600 then
+			return "Tablet"
+		end
+		return "Phone"
+	end
+	return "Computer"
+end
+
+local function quality(): any
+	local ok, level = pcall(function()
+		return UserSettings():GetService("UserGameSettings").SavedQualityLevel
+	end)
+	if not ok or typeof(level) ~= "EnumItem" then
+		return nil
+	end
+	if level.Name == "Automatic" then
+		return "auto"
+	end
+	return level.Value
+end
+
+local function screen(): { number }?
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return nil
+	end
+	local s = camera.ViewportSize
+	return { math.floor(s.X + 0.5), math.floor(s.Y + 0.5) }
+end
+
+function Client.start(module: Instance, options: any)
+	local opts = if type(options) == "table" then options else {}
+	local self = setmetatable({
+		module = module,
+		debug = if opts.debug ~= nil then opts.debug else RunService:IsStudio(),
+		windowS = opts.windowSeconds or 5,
+		warned = {},
+		on = true,
+		focused = true,
+		skipNext = true,
+		remote = nil :: RemoteEvent?,
+		buffer = {} :: { any },
+		lastFrameAt = nil :: number?,
+		lastWindowAt = os.clock(),
+		lastNetAt = 0,
+		sendSoonAt = nil :: number?,
+		loadSent = false,
+		at = nil :: number?, -- while a call made before the client started is made again: when it was made
+		chosen = nil :: boolean?, -- setEnabled before the RemoteEvent was found: told to the server once it is
+		awaitingGamepad = false, -- a console said hello before its controller was connected (Client.hello)
+		connections = {} :: { RBXScriptConnection },
+	}, Client)
+	self.warn = function(key: string, message: string)
+		if self.warned[key] then
+			return
+		end
+		self.warned[key] = true
+		if self.debug then
+			warn("[glitchless] " .. message)
+		end
+	end
+	self.frames = Frames.new(nowMs)
+	-- The client's counters add up here, and go as one counts event a window.
+	self.counter = Session.new({
+		role = "client",
+		service = "",
+		now = nowMs,
+		sessionId = "",
+		sessionType = "user",
+		hashGroupIds = false,
+		positions = false,
+		warn = self.warn,
+	})
+	self:connect()
+	task.spawn(function()
+		local remote = module:WaitForChild("GlitchlessRemote", 60)
+		if not remote then
+			self.warn("remote", "Glitchless isn't running on the server: call Glitchless.init({ service = ..., clientToken = ... }) from a server Script")
+			remote = module:WaitForChild("GlitchlessRemote")
+		end
+		self.remote = remote :: RemoteEvent
+		table.insert(self.connections, (remote :: RemoteEvent).OnClientEvent:Connect(function(message)
+			self:onServer(message)
+		end))
+		-- The camera has no size for the first frames (1×1 in Studio), and the screen tells a phone from a tablet.
+		local deadline = os.clock() + 5
+		while os.clock() < deadline do
+			local s = screen()
+			if s and s[1] > 1 and s[2] > 1 then
+				break
+			end
+			task.wait(0.1)
+		end
+		self:hello()
+		if self.chosen ~= nil then
+			-- the player's choice, made before the RemoteEvent was found
+			pcall(function()
+				(self.remote :: RemoteEvent):FireServer({ op = "enabled", on = self.chosen })
+			end)
+		end
+		self:send()
+	end)
+	return self
+end
+
+export type Client = typeof(Client.start(...))
+
+-- Which console a Console is, read from its controller: Roblox gives scripts no way to tell (on purpose), but its
+-- button-prompt API names the buttons of the gamepad last connected (ButtonA is "ButtonCross" on a PlayStation
+-- controller), and a console's controller is its own. Only once a gamepad is connected, since before that the API
+-- answers with its default names, Xbox's. Nil when it can't tell.
+function Client.console(): string?
+	local connected = false
+	pcall(function()
+		connected = #UserInputService:GetConnectedGamepads() > 0
+	end)
+	if not connected then
+		return nil
+	end
+	local ok, name = pcall(function()
+		return UserInputService:GetStringForKeyCode(Enum.KeyCode.ButtonA)
+	end)
+	if not ok then
+		return nil
+	end
+	if name == "ButtonCross" then
+		return "PlayStation"
+	elseif name == "ButtonA" then
+		return "Xbox"
+	end
+	return nil
+end
+
+function Client.hello(self: Client)
+	local os = Client.platform()
+	local console = if os == "Console" then Client.console() else nil
+	local device = {
+		os = os,
+		console = console,
+		browser_version = version(),
+		screen = screen(),
+		quality = quality(),
+		touch = UserInputService.TouchEnabled,
+		keyboard = UserInputService.KeyboardEnabled,
+		gamepad = UserInputService.GamepadEnabled,
+	}
+	pcall(function()
+		(self.remote :: RemoteEvent):FireServer({ op = "hello", v = 1, device = device })
+	end)
+	-- A console whose controller wasn't connected yet says hello again once it is (before the session's first batch,
+	-- its session_start says which console; after it, the session stays a Console).
+	if os == "Console" and not console and not self.awaitingGamepad then
+		self.awaitingGamepad = true
+		pcall(function()
+			local connection
+			connection = UserInputService.GamepadConnected:Connect(function()
+				connection:Disconnect()
+				self.awaitingGamepad = false
+				self:hello()
+			end)
+			table.insert(self.connections, connection)
+		end)
+	end
+end
+
+function Client.onServer(self: Client, message: any)
+	if type(message) ~= "table" then
+		return
+	end
+	if message.op == "state" then
+		local on = message.on == true
+		if on ~= self.on then
+			self.on = on
+			self.buffer = {}
+			self.frames = Frames.new(nowMs)
+			self.skipNext = true
+		end
+	elseif message.op == "ctx" then
+		-- the server changed the level, zone or a group: a window never spans two
+		self:closeWindow()
+	end
+end
+
+-- ───────────────────────────── measuring ─────────────────────────────
+
+function Client.connect(self: Client)
+	local c = self.connections
+	local frameSignal = (RunService :: any).PreRender or RunService.RenderStepped
+	table.insert(c, frameSignal:Connect(function()
+		local ok, err = pcall(self.onFrame, self)
+		if not ok then
+			self.warn("frame", "Glitchless couldn't measure a frame: " .. tostring(err))
+		end
+	end))
+	table.insert(c, UserInputService.WindowFocusReleased:Connect(function()
+		self.focused = false
+	end))
+	table.insert(c, UserInputService.WindowFocused:Connect(function()
+		self.focused = true
+		self.skipNext = true -- the frame after coming back spans the time away
+	end))
+	table.insert(c, ScriptContext.Error:Connect(function(message, stack)
+		pcall(self.onError, self, "script", tostring(message), tostring(stack), nil)
+	end))
+end
+
+-- A Stats time, in milliseconds. Stats reports them in seconds (Studio 0.746: FrameTime 0.066, RenderCPUFrameTime
+-- 0.0011, HeartbeatTime 0.0001).
+function Client.statMs(self: Client, key: string): number?
+	local ok, v = pcall(function()
+		return (Stats :: any)[key]
+	end)
+	if not ok or type(v) ~= "number" or v ~= v then
+		return nil
+	end
+	return v * 1000
+end
+
+local function stat(key: string): number?
+	local ok, v = pcall(function()
+		return (Stats :: any)[key]
+	end)
+	return if ok and type(v) == "number" then v else nil
+end
+
+function Client.onFrame(self: Client)
+	local t = os.clock()
+	local last = self.lastFrameAt
+	self.lastFrameAt = t
+	if not self.on then
+		return
+	end
+	if last and self.focused and not self.skipNext then
+		local dt = (t - last) * 1000
+		local draw = stat("SceneDrawcallCount")
+		local cost = {
+			render_ms = self:statMs("RenderCPUFrameTime"),
+			gpu_ms = self:statMs("RenderGPUFrameTime"),
+			physics_ms = self:statMs("PhysicsStepTime"),
+			draw_calls = if draw then draw + (stat("ShadowsDrawcallCount") or 0) + (stat("UI2DDrawcallCount") or 0) + (stat("UI3DDrawcallCount") or 0) else nil,
+			triangles = stat("SceneTriangleCount"),
+			instances = stat("InstanceCount"),
+			assets = nil :: number?,
+		}
+		pcall(function()
+			cost.assets = game:GetService("ContentProvider").RequestQueueSize
+		end)
+		self.frames:frame(dt, cost)
+		if not self.loadSent and game:IsLoaded() then
+			self.loadSent = true
+			self:queue({ type = "load", ts = nowMs() })
+		end
+	end
+	self.skipNext = false
+	if t - self.lastNetAt >= 1 then
+		self.lastNetAt = t
+		self:sampleNet()
+	end
+	if t - self.lastWindowAt >= self.windowS then
+		self:closeWindow()
+	elseif self.sendSoonAt and t >= self.sendSoonAt then
+		self:send()
+	end
+end
+
+function Client.sampleNet(self: Client)
+	local player = Players.LocalPlayer
+	if not player then
+		return
+	end
+	local ok, ping = pcall(function()
+		return player:GetNetworkPing()
+	end)
+	local kIn, kOut = stat("DataReceiveKbps"), stat("DataSendKbps")
+	self.frames:netSample(
+		if ok and type(ping) == "number" then ping * 1000 else nil,
+		if kIn then kIn * 8 else nil, -- Stats says kilobytes a second; the wire, kilobits
+		if kOut then kOut * 8 else nil
+	)
+end
+
+function Client.closeWindow(self: Client)
+	self.lastWindowAt = os.clock()
+	if not self.on then
+		return
+	end
+	local heap = gcinfo() / 1024
+	local memory
+	pcall(function()
+		memory = Stats:GetTotalMemoryUsageMb()
+	end)
+	local fw, hitches = self.frames:close({
+		heap_mb = math.floor(heap * 10 + 0.5) / 10,
+		memory_mb = if memory then math.floor(memory * 10 + 0.5) / 10 else nil,
+		instances = stat("InstanceCount"),
+		primitives = stat("PrimitivesCount"),
+		screen = screen(),
+		quality = quality(),
+	})
+	if fw then
+		self:queue(fw)
+	end
+	for _, h in hitches do
+		self:queue(h)
+	end
+	self.counter:closeWindow()
+	for _, e in self.counter.queue do
+		if e.type == "counts" then
+			self:queue(e)
+		end
+	end
+	self.counter.queue = {}
+	self:send()
+end
+
+function Client.queue(self: Client, e: any)
+	if not self.on then
+		return
+	end
+	e.ts = e.ts or self.at or nowMs()
+	if #self.buffer >= MAX_BUFFER then
+		table.remove(self.buffer, 1)
+	end
+	table.insert(self.buffer, e)
+end
+
+-- What waits goes to the server, 64 events a message (the server takes no more).
+function Client.send(self: Client)
+	self.sendSoonAt = nil
+	local remote = self.remote
+	if not remote or not self.on or #self.buffer == 0 then
+		return
+	end
+	local events = self.buffer
+	self.buffer = {}
+	for i = 1, #events, 64 do
+		local part = table.move(events, i, math.min(i + 63, #events), 1, {})
+		pcall(function()
+			remote:FireServer({ op = "events", events = part })
+		end)
+	end
+end
+
+function Client.soon(self: Client)
+	if not self.sendSoonAt then
+		self.sendSoonAt = os.clock() + 1
+	end
+end
+
+-- ───────────────────────────── errors ─────────────────────────────
+
+function Client.names(): { string }
+	local out = {}
+	for _, p in Players:GetPlayers() do
+		table.insert(out, p.Name)
+		table.insert(out, p.DisplayName)
+		table.insert(out, tostring(p.UserId))
+	end
+	table.sort(out, function(a, b)
+		return #a > #b
+	end)
+	return out
+end
+
+function Client.onError(self: Client, kind: string, message: string, stack: string?, attrs: any)
+	if not self.on then
+		return
+	end
+	local names = Client.names()
+	local m = Words.scrub(message, names)
+	local s = if stack then Words.scrub(stack, names) else nil
+	if Errors.read(m, s).own then
+		return
+	end
+	self:queue({ type = "error", kind = kind, message = Words.cut(m, 2000), stack = if s then Words.cut(s, 4000) else nil, attrs = attrs })
+	self:soon()
+end
+
+-- ───────────────────────────── the game's calls ─────────────────────────────
+
+function Client.call(self: Client, e: any)
+	self:queue(e)
+end
+
+function Client.track(self: Client, name: any, attrs: any)
+	local n = Words.name(name)
+	if n then
+		self:call({ type = "custom", name = n, attrs = Words.attrs(attrs) })
+	end
+end
+
+function Client.count(self: Client, name: any, what: any, n: any)
+	if self.on then
+		self.counter:count(name, what, n, self.at)
+	end
+end
+
+function Client.levelStart(self: Client, level: any, attrs: any)
+	local l = Words.name(level)
+	if not l then
+		return
+	end
+	self:closeWindow() -- the window before the level is the level before's
+	self:call({ type = "level_start", level = l, attrs = Words.attrs(attrs) })
+end
+
+function Client.levelComplete(self: Client, level: any, info: any)
+	info = if type(info) == "table" then info else {}
+	self:call({ type = "level_complete", level = Words.name(level), duration_s = tonumber(info.durationS), score = tonumber(info.score) })
+end
+
+function Client.levelFail(self: Client, level: any, info: any)
+	info = if type(info) == "table" then info else {}
+	self:call({ type = "level_fail", level = Words.name(level), cause = Words.name(info.cause) })
+end
+
+function Client.levelAbandon(self: Client, level: any)
+	self:call({ type = "level_abandon", level = Words.name(level) })
+end
+
+function Client.death(self: Client, info: any)
+	info = if type(info) == "table" then info else {}
+	self:call({ type = "death", cause = Words.name(info.cause) })
+end
+
+function Client.setProperties(self: Client, props: any)
+	if type(props) ~= "table" then
+		return
+	end
+	local keep, remove = {}, {}
+	for k, v in props do
+		if type(k) == "string" then
+			if v == Json.null then
+				table.insert(remove, k)
+			else
+				keep[k] = v
+			end
+		end
+	end
+	self:call({ type = "props", props = keep, remove = remove })
+end
+
+function Client.clearProperty(self: Client, key: string)
+	self:call({ type = "props", props = {}, remove = { key } })
+end
+
+function Client.setZone(self: Client, zone: any)
+	self:closeWindow()
+	self:call({ type = "zone", zone = if type(zone) == "string" then zone else nil })
+end
+
+function Client.setContext(self: Client, gauges: any)
+	if type(gauges) ~= "table" then
+		return
+	end
+	for k, v in gauges do
+		if type(k) == "string" and type(v) == "number" and v == v then
+			self.frames:gauge(k, v)
+		end
+	end
+end
+
+function Client.error(self: Client, err: any, attrs: any, stack: string?)
+	self:onError("manual", tostring(err), stack or debug.traceback("", 2), Words.attrs(attrs))
+end
+
+function Client.setEnabled(self: Client, on: boolean)
+	if self.remote then
+		pcall(function()
+			(self.remote :: RemoteEvent):FireServer({ op = "enabled", on = on == true })
+		end)
+	else
+		self.chosen = on == true
+	end
+	if not on then
+		self.on = false
+		self.buffer = {}
+	end
+end
+
+function Client.isEnabled(self: Client): boolean
+	return self.on
+end
+
+return Client
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000002"><Properties><string name="Name">Errors</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: what an error report is made of (SPEC §2 error): the message and stack Roblox gives, read into the
+-- fields every Glitchless SDK sends (`source`, `line`, `fn`), and the fingerprint that groups occurrences into one
+-- issue, the same as packages/sdk/src/fingerprint.js computes it (roblox/test/errors.test.luau checks the two agree).
+--
+-- Roblox writes an error as "<script path>:<line>: <message>" (ScriptContext.Error's message, and error() at level 1),
+-- and a stack in one of three ways, depending on where it came from:
+--   ServerScriptService.Race, line 12 - function onTouched       (ScriptContext.Error)
+--   Script 'ServerScriptService.Race', Line 12 - function onTouched
+--   ServerScriptService.Race:12 function onTouched                (debug.traceback)
+-- The message keeps no path or line, so an error grouped by fingerprint stays one issue when its line moves, and `fn`
+-- is the script's name and the function (`Race.onTouched`, `Race` for the script's top level), as Unity's is the class
+-- and the method. Paths name players' scripts and characters by the player's name, so callers scrub them first
+-- (Words.scrub) and pass the scrubbed text in.
+
+local Words = require(script.Parent.Words)
+
+local Errors = {}
+
+-- ───────────────────────────── the fingerprint ─────────────────────────────
+
+-- A string's UTF-16 code units, as JavaScript sees the string (its length, slice and charCodeAt work in them).
+local function utf16(s: string): { number }
+	local units = {}
+	local ok = pcall(function()
+		for _, cp in utf8.codes(s) do
+			if cp >= 0x10000 then
+				local v = cp - 0x10000
+				table.insert(units, 0xD800 + bit32.rshift(v, 10))
+				table.insert(units, 0xDC00 + bit32.band(v, 0x3FF))
+			else
+				table.insert(units, cp)
+			end
+		end
+	end)
+	if not ok then
+		-- Not UTF-8: bytes, as a browser would read them as Latin-1.
+		units = {}
+		for i = 1, #s do
+			table.insert(units, string.byte(s, i))
+		end
+	end
+	return units
+end
+
+local function fromUtf16(units: { number }): string
+	local out = {}
+	local i = 1
+	while i <= #units do
+		local u = units[i]
+		local nxt = units[i + 1]
+		if u >= 0xD800 and u <= 0xDBFF and nxt and nxt >= 0xDC00 and nxt <= 0xDFFF then
+			table.insert(out, utf8.char(0x10000 + (u - 0xD800) * 0x400 + (nxt - 0xDC00)))
+			i += 2
+		else
+			-- A lone surrogate (a cut emoji): written as U+FFFD, as a UTF-8 encoder would.
+			table.insert(out, utf8.char(if u >= 0xD800 and u <= 0xDFFF then 0xFFFD else u))
+			i += 1
+		end
+	end
+	return table.concat(out)
+end
+
+-- The message as the fingerprint reads it, as UTF-16 units: no "Uncaught ", runs of 3+ digits as N, hex as X, cut to
+-- 200 units.
+local function normalizedUnits(message: string): { number }
+	local s = string.gsub(message, "^Uncaught%s+", "")
+	s = string.gsub(s, "%d%d%d+", "N")
+	s = string.gsub(s, "0[xX]%x+", "X")
+	local units = utf16(s)
+	if #units > 200 then
+		units = table.move(units, 1, 200, 1, table.create(200))
+	end
+	return units
+end
+
+function Errors.normalize(message: string): string
+	return fromUtf16(normalizedUnits(message))
+end
+
+-- 32-bit FNV-1a over UTF-16 units: Math.imul(h, 0x01000193), written so no product needs more than 53 bits.
+local function fnv(units: { number }): string
+	local h = 0x811C9DC5
+	for _, u in units do
+		h = bit32.bxor(h, u)
+		h = (h * 0x193 + (h % 256) * 0x1000000) % 4294967296
+	end
+	return string.format("%08x", h)
+end
+
+local function concatUnits(...: { number }): { number }
+	local out = {}
+	for _, part in { ... } do
+		table.move(part, 1, #part, #out + 1, out)
+	end
+	return out
+end
+
+function Errors.fingerprint(kind: string, message: string, fn: string?): string
+	local bar = { 124 }
+	return fnv(concatUnits(utf16(kind), bar, normalizedUnits(message), bar, utf16(fn or "")))
+end
+
+-- ───────────────────────────── reading Roblox's text ─────────────────────────────
+
+export type Frame = { source: string, line: number?, fn: string? }
+
+-- One line of a stack, or nil when it isn't a frame.
+function Errors.frame(line: string): Frame?
+	line = Words.trim(line)
+	local source, n, rest = string.match(line, "^Script '(.-)', Line (%d+)(.*)$")
+	if not source then
+		source, n, rest = string.match(line, "^(.-), line (%d+)(.*)$")
+	end
+	if not source then
+		source, n, rest = string.match(line, "^(.-):(%d+)(.*)$")
+	end
+	if not source or source == "" then
+		return nil
+	end
+	local fn = string.match(rest or "", "function%s+([^%s]+)")
+	return { source = source, line = tonumber(n), fn = fn }
+end
+
+-- Whether a script path is inside the Glitchless module (a segment named Glitchless).
+function Errors.isOwn(source: string): boolean
+	return string.find("." .. source .. ".", "%.Glitchless%.") ~= nil
+end
+
+-- The last segment of a script path: its name.
+local function scriptName(source: string): string
+	return string.match(source, "([^%.]+)$") or source
+end
+
+export type Report = {
+	message: string,
+	stack: string,
+	source: string?,
+	line: number?,
+	fn: string,
+	own: boolean,
+}
+
+-- An error's message and stack (already scrubbed) read into the fields an error event sends. `own` is true for an
+-- error raised inside the SDK itself, which is never sent.
+function Errors.read(message: string, stack: string?): Report
+	local text = message
+	local source, line
+	local s, n, rest = string.match(message, "^([^\n]-):(%d+): (.*)$")
+	if s and not string.find(s, " ") then
+		source, line, text = s, tonumber(n), rest
+	end
+	local top: Frame? = nil
+	for raw in string.gmatch((stack or "") .. "\n", "([^\n]*)\n") do
+		local f = Errors.frame(raw)
+		if f and not Errors.isOwn(f.source) then
+			top = f
+			break
+		end
+	end
+	if top and not source then
+		source, line = top.source, top.line
+	end
+	local fn = ""
+	if top then
+		fn = scriptName(top.source) .. (if top.fn then "." .. top.fn else "")
+	elseif source then
+		fn = scriptName(source)
+	end
+	return {
+		message = Words.cut(text, 1000),
+		stack = Words.cut(stack or "", 4000),
+		source = source,
+		line = line,
+		fn = fn,
+		own = source ~= nil and Errors.isOwn(source),
+	}
+end
+
+return Errors
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000003"><Properties><string name="Name">Frames</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: a player's frames, measured on their device (SPEC §2 frame_window, hitch; §5e).
+--
+-- The client calls `frame` once a frame with the frame's time and what Roblox's Stats service said about it, and
+-- `close` every window (5 s, or when the level, zone or a group changes). A window is a frame_window event: the
+-- frame times as a sketch the server merges, percentiles, slow and janky frames, and averages of what Stats reports
+-- (render and GPU time, physics, draw calls, triangles). A hitch is one frame over 50 ms and twice what this device
+-- usually takes, with the likely causes from what that frame measured:
+--   asset_load    ContentProvider still had assets to load (a mesh, texture or sound streaming in)
+--   object_spawn  500+ instances appeared in the frame (a model cloned or a map loaded at once)
+--   physics       the physics step took 40% of the frame
+--   render        the render CPU or GPU time took 40% of the frame
+--   script        none of those, and render, GPU and physics together are under max(16 ms, 40% of the frame): the
+--                 time went to Luau (the game's scripts) or the engine's other main-thread work
+--   frozen        over 700 ms
+-- Pure Luau; roblox/test/frames.test.luau drives it.
+
+local Json = require(script.Parent.Json)
+local Sketch = require(script.Parent.Sketch)
+
+local Frames = {}
+Frames.__index = Frames
+
+local HITCH_MS = 50 -- one frame over 50 ms is a stutter a player sees
+local JANK_MS = 33.4 -- two missed 60 Hz frames
+local FROZEN_MS = 700 -- Android vitals' "frozen frame"
+local GAP_MS = 5000 -- a frame this long is a pause (a breakpoint, a laptop lid), not a frame
+local MAX_HITCHES_PER_WINDOW = 3 -- frame_window.hitches still counts every one
+local SPAWN_BURST = 500
+local RING = 240
+local RATES = { 30, 60, 75, 90, 100, 120, 144, 165, 240 }
+local NET_MIN_GAP_MS = 900
+
+export type Cost = {
+	render_ms: number?,
+	gpu_ms: number?,
+	physics_ms: number?,
+	draw_calls: number?,
+	triangles: number?,
+	instances: number?,
+	assets: number?,
+}
+
+local function round(v: number?, d: number): number?
+	if v == nil or v ~= v then
+		return nil
+	end
+	return Sketch.round(v, d)
+end
+
+function Frames.new(now: () -> number)
+	local self = setmetatable({
+		now = now,
+		hz = 60,
+		budgetMs = 1000 / 60,
+		rateFrames = {} :: { number },
+		ring = table.create(RING, 0),
+		ringIdx = 0,
+		ringCount = 0,
+		recentMedian = 16.7,
+		frameId = 0,
+		pendingLong = nil :: any,
+		throttled = false,
+		lastInstances = nil :: number?,
+		ctx = {} :: { [string]: number },
+		win = nil :: any,
+		net = nil :: any,
+		connected = false,
+		lastRtt = nil :: number?,
+		lastNetAt = -math.huge,
+		pending = {} :: { any }, -- hitches waiting for the window to close
+		firstFrameAt = nil :: number?,
+	}, Frames)
+	self.win = self:newWindow()
+	return self
+end
+
+export type Frames = typeof(Frames.new(...))
+
+function Frames.newWindow(self: Frames)
+	return {
+		startedAt = self.now(),
+		frames = 0,
+		sketch = Sketch.new(),
+		max = 0,
+		slow = 0,
+		jank = 0,
+		hitches = 0,
+		frozen = 0,
+		sums = {} :: { [string]: number },
+		counts = {} :: { [string]: number },
+		drawMax = nil :: number?,
+		ctx = {} :: { [string]: number },
+	}
+end
+
+local function median(xs: { number }): number
+	local s = table.clone(xs)
+	table.sort(s)
+	return s[math.floor(#s / 2) + 1] or 16.7
+end
+
+local function quantile(xs: { number }, q: number): number
+	local s = table.clone(xs)
+	table.sort(s)
+	return s[math.clamp(math.floor(q * #s) + 1, 1, #s)]
+end
+
+-- The screen's rate (60 Hz, or the 120/144/240 a player's frame-rate cap allows) sets the frame budget. A frame can
+-- take longer than the screen's interval but never less, so the fast frames tell the rate: a first guess after 30
+-- frames, the answer at 120, then a look every 480 frames that only ever goes faster.
+function Frames.setBudget(self: Frames, typicalDt: number, onlyFaster: boolean)
+	local rate = 1000 / typicalDt
+	local best = 60
+	for _, r in RATES do
+		if math.abs(r - rate) < math.abs(best - rate) then
+			best = r
+		end
+	end
+	if onlyFaster and best <= self.hz then
+		return
+	end
+	self.hz = best
+	self.budgetMs = 1000 / best
+end
+
+-- A frame took `dt` ms; `cost` is what Stats said about it (each field in ms or a count, nil when unread).
+function Frames.frame(self: Frames, dt: number, cost: Cost?)
+	local c: Cost = cost or {}
+	if dt >= GAP_MS then
+		self.pendingLong = nil
+	elseif dt > FROZEN_MS then
+		-- One long frame is a freeze; a run of them is a throttled game (in the background, a phone saving power),
+		-- which no player sees.
+		if self.pendingLong or self.throttled then
+			self.pendingLong = nil
+			self.throttled = true
+		else
+			self.pendingLong = { dt = dt, cost = c }
+		end
+	else
+		if self.pendingLong then
+			self:onFrame(self.pendingLong.dt, self.pendingLong.cost)
+		end
+		self.pendingLong = nil
+		self.throttled = false
+		self:onFrame(dt, c)
+	end
+	if dt > 3.5 and dt < 100 then
+		table.insert(self.rateFrames, dt)
+		local n = #self.rateFrames
+		if n == 30 or n == 120 or n == 600 then
+			self:setBudget(quantile(self.rateFrames, 0.2), n == 600)
+		end
+		if n >= 600 then
+			self.rateFrames = table.move(self.rateFrames, 481, n, 1, {})
+		end
+	end
+end
+
+local AVERAGED = { "render_ms", "gpu_ms", "physics_ms", "draw_calls", "triangles" }
+
+function Frames.onFrame(self: Frames, dt: number, c: Cost)
+	local w = self.win
+	self.frameId += 1
+	w.frames += 1
+	w.sketch:add(dt)
+	w.max = math.max(w.max, dt)
+	if dt > self.budgetMs * 1.5 then
+		w.slow += 1
+	end
+	if dt > JANK_MS then
+		w.jank += 1
+	end
+	if dt > FROZEN_MS then
+		w.frozen += 1
+	end
+	for _, k in AVERAGED do
+		local v = (c :: any)[k]
+		if type(v) == "number" and v == v then
+			w.sums[k] = (w.sums[k] or 0) + v
+			w.counts[k] = (w.counts[k] or 0) + 1
+		end
+	end
+	if c.draw_calls then
+		w.drawMax = math.max(w.drawMax or 0, c.draw_calls)
+	end
+	local added = 0
+	if c.instances then
+		if self.lastInstances then
+			added = c.instances - self.lastInstances
+		end
+		self.lastInstances = c.instances
+		w.ctx.instances = math.max(w.ctx.instances or 0, c.instances)
+	end
+	self.ringIdx = self.ringIdx % RING + 1
+	self.ring[self.ringIdx] = dt
+	self.ringCount = math.min(self.ringCount + 1, RING)
+	if not self.firstFrameAt then
+		self.firstFrameAt = self.now()
+	end
+	if self.frameId % 16 == 0 and self.ringCount >= 30 then
+		local last = {}
+		for i = 0, math.min(60, self.ringCount) - 1 do
+			table.insert(last, self.ring[(self.ringIdx - i - 1) % RING + 1])
+		end
+		self.recentMedian = median(last)
+	end
+	-- A hitch is a stutter: over 50 ms and well above what this device usually does. A device that is slow all the
+	-- time shows in the percentiles instead.
+	if dt > HITCH_MS and dt > 2 * self.recentMedian then
+		w.hitches += 1
+		local causes = Frames.causes(dt, c, added)
+		local ctx = table.clone(self.ctx)
+		if c.instances then
+			ctx.instances = c.instances
+		end
+		table.insert(self.pending, {
+			type = "hitch",
+			ts = self.now(),
+			duration_ms = round(dt, 1),
+			frozen = dt > FROZEN_MS,
+			causes = causes,
+			render_ms = round(c.render_ms, 1),
+			gpu_ms = round(c.gpu_ms, 1),
+			physics_ms = round(c.physics_ms, 1),
+			draw_calls = c.draw_calls,
+			triangles = c.triangles,
+			instances_added = if added > 0 then added else 0,
+			assets_queued = c.assets,
+			ctx = ctx,
+			loaf = Json.array({}),
+		})
+	end
+end
+
+-- Likely causes of one long frame, from what that frame measured.
+function Frames.causes(dt: number, c: Cost, added: number): { string }
+	local out = Json.array({})
+	local share = math.max(16, dt * 0.4)
+	if (c.assets or 0) > 0 then
+		table.insert(out, "asset_load")
+	end
+	if added >= SPAWN_BURST then
+		table.insert(out, "object_spawn")
+	end
+	if (c.physics_ms or 0) >= share then
+		table.insert(out, "physics")
+	end
+	if (c.render_ms or 0) >= share or (c.gpu_ms or 0) >= share then
+		table.insert(out, "render")
+	end
+	if #out == 0 and c.render_ms ~= nil and (c.render_ms or 0) + (c.gpu_ms or 0) + (c.physics_ms or 0) < share then
+		table.insert(out, "script")
+	end
+	if dt > FROZEN_MS then
+		table.insert(out, "frozen")
+	end
+	return out
+end
+
+-- A game gauge (setContext): the highest value in the window goes in its ctx, the last in hitches'.
+function Frames.gauge(self: Frames, key: string, v: number)
+	self.ctx[key] = v
+	self.win.ctx[key] = math.max(self.win.ctx[key] or v, v)
+end
+
+-- ───────────────────────────── the network ─────────────────────────────
+
+-- The player's round trip to the server (Player:GetNetworkPing), and what Stats says goes in and out, once a second.
+function Frames.netSample(self: Frames, rttMs: number?, inKbps: number?, outKbps: number?)
+	local t = self.now()
+	if t - self.lastNetAt < NET_MIN_GAP_MS then
+		return
+	end
+	self.lastNetAt = t
+	self.connected = true
+	local n = self.net
+	if not n then
+		n = { rtt = Sketch.new(0.05), samples = 0, max = 0, jitter = 0, jitterN = 0, inSum = 0, outSum = 0, kbpsN = 0 }
+		self.net = n
+	end
+	if rttMs and rttMs == rttMs and rttMs >= 0 then
+		n.rtt:add(rttMs)
+		n.samples += 1
+		n.max = math.max(n.max, rttMs)
+		if self.lastRtt then
+			n.jitter += math.abs(rttMs - self.lastRtt)
+			n.jitterN += 1
+		end
+		self.lastRtt = rttMs
+	end
+	if inKbps and outKbps then
+		n.inSum += inKbps
+		n.outSum += outKbps
+		n.kbpsN += 1
+	end
+end
+
+function Frames.netJson(self: Frames): any
+	if not self.connected then
+		return nil
+	end
+	local n = self.net
+	self.net = nil
+	if not n then
+		-- connected through a window with no sample (a level start closed it within the second)
+		return { samples = 0, transport = "roblox", host = false }
+	end
+	return {
+		rtt = n.rtt:json(),
+		rtt_p50 = round(n.rtt:quantile(0.5), 1),
+		rtt_p95 = round(n.rtt:quantile(0.95), 1),
+		rtt_max = round(if n.samples > 0 then n.max else nil, 1),
+		jitter_ms = if n.jitterN > 0 then round(n.jitter / n.jitterN, 1) else nil,
+		in_kbps = if n.kbpsN > 0 then round(n.inSum / n.kbpsN, 1) else nil,
+		out_kbps = if n.kbpsN > 0 then round(n.outSum / n.kbpsN, 1) else nil,
+		samples = n.samples,
+		transport = "roblox",
+		host = false,
+	}
+end
+
+-- ───────────────────────────── the window ─────────────────────────────
+
+-- Closes the window. Returns the frame_window (nil when it had no frames) and its hitches, the longest 3. `extra`
+-- adds fields read when the window closes (memory, instances, the screen).
+function Frames.close(self: Frames, extra: { [string]: any }?): (any, { any })
+	local w = self.win
+	local t = self.now()
+	self.win = self:newWindow()
+	local net = self:netJson()
+	local hitches = self.pending
+	self.pending = {}
+	table.sort(hitches, function(a, b)
+		return a.duration_ms > b.duration_ms
+	end)
+	while #hitches > MAX_HITCHES_PER_WINDOW do
+		table.remove(hitches)
+	end
+	if w.frames == 0 then
+		-- no frames (a window closed as it began): its gauges carry into the next one
+		for k, v in w.ctx do
+			self.win.ctx[k] = math.max(self.win.ctx[k] or v, v)
+		end
+		return nil, hitches
+	end
+	local secs = math.max((t - w.startedAt) / 1000, 0.001)
+	local s = w.sketch
+	local function avg(k: string, d: number): number?
+		local n = w.counts[k]
+		return if n and n > 0 then round(w.sums[k] / n, d) else nil
+	end
+	local fw: { [string]: any } = {
+		type = "frame_window",
+		ts = w.startedAt,
+		duration_s = round(secs, 2),
+		frames = w.frames,
+		fps = round(w.frames / secs, 1),
+		hz = self.hz,
+		budget_ms = round(self.budgetMs, 2),
+		ft = s:json(),
+		ft_p50 = round(s:quantile(0.5), 2),
+		ft_p95 = round(s:quantile(0.95), 2),
+		ft_p99 = round(s:quantile(0.99), 2),
+		ft_max = round(w.max, 1),
+		slow = w.slow,
+		jank = w.jank,
+		hitches = w.hitches,
+		frozen = w.frozen,
+		render_ms = avg("render_ms", 2),
+		gpu_ms = avg("gpu_ms", 2),
+		physics_ms = avg("physics_ms", 2),
+		draw_calls = avg("draw_calls", 0),
+		draw_calls_max = w.drawMax,
+		triangles = avg("triangles", 0),
+		ctx = w.ctx,
+		net = net,
+	}
+	for k, v in extra or {} do
+		fw[k] = v
+	end
+	return fw, hitches
+end
+
+return Frames
+]]></ProtectedString></Properties></Item><Item class="LocalScript" referent="RBX00000004"><Properties><string name="Name">GlitchlessClient</string><bool name="Disabled">false</bool><ProtectedString name="Source"><![CDATA[-- Glitchless: starts measuring on each player's device. Glitchless.init on the server puts a copy of this LocalScript
+-- in StarterPlayerScripts, with a "Module" ObjectValue that points back at the Glitchless module; here, inside the
+-- module, it doesn't run (LocalScripts don't run in ReplicatedStorage). With `client = false` in init's options, a
+-- game starts the client itself instead: require(ReplicatedStorage.Glitchless).init() from a LocalScript.
+local ref = script:WaitForChild("Module", 30)
+if not ref or not ref:IsA("ObjectValue") then
+	return
+end
+while not ref.Value do
+	ref.Changed:Wait()
+end
+require(ref.Value).init()
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000005"><Properties><string name="Name">Inbox</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: what the server takes from a player's client (SPEC §5e).
+--
+-- A client can't make HTTP requests on Roblox, so it sends what it measured (frame windows, hitches, its errors, the
+-- kind of device) and the game's calls from LocalScripts to the server over a RemoteEvent. Anyone can fire a
+-- RemoteEvent with anything (an exploiter's client too), so nothing from it is taken as it came: every message is
+-- rebuilt here from the fields its type has, each checked for its type and range, and the rest dropped. What a lying
+-- client can do is spoil its own session's numbers, within these limits; it can't reach anyone else's session, set a
+-- match, or send more than the server lets it (Server.luau rate-limits each player).
+-- Pure Luau; roblox/test/inbox.test.luau throws junk at it.
+
+local Json = require(script.Parent.Json)
+local Words = require(script.Parent.Words)
+
+local Inbox = {}
+
+Inbox.MAX_EVENTS = 64 -- events a message
+
+local function num(v: any, lo: number, hi: number): number?
+	if type(v) ~= "number" or v ~= v or v < lo or v > hi then
+		return nil
+	end
+	return v
+end
+
+local function int(v: any, lo: number, hi: number): number?
+	local n = num(v, lo, hi)
+	if n == nil or n ~= math.floor(n) then
+		return nil
+	end
+	return n
+end
+
+local function str(v: any, max: number): string?
+	if type(v) ~= "string" or v == "" then
+		return nil
+	end
+	return Words.cut(v, max)
+end
+
+local MS = 600000 -- the longest time a frame field may claim (10 minutes)
+
+-- A sketch as the client's Sketch.json wrote it, at the accuracy `a`. Its count is recounted from its buckets.
+function Inbox.sketch(v: any, a: number): any
+	if type(v) ~= "table" or v.a ~= a or type(v.b) ~= "table" then
+		return nil
+	end
+	local b = {}
+	local n = 0
+	local buckets = 0
+	for k, c in v.b do
+		local i = tonumber(k)
+		local count = int(c, 1, 1000000)
+		if i and i == math.floor(i) and i >= -2000 and i <= 2000 and count then
+			buckets += 1
+			if buckets > 512 then
+				return nil
+			end
+			local key = if i == 0 then "0" else tostring(i) -- never "-0"
+			b[key] = (b[key] or 0) + count
+			n += count
+		end
+	end
+	local z = int(v.z, 0, 1000000) or 0
+	n += z
+	if n == 0 then
+		return nil
+	end
+	return { a = a, b = b, n = n, z = z, s = num(v.s, 0, 1e9) or 0, mn = num(v.mn, 0, MS), mx = num(v.mx, 0, MS) }
+end
+
+-- Numeric gauges (setContext, and the instance count): 16 of them, keys as property keys are.
+function Inbox.gauges(v: any): { [string]: number }
+	local out = {}
+	if type(v) ~= "table" then
+		return out
+	end
+	local n = 0
+	for k, g in v do
+		if n >= 16 then
+			break
+		end
+		if type(k) == "string" and string.find(k, "^[%a_][%w_]*$") and #k <= 32 then
+			local x = num(g, -1e9, 1e9)
+			if x then
+				out[k] = x
+				n += 1
+			end
+		end
+	end
+	return out
+end
+
+local CAUSES = { asset_load = true, object_spawn = true, physics = true, render = true, script = true, frozen = true }
+
+local function net(v: any): any
+	if type(v) ~= "table" then
+		return nil
+	end
+	local out: { [string]: any } = {
+		samples = int(v.samples, 0, 1000) or 0,
+		transport = "roblox",
+		host = false,
+	}
+	if out.samples > 0 then
+		out.rtt = Inbox.sketch(v.rtt, 0.05)
+	end
+	for _, k in { "rtt_p50", "rtt_p95", "rtt_max", "jitter_ms" } do
+		out[k] = num(v[k], 0, MS)
+	end
+	for _, k in { "in_kbps", "out_kbps" } do
+		out[k] = num(v[k], 0, 1e6)
+	end
+	return out
+end
+
+local function frameWindow(e: any): any
+	local ft = Inbox.sketch(e.ft, 0.02)
+	local frames = int(e.frames, 1, 100000)
+	if not ft or not frames then
+		return nil
+	end
+	local out: { [string]: any } = { type = "frame_window", frames = frames, ft = ft }
+	for k, range in {
+		fps = 1000, hz = 1000, budget_ms = 1000, duration_s = 600,
+		ft_p50 = MS, ft_p95 = MS, ft_p99 = MS, ft_max = MS,
+		render_ms = MS, gpu_ms = MS, physics_ms = MS,
+		draw_calls = 1e7, draw_calls_max = 1e7, triangles = 1e10,
+		heap_mb = 1e6, memory_mb = 1e6, instances = 1e9, primitives = 1e9,
+	} do
+		out[k] = num(e[k], 0, range)
+	end
+	for _, k in { "slow", "jank", "hitches", "frozen" } do
+		out[k] = int(e[k], 0, frames)
+	end
+	if type(e.screen) == "table" then
+		local w, h = int(e.screen[1], 0, 20000), int(e.screen[2], 0, 20000)
+		if w and h then
+			out.screen = { w, h }
+		end
+	end
+	out.quality = if e.quality == "auto" then "auto" else int(e.quality, 0, 21)
+	out.ctx = Inbox.gauges(e.ctx)
+	out.net = net(e.net)
+	return out
+end
+
+local function hitch(e: any): any
+	local d = num(e.duration_ms, 0, MS)
+	if not d then
+		return nil
+	end
+	local causes = Json.array({})
+	if type(e.causes) == "table" then
+		for _, c in e.causes do
+			if type(c) == "string" and CAUSES[c] and not table.find(causes, c) then
+				table.insert(causes, c)
+			end
+		end
+	end
+	local out: { [string]: any } = {
+		type = "hitch",
+		duration_ms = d,
+		frozen = e.frozen == true,
+		causes = causes,
+		ctx = Inbox.gauges(e.ctx),
+		loaf = Json.array({}),
+	}
+	for k, range in { render_ms = MS, gpu_ms = MS, physics_ms = MS, draw_calls = 1e7, triangles = 1e10, instances_added = 1e9, assets_queued = 1e7 } do
+		out[k] = num(e[k], 0, range)
+	end
+	return out
+end
+
+local function countsEvent(e: any): any
+	if type(e.counts) ~= "table" then
+		return nil
+	end
+	local list = Json.array({})
+	for _, c in e.counts do
+		if #list >= 128 then
+			break
+		end
+		if type(c) == "table" then
+			local name = Words.name(c.name)
+			local n = int(c.n, 1, 1e9)
+			if name and n then
+				local attrs = {}
+				local ka = 0
+				if type(c.attrs) == "table" then
+					for k, v in c.attrs do
+						if ka < 4 and type(k) == "string" and (type(v) == "string" or type(v) == "boolean") then
+							attrs[Words.cut(k, 64)] = if type(v) == "string" then Words.cut(v, 64) else v
+							ka += 1
+						end
+					end
+				end
+				local entry: { [string]: any } = { name = name, attrs = attrs, n = n, first_ts = num(c.first_ts, 0, 1e14) }
+				if type(c.sums) == "table" then
+					local sums = {}
+					local ks = 0
+					for k, v in c.sums do
+						local x = num(v, -1e12, 1e12)
+						if ks < 4 and type(k) == "string" and x then
+							sums[Words.cut(k, 64)] = x
+							ks += 1
+						end
+					end
+					if ks > 0 then
+						entry.sums = sums
+					end
+				end
+				table.insert(list, entry)
+			end
+		end
+	end
+	local dropped = int(e.dropped, 0, 1e9) or 0
+	if #list == 0 and dropped == 0 then
+		return nil
+	end
+	return { type = "counts", counts = list, dropped = dropped, duration_s = num(e.duration_s, 0, 600) }
+end
+
+-- One event from a client, rebuilt, or nil. The game's calls (track, levels, deaths, properties, zones) come back as
+-- they are to be applied to the session; what the client measured comes back as the event to queue.
+function Inbox.event(e: any): any
+	if type(e) ~= "table" or type(e.type) ~= "string" then
+		return nil
+	end
+	local ts = num(e.ts, 0, 1e14)
+	local t = e.type
+	local out: any
+	if t == "frame_window" then
+		out = frameWindow(e)
+	elseif t == "hitch" then
+		out = hitch(e)
+	elseif t == "counts" then
+		out = countsEvent(e)
+	elseif t == "load" then
+		out = { type = "load" }
+	elseif t == "error" then
+		local message = str(e.message, 2000)
+		if message then
+			out = {
+				type = "error",
+				kind = if e.kind == "manual" then "manual" else "script",
+				message = message,
+				stack = str(e.stack, 4000),
+				attrs = Words.attrs(e.attrs),
+			}
+		end
+	elseif t == "custom" then
+		local name = Words.name(e.name)
+		if name then
+			out = { type = "custom", name = name, attrs = Words.attrs(e.attrs) }
+		end
+	elseif t == "level_start" or t == "level_complete" or t == "level_fail" or t == "level_abandon" then
+		local level = Words.name(e.level)
+		-- a start names its level; an outcome without one is for the level going
+		if level or t ~= "level_start" then
+			out = {
+				type = t,
+				level = level,
+				attrs = if t == "level_start" then Words.attrs(e.attrs) else nil,
+				duration_s = if t == "level_complete" then num(e.duration_s, 0, 1e7) else nil,
+				score = if t == "level_complete" then num(e.score, -1e12, 1e12) else nil,
+				cause = if t == "level_fail" then Words.name(e.cause) else nil,
+			}
+		end
+	elseif t == "death" then
+		out = { type = "death", cause = Words.name(e.cause) }
+	elseif t == "props" then
+		if type(e.props) == "table" or type(e.remove) == "table" then
+			local props = {}
+			local n = 0
+			for k, v in (if type(e.props) == "table" then e.props else {}) do
+				if n < 24 and type(k) == "string" then
+					props[k] = v
+					n += 1
+				end
+			end
+			local remove = {}
+			for _, k in (if type(e.remove) == "table" then e.remove else {}) do
+				if #remove < 24 and type(k) == "string" then
+					table.insert(remove, k)
+				end
+			end
+			out = { type = "props", props = props, remove = remove }
+		end
+	elseif t == "zone" then
+		out = { type = "zone", zone = if type(e.zone) == "string" then Words.cut(e.zone, 64) else nil }
+	end
+	if out then
+		out.ts = ts
+	end
+	return out
+end
+
+-- The kind of device the client says it is (the client's hello). Only Roblox's own words for platforms pass.
+local OS = { Computer = true, Phone = true, Tablet = true, Console = true, VR = true }
+-- Which console, on a Console (Client.console: read from its controller).
+local CONSOLES = { Xbox = true, PlayStation = true }
+function Inbox.device(d: any): { [string]: any }
+	local out: { [string]: any } = { browser = "Roblox" }
+	if type(d) ~= "table" then
+		return out
+	end
+	out.os = if OS[d.os] then d.os else nil
+	out.console = if out.os == "Console" and CONSOLES[d.console] then d.console else nil
+	out.mobile = out.os == "Phone" or out.os == "Tablet"
+	out.browser_version = if type(d.browser_version) == "string" and string.find(d.browser_version, "^[%d%.]+$") then Words.cut(d.browser_version, 32) else nil
+	if type(d.screen) == "table" then
+		local w, h = int(d.screen[1], 0, 20000), int(d.screen[2], 0, 20000)
+		if w and h then
+			out.screen = { w, h }
+		end
+	end
+	out.quality = if d.quality == "auto" then "auto" else int(d.quality, 0, 21)
+	out.touch = if type(d.touch) == "boolean" then d.touch else nil
+	out.gamepad = if type(d.gamepad) == "boolean" then d.gamepad else nil
+	out.keyboard = if type(d.keyboard) == "boolean" then d.keyboard else nil
+	out.vr = if type(d.vr) == "boolean" then d.vr else nil
+	out.dpr = nil
+	return out
+end
+
+return Inbox
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000006"><Properties><string name="Name">Jpeg</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: a baseline JPEG encoder in plain Luau, for the map a Roblox server draws of its place (Map.luau,
+-- SPEC §5e `map`). Roblox gives scripts no way to save an image, so the pixels the server worked out become a JPEG
+-- data URL here, the format every Glitchless SDK sends a map in (§2 `map`: at most 60 KB).
+--
+-- Baseline, 8-bit, YCbCr with no chroma subsampling (a map is flat colours and sharp edges, which subsampling smears),
+-- the standard quantization tables scaled by quality as libjpeg does, the standard Huffman tables (JPEG Annex K), and
+-- the float AAN DCT. `yield` is called between rows of blocks, so a caller can spread the work over frames.
+-- Pure Luau: no Roblox APIs, so Lune drives it in roblox/test.
+
+local Jpeg = {}
+
+-- The order coefficients are written in: the natural (row-major) index of each zigzag position.
+local ZIGZAG = {
+	0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+	12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+	35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+	58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+}
+
+-- Annex K.1, in natural order.
+local LUMA_Q = {
+	16, 11, 10, 16, 24, 40, 51, 61,
+	12, 12, 14, 19, 26, 58, 60, 55,
+	14, 13, 16, 24, 40, 57, 69, 56,
+	14, 17, 22, 29, 51, 87, 80, 62,
+	18, 22, 37, 56, 68, 109, 103, 77,
+	24, 35, 55, 64, 81, 104, 113, 92,
+	49, 64, 78, 87, 103, 121, 120, 101,
+	72, 92, 95, 98, 112, 100, 103, 99,
+}
+local CHROMA_Q = {
+	17, 18, 24, 47, 99, 99, 99, 99,
+	18, 21, 26, 66, 99, 99, 99, 99,
+	24, 26, 56, 99, 99, 99, 99, 99,
+	47, 66, 99, 99, 99, 99, 99, 99,
+	99, 99, 99, 99, 99, 99, 99, 99,
+	99, 99, 99, 99, 99, 99, 99, 99,
+	99, 99, 99, 99, 99, 99, 99, 99,
+	99, 99, 99, 99, 99, 99, 99, 99,
+}
+
+-- Annex K.3: the code lengths (how many codes of each length 1–16) and the values they stand for.
+local DC_LUMA_BITS = { 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0 }
+local DC_CHROMA_BITS = { 0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0 }
+local DC_VALUES = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }
+local AC_LUMA_BITS = { 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d }
+local AC_LUMA_VALUES = {
+	0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07,
+	0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0,
+	0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28,
+	0x29, 0x2a, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
+	0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
+	0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
+	0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7,
+	0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5,
+	0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe1, 0xe2,
+	0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
+	0xf9, 0xfa,
+}
+local AC_CHROMA_BITS = { 0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77 }
+local AC_CHROMA_VALUES = {
+	0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71,
+	0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09, 0x23, 0x33, 0x52, 0xf0,
+	0x15, 0x62, 0x72, 0xd1, 0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25, 0xf1, 0x17, 0x18, 0x19, 0x1a, 0x26,
+	0x27, 0x28, 0x29, 0x2a, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,
+	0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68,
+	0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
+	0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5,
+	0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3,
+	0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda,
+	0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
+	0xf9, 0xfa,
+}
+
+-- The float AAN DCT leaves each coefficient scaled by these (per row and per column); the quantizer takes them out.
+local AAN = { 1.0, 1.387039845, 1.306562965, 1.175875602, 1.0, 0.785694958, 0.541196100, 0.275899379 }
+
+type Huffman = { codes: { [number]: number }, sizes: { [number]: number } }
+
+-- The canonical codes for a table's lengths and values.
+local function huffman(bits: { number }, values: { number }): Huffman
+	local codes, sizes = {}, {}
+	local code, k = 0, 1
+	for len = 1, 16 do
+		for _ = 1, bits[len] do
+			local v = values[k]
+			codes[v] = code
+			sizes[v] = len
+			code += 1
+			k += 1
+		end
+		code *= 2
+	end
+	return { codes = codes, sizes = sizes }
+end
+
+local DC_LUMA = huffman(DC_LUMA_BITS, DC_VALUES)
+local DC_CHROMA = huffman(DC_CHROMA_BITS, DC_VALUES)
+local AC_LUMA = huffman(AC_LUMA_BITS, AC_LUMA_VALUES)
+local AC_CHROMA = huffman(AC_CHROMA_BITS, AC_CHROMA_VALUES)
+
+-- A base table scaled to `quality` (1–100) as libjpeg scales it: the table, natural order.
+local function scaled(base: { number }, quality: number): { number }
+	local q = math.clamp(math.floor(quality), 1, 100)
+	local scale = if q < 50 then math.floor(5000 / q) else 200 - q * 2
+	local out = {}
+	for i = 1, 64 do
+		out[i] = math.clamp(math.floor((base[i] * scale + 50) / 100), 1, 255)
+	end
+	return out
+end
+
+-- The multipliers that quantize the AAN DCT's output: 1 / (q × the AAN scale of its row and column × 8).
+local function divisors(q: { number }): { number }
+	local out = {}
+	for row = 0, 7 do
+		for col = 0, 7 do
+			local i = row * 8 + col + 1
+			out[i] = 1 / (q[i] * AAN[row + 1] * AAN[col + 1] * 8)
+		end
+	end
+	return out
+end
+
+-- ───────────────────────────── writing bits ─────────────────────────────
+
+type Writer = { bytes: { number }, acc: number, n: number }
+
+local function newWriter(): Writer
+	return { bytes = {}, acc = 0, n = 0 }
+end
+
+local function byte(w: Writer, b: number)
+	table.insert(w.bytes, b)
+end
+
+local function word(w: Writer, v: number)
+	table.insert(w.bytes, bit32.rshift(v, 8))
+	table.insert(w.bytes, bit32.band(v, 0xff))
+end
+
+-- `size` bits of `code`, most significant first. A 0xFF in the scan is followed by 0x00 (byte stuffing).
+local function bits(w: Writer, code: number, size: number)
+	if size == 0 then
+		return
+	end
+	w.acc = bit32.bor(bit32.lshift(w.acc, size), bit32.band(code, bit32.lshift(1, size) - 1))
+	w.n += size
+	while w.n >= 8 do
+		w.n -= 8
+		local b = bit32.band(bit32.rshift(w.acc, w.n), 0xff)
+		table.insert(w.bytes, b)
+		if b == 0xff then
+			table.insert(w.bytes, 0)
+		end
+	end
+	w.acc = bit32.band(w.acc, bit32.lshift(1, w.n) - 1)
+end
+
+local function flush(w: Writer)
+	if w.n > 0 then
+		bits(w, 0x7f, 8 - w.n) -- pad with 1s
+	end
+end
+
+-- ───────────────────────────── one block ─────────────────────────────
+
+-- The DCT of an 8×8 block in place (`d`, natural order, values level-shifted to −128…127), then quantized.
+local function dctQuant(d: { number }, div: { number }, out: { number })
+	for row = 0, 56, 8 do
+		local d0, d1, d2, d3 = d[row + 1], d[row + 2], d[row + 3], d[row + 4]
+		local d4, d5, d6, d7 = d[row + 5], d[row + 6], d[row + 7], d[row + 8]
+		local t0, t7 = d0 + d7, d0 - d7
+		local t1, t6 = d1 + d6, d1 - d6
+		local t2, t5 = d2 + d5, d2 - d5
+		local t3, t4 = d3 + d4, d3 - d4
+		local t10, t13 = t0 + t3, t0 - t3
+		local t11, t12 = t1 + t2, t1 - t2
+		d[row + 1] = t10 + t11
+		d[row + 5] = t10 - t11
+		local z1 = (t12 + t13) * 0.707106781
+		d[row + 3] = t13 + z1
+		d[row + 7] = t13 - z1
+		t10, t11, t12 = t4 + t5, t5 + t6, t6 + t7
+		local z5 = (t10 - t12) * 0.382683433
+		local z2 = 0.541196100 * t10 + z5
+		local z4 = 1.306562965 * t12 + z5
+		local z3 = t11 * 0.707106781
+		local z11, z13 = t7 + z3, t7 - z3
+		d[row + 6] = z13 + z2
+		d[row + 4] = z13 - z2
+		d[row + 2] = z11 + z4
+		d[row + 8] = z11 - z4
+	end
+	for col = 1, 8 do
+		local d0, d1, d2, d3 = d[col], d[col + 8], d[col + 16], d[col + 24]
+		local d4, d5, d6, d7 = d[col + 32], d[col + 40], d[col + 48], d[col + 56]
+		local t0, t7 = d0 + d7, d0 - d7
+		local t1, t6 = d1 + d6, d1 - d6
+		local t2, t5 = d2 + d5, d2 - d5
+		local t3, t4 = d3 + d4, d3 - d4
+		local t10, t13 = t0 + t3, t0 - t3
+		local t11, t12 = t1 + t2, t1 - t2
+		d[col] = t10 + t11
+		d[col + 32] = t10 - t11
+		local z1 = (t12 + t13) * 0.707106781
+		d[col + 16] = t13 + z1
+		d[col + 48] = t13 - z1
+		t10, t11, t12 = t4 + t5, t5 + t6, t6 + t7
+		local z5 = (t10 - t12) * 0.382683433
+		local z2 = 0.541196100 * t10 + z5
+		local z4 = 1.306562965 * t12 + z5
+		local z3 = t11 * 0.707106781
+		local z11, z13 = t7 + z3, t7 - z3
+		d[col + 40] = z13 + z2
+		d[col + 24] = z13 - z2
+		d[col + 8] = z11 + z4
+		d[col + 56] = z11 - z4
+	end
+	for i = 1, 64 do
+		local v = d[i] * div[i]
+		out[i] = if v >= 0 then math.floor(v + 0.5) else -math.floor(-v + 0.5)
+	end
+end
+
+-- How many bits a value needs, and those bits as JPEG writes them (negative values one less, in that many bits).
+local function category(v: number): (number, number)
+	local a = if v < 0 then -v else v
+	local n = 0
+	while a > 0 do
+		a = bit32.rshift(a, 1)
+		n += 1
+	end
+	return n, if v < 0 then v + bit32.lshift(1, n) - 1 else v
+end
+
+-- Writes one quantized block; returns its DC value for the next block's difference.
+local function block(w: Writer, q: { number }, prevDc: number, dc: Huffman, ac: Huffman): number
+	local n, v = category(q[1] - prevDc)
+	bits(w, dc.codes[n], dc.sizes[n])
+	bits(w, v, n)
+	local run = 0
+	for k = 2, 64 do
+		local c = q[ZIGZAG[k] + 1]
+		if c == 0 then
+			run += 1
+		else
+			while run > 15 do
+				bits(w, ac.codes[0xf0], ac.sizes[0xf0])
+				run -= 16
+			end
+			local cn, cv = category(c)
+			local sym = run * 16 + cn
+			bits(w, ac.codes[sym], ac.sizes[sym])
+			bits(w, cv, cn)
+			run = 0
+		end
+	end
+	if run > 0 then
+		bits(w, ac.codes[0], ac.sizes[0])
+	end
+	return q[1]
+end
+
+-- ───────────────────────────── the file ─────────────────────────────
+
+local function dht(w: Writer, class: number, bitsList: { number }, values: { number })
+	byte(w, class)
+	for _, b in bitsList do
+		byte(w, b)
+	end
+	for _, v in values do
+		byte(w, v)
+	end
+end
+
+-- The JPEG of a `width`×`height` image whose pixels are `rgb` (a flat list of red, green, blue, 0–255, row by row
+-- from the top), at `quality` (1–100), as a string. `yield`, when given, is called after each row of blocks.
+function Jpeg.encode(rgb: { number }, width: number, height: number, quality: number, yield: (() -> ())?): string
+	assert(width >= 1 and height >= 1 and width <= 65535 and height <= 65535, "Jpeg.encode: a size of 1 to 65535")
+	local qLuma, qChroma = scaled(LUMA_Q, quality), scaled(CHROMA_Q, quality)
+	local divLuma, divChroma = divisors(qLuma), divisors(qChroma)
+	local w = newWriter()
+	word(w, 0xffd8) -- SOI
+	word(w, 0xffe0) -- APP0, JFIF 1.1, no density
+	word(w, 16)
+	for _, b in { 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0 } do
+		byte(w, b)
+	end
+	word(w, 0xffdb) -- the two quantization tables, in zigzag order
+	word(w, 132)
+	for t, q in { qLuma, qChroma } do
+		byte(w, t - 1)
+		for k = 1, 64 do
+			byte(w, q[ZIGZAG[k] + 1])
+		end
+	end
+	word(w, 0xffc0) -- SOF0: 8-bit, three components, none subsampled
+	word(w, 17)
+	byte(w, 8)
+	word(w, height)
+	word(w, width)
+	byte(w, 3)
+	for id = 1, 3 do
+		byte(w, id)
+		byte(w, 0x11)
+		byte(w, if id == 1 then 0 else 1)
+	end
+	word(w, 0xffc4) -- the four Huffman tables
+	word(w, 2 + (17 + #DC_VALUES) * 2 + (17 + #AC_LUMA_VALUES) + (17 + #AC_CHROMA_VALUES))
+	dht(w, 0x00, DC_LUMA_BITS, DC_VALUES)
+	dht(w, 0x10, AC_LUMA_BITS, AC_LUMA_VALUES)
+	dht(w, 0x01, DC_CHROMA_BITS, DC_VALUES)
+	dht(w, 0x11, AC_CHROMA_BITS, AC_CHROMA_VALUES)
+	word(w, 0xffda) -- SOS
+	word(w, 12)
+	byte(w, 3)
+	for id = 1, 3 do
+		byte(w, id)
+		byte(w, if id == 1 then 0x00 else 0x11)
+	end
+	byte(w, 0)
+	byte(w, 63)
+	byte(w, 0)
+
+	local Y, Cb, Cr, q = table.create(64, 0), table.create(64, 0), table.create(64, 0), table.create(64, 0)
+	local dcY, dcCb, dcCr = 0, 0, 0
+	for by = 0, height - 1, 8 do
+		for bx = 0, width - 1, 8 do
+			for row = 0, 7 do
+				local py = math.min(by + row, height - 1) -- past the edge: the edge pixel again
+				for col = 0, 7 do
+					local px = math.min(bx + col, width - 1)
+					local p = (py * width + px) * 3
+					local r, g, b = rgb[p + 1], rgb[p + 2], rgb[p + 3]
+					local i = row * 8 + col + 1
+					Y[i] = 0.299 * r + 0.587 * g + 0.114 * b - 128
+					Cb[i] = -0.168736 * r - 0.331264 * g + 0.5 * b
+					Cr[i] = 0.5 * r - 0.418688 * g - 0.081312 * b
+				end
+			end
+			dctQuant(Y, divLuma, q)
+			dcY = block(w, q, dcY, DC_LUMA, AC_LUMA)
+			dctQuant(Cb, divChroma, q)
+			dcCb = block(w, q, dcCb, DC_CHROMA, AC_CHROMA)
+			dctQuant(Cr, divChroma, q)
+			dcCr = block(w, q, dcCr, DC_CHROMA, AC_CHROMA)
+		end
+		if yield then
+			yield()
+		end
+	end
+	flush(w)
+	word(w, 0xffd9) -- EOI
+
+	local parts = {}
+	local bytes = w.bytes
+	for i = 1, #bytes, 4096 do
+		table.insert(parts, string.char(table.unpack(bytes, i, math.min(i + 4095, #bytes))))
+	end
+	return table.concat(parts)
+end
+
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+function Jpeg.base64(s: string): string
+	local out = table.create(math.ceil(#s / 3))
+	for i = 1, #s, 3 do
+		local a, b, c = string.byte(s, i, i + 2)
+		local n = a * 65536 + (b or 0) * 256 + (c or 0)
+		local c1 = bit32.extract(n, 18, 6) + 1
+		local c2 = bit32.extract(n, 12, 6) + 1
+		local c3 = bit32.extract(n, 6, 6) + 1
+		local c4 = bit32.extract(n, 0, 6) + 1
+		table.insert(
+			out,
+			string.sub(B64, c1, c1)
+				.. string.sub(B64, c2, c2)
+				.. (if b then string.sub(B64, c3, c3) else "=")
+				.. (if c then string.sub(B64, c4, c4) else "=")
+		)
+	end
+	return table.concat(out)
+end
+
+-- The image as the data URL a `map` event carries.
+function Jpeg.dataUrl(jpeg: string): string
+	return "data:image/jpeg;base64," .. Jpeg.base64(jpeg)
+end
+
+return Jpeg
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000007"><Properties><string name="Name">Json</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: the JSON every batch is written in.
+--
+-- HttpService:JSONEncode writes an empty table as [] and lets NaN and inf through, and a batch needs {} for an empty
+-- object (a sketch with no buckets, attributes with none), [] for an empty list (a hitch with no causes) and an
+-- explicit null in two places (a group that ended, a property removed). So the SDK writes its own: a table is a list
+-- when Json.array marked it or its keys are 1..n, an object otherwise; Json.null is null; NaN and inf are null;
+-- numbers keep up to 14 significant digits (whole numbers, timestamps among them, are written whole).
+
+local Json = {}
+
+local ARRAY = table.freeze({})
+Json.null = table.freeze(setmetatable({}, {
+	__tostring = function()
+		return "null"
+	end,
+}))
+
+-- Marks a table as a list, so it is written [] when empty.
+function Json.array<T>(t: T): T
+	return setmetatable(t :: any, ARRAY) :: any
+end
+
+function Json.isArray(t: any): boolean
+	return type(t) == "table" and getmetatable(t) == ARRAY
+end
+
+local ESCAPES = {
+	['"'] = '\\"',
+	["\\"] = "\\\\",
+	["\b"] = "\\b",
+	["\f"] = "\\f",
+	["\n"] = "\\n",
+	["\r"] = "\\r",
+	["\t"] = "\\t",
+}
+
+local function quote(s: string): string
+	return '"'
+		.. string.gsub(s, '[%c"\\]', function(c)
+			return ESCAPES[c] or string.format("\\u%04x", string.byte(c))
+		end)
+		.. '"'
+end
+
+local function number(n: number): string
+	if n ~= n or n == math.huge or n == -math.huge then
+		return "null"
+	end
+	if n == math.floor(n) and math.abs(n) < 2 ^ 53 then
+		return string.format("%d", n)
+	end
+	return string.format("%.14g", n)
+end
+
+local function isList(t: { [any]: any }): boolean
+	if getmetatable(t) == ARRAY then
+		return true
+	end
+	local n = #t
+	if n == 0 then
+		return false
+	end
+	local count = 0
+	for _ in t do
+		count += 1
+	end
+	return count == n
+end
+
+local function encode(v: any, out: { string }, depth: number)
+	local t = type(v)
+	if v == nil or v == Json.null then
+		table.insert(out, "null")
+	elseif t == "boolean" then
+		table.insert(out, if v then "true" else "false")
+	elseif t == "number" then
+		table.insert(out, number(v))
+	elseif t == "string" then
+		table.insert(out, quote(v))
+	elseif t == "table" then
+		if depth > 32 then
+			table.insert(out, "null")
+			return
+		end
+		if isList(v) then
+			table.insert(out, "[")
+			for i = 1, #v do
+				if i > 1 then
+					table.insert(out, ",")
+				end
+				encode(v[i], out, depth + 1)
+			end
+			table.insert(out, "]")
+		else
+			-- Keys in order, so the same event is written the same way every time (and tests can compare text).
+			local keys = {}
+			for k in v do
+				if type(k) == "string" then
+					table.insert(keys, k)
+				elseif type(k) == "number" then
+					table.insert(keys, number(k))
+				end
+			end
+			table.sort(keys)
+			table.insert(out, "{")
+			for i, k in keys do
+				if i > 1 then
+					table.insert(out, ",")
+				end
+				table.insert(out, quote(k))
+				table.insert(out, ":")
+				local value = v[k]
+				if value == nil then
+					value = v[tonumber(k) :: any]
+				end
+				encode(value, out, depth + 1)
+			end
+			table.insert(out, "}")
+		end
+	else
+		table.insert(out, "null")
+	end
+end
+
+function Json.encode(v: any): string
+	local out = {}
+	encode(v, out, 0)
+	return table.concat(out)
+end
+
+-- Reading JSON: only GET /v1/health's answer, so a small reader is enough. Objects and lists become tables (null
+-- becomes nil). Returns nil for text that isn't JSON.
+function Json.decode(text: string): any
+	local pos = 1
+	local function skip()
+		pos = (string.find(text, "[^ \t\r\n]", pos) or #text + 1) :: number
+	end
+	local value: () -> any
+	local function str(): string
+		local out = {}
+		pos += 1
+		while true do
+			local c = string.sub(text, pos, pos)
+			if c == "" then
+				error("unterminated string")
+			elseif c == '"' then
+				pos += 1
+				return table.concat(out)
+			elseif c == "\\" then
+				local e = string.sub(text, pos + 1, pos + 1)
+				if e == "u" then
+					local code = tonumber(string.sub(text, pos + 2, pos + 5), 16) or 63
+					table.insert(out, utf8.char(code))
+					pos += 6
+				else
+					local map = { b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
+					table.insert(out, map[e] or e)
+					pos += 2
+				end
+			else
+				table.insert(out, c)
+				pos += 1
+			end
+		end
+	end
+	function value(): any
+		skip()
+		local c = string.sub(text, pos, pos)
+		if c == "{" then
+			local obj = {}
+			pos += 1
+			skip()
+			if string.sub(text, pos, pos) == "}" then
+				pos += 1
+				return obj
+			end
+			while true do
+				skip()
+				local k = str()
+				skip()
+				if string.sub(text, pos, pos) ~= ":" then
+					error("expected :")
+				end
+				pos += 1
+				obj[k] = value()
+				skip()
+				local d = string.sub(text, pos, pos)
+				pos += 1
+				if d == "}" then
+					return obj
+				elseif d ~= "," then
+					error("expected ,")
+				end
+			end
+		elseif c == "[" then
+			local arr = Json.array({})
+			pos += 1
+			skip()
+			if string.sub(text, pos, pos) == "]" then
+				pos += 1
+				return arr
+			end
+			while true do
+				table.insert(arr, value())
+				skip()
+				local d = string.sub(text, pos, pos)
+				pos += 1
+				if d == "]" then
+					return arr
+				elseif d ~= "," then
+					error("expected ,")
+				end
+			end
+		elseif c == '"' then
+			return str()
+		elseif string.sub(text, pos, pos + 3) == "true" then
+			pos += 4
+			return true
+		elseif string.sub(text, pos, pos + 4) == "false" then
+			pos += 5
+			return false
+		elseif string.sub(text, pos, pos + 3) == "null" then
+			pos += 4
+			return nil
+		else
+			local s, e = string.find(text, "^-?%d+%.?%d*[eE]?[-+]?%d*", pos)
+			if not s then
+				error("unexpected " .. c)
+			end
+			pos = (e :: number) + 1
+			return tonumber(string.sub(text, s, e))
+		end
+	end
+	local ok, result = pcall(value)
+	return if ok then result else nil
+end
+
+return Json
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000008"><Properties><string name="Name">Map</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: a top-down picture of a Roblox place, drawn by the server, for the background of a heatmap
+-- (SPEC §2 `map`, §5e). The browser SDKs render one with an orthographic camera; a Roblox script can't render or read
+-- the screen (CaptureService takes a screenshot only on a player's device, when the player chooses, and reading its
+-- pixels needs EditableImage, which a published experience can use only with an ID-verified owner). So the server
+-- draws the place instead: one ray straight down for each pixel (workspace:Raycast), coloured by what it hits (a
+-- part's Color, or the terrain material's colour), lit by the surface's slope and its height, with a dark line where
+-- the height jumps (a wall's edge), so the picture reads like a floor plan. Players' characters and anything the game
+-- lists are left out, and fully transparent parts (zone volumes, invisible walls) are seen through.
+--   - Map.bounds(area): the place's extent on the x and z axes (or an area's: a part, a model or a folder, such as a
+--     zone's volume), with the heights its parts reach;
+--   - Map.capture(options): the picture, as the JPEG data URL a `map` event carries (Jpeg.luau), within 60 KB.
+-- Both spread their work over frames (3 ms of a frame at most), so a server never stutters for it.
+
+local Players = game:GetService("Players")
+
+local Jpeg = require(script.Parent.Jpeg)
+
+local Map = {}
+
+Map.DEFAULT_SIZE = 256
+Map.MAX_SIZE = 512
+Map.MAX_CHARS = 60000 -- the data URL, as every SDK keeps it (SPEC §2 map)
+local BUDGET_S = 0.003 -- of a frame's time, at most, before it waits for the next frame
+local INVISIBLE = 0.95 -- a part at least this transparent is seen through
+local BACKGROUND = { 24, 27, 33 } -- where a ray hits nothing
+
+export type Bounds = { min: { number }, max: { number }, top: number, bottom: number }
+
+-- A function to call often during long work: past the frame budget it waits for the next frame.
+local function pacer(): () -> ()
+	local since = os.clock()
+	return function()
+		if os.clock() - since >= BUDGET_S then
+			task.wait()
+			since = os.clock()
+		end
+	end
+end
+
+local function round(v: number, step: number): number
+	return math.floor(v / step + 0.5) * step
+end
+
+-- A part's box in the world, turned as it is: min x, y, z, max x, y, z.
+local function extents(part: BasePart): (number, number, number, number, number, number)
+	local cf, size = part.CFrame, part.Size
+	local r, u, l = cf.RightVector, cf.UpVector, cf.LookVector
+	local hx, hy, hz = size.X / 2, size.Y / 2, size.Z / 2
+	local ex = math.abs(r.X) * hx + math.abs(u.X) * hy + math.abs(l.X) * hz
+	local ey = math.abs(r.Y) * hx + math.abs(u.Y) * hy + math.abs(l.Y) * hz
+	local ez = math.abs(r.Z) * hx + math.abs(u.Z) * hy + math.abs(l.Z) * hz
+	local p = cf.Position
+	return p.X - ex, p.Y - ey, p.Z - ez, p.X + ex, p.Y + ey, p.Z + ez
+end
+
+-- What a map leaves out: players' characters, the camera's own things, and what the game lists.
+local function leftOut(exclude: { Instance }?): { Instance }
+	local out: { Instance } = {}
+	for _, p in Players:GetPlayers() do
+		if p.Character then
+			table.insert(out, p.Character)
+		end
+	end
+	local camera = workspace.CurrentCamera
+	if typeof(camera) == "Instance" then
+		table.insert(out, camera :: Instance)
+	end
+	for _, inst in exclude or {} do
+		if typeof(inst) == "Instance" then
+			table.insert(out, inst)
+		end
+	end
+	return out
+end
+
+local function isTerrain(inst: Instance): boolean
+	return inst.ClassName == "Terrain"
+end
+
+-- The extent on x and z (and the heights) of an area's parts: every part in it, seen or not (a zone is often an
+-- invisible volume), or, for the whole place (no area), every part a player can see. Nil when there is none.
+function Map.bounds(area: Instance?, exclude: { Instance }?): Bounds?
+	local root: Instance = area or workspace
+	local visibleOnly = area == nil
+	local skip: { [Instance]: boolean } = {}
+	for _, inst in leftOut(exclude) do
+		skip[inst] = true
+		for _, d in inst:GetDescendants() do
+			skip[d] = true
+		end
+	end
+	local parts: { Instance } = root:GetDescendants()
+	if root:IsA("BasePart") then
+		table.insert(parts, root)
+	end
+	local x0, y0, z0, x1, y1, z1 = math.huge, math.huge, math.huge, -math.huge, -math.huge, -math.huge
+	local pace = pacer()
+	for i, inst in parts do
+		if i % 256 == 0 then
+			pace()
+		end
+		if inst:IsA("BasePart") and not isTerrain(inst) and not skip[inst] then
+			local part = inst :: BasePart
+			if not (visibleOnly and part.Transparency >= INVISIBLE) then
+				local a, b, c, d, e, f = extents(part)
+				x0, y0, z0 = math.min(x0, a), math.min(y0, b), math.min(z0, c)
+				x1, y1, z1 = math.max(x1, d), math.max(y1, e), math.max(z1, f)
+			end
+		end
+	end
+	if x0 == math.huge then
+		return nil
+	end
+	return {
+		min = { round(x0, 0.1), round(z0, 0.1) },
+		max = { round(x1, 0.1), round(z1, 0.1) },
+		top = round(y1, 0.1),
+		bottom = round(y0, 0.1),
+	}
+end
+
+-- Leaves `inst` out of the rays from now on (a transparent part one hit).
+local function addToFilter(params: RaycastParams, inst: Instance)
+	local ok = pcall(function()
+		(params :: any):AddToFilter(inst)
+	end)
+	if not ok then
+		local list = params.FilterDescendantsInstances
+		table.insert(list, inst)
+		params.FilterDescendantsInstances = list
+	end
+end
+
+local LIGHT = (function()
+	local x, y, z = -0.35, 0.85, -0.4
+	local n = math.sqrt(x * x + y * y + z * z)
+	return { x / n, y / n, z / n }
+end)()
+
+export type Options = {
+	bounds: Bounds?,
+	area: Instance?,
+	top: number?,
+	size: number?,
+	exclude: { Instance }?,
+}
+
+-- The pixels of the map: a flat list of red, green, blue (0–255), row by row, the first row at the bounds' smallest z
+-- and the first column at their smallest x (as a dashboard draws an xz map), with its width and height.
+function Map.draw(b: Bounds, options: Options): ({ number }, number, number)
+	local spanX, spanZ = b.max[1] - b.min[1], b.max[2] - b.min[2]
+	local size = math.clamp(math.floor(options.size or Map.DEFAULT_SIZE), 16, Map.MAX_SIZE)
+	local W, H
+	if spanX >= spanZ then
+		W, H = size, math.max(1, math.floor(size * spanZ / math.max(spanX, 1e-6) + 0.5))
+	else
+		W, H = math.max(1, math.floor(size * spanX / math.max(spanZ, 1e-6) + 0.5)), size
+	end
+	local dx, dz = spanX / W, spanZ / H
+	local top = (options.top or b.top) + 1
+	local bottom = b.bottom - 1
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = leftOut(options.exclude)
+	params.IgnoreWater = false
+	local terrain = workspace:FindFirstChildOfClass("Terrain")
+	local down = Vector3.new(0, bottom - top, 0)
+	local n = W * H
+	local heights = table.create(n, -math.huge)
+	local rgb = table.create(n * 3, 0)
+	local pace = pacer()
+	local lit = 0
+	for row = 0, H - 1 do
+		local z = b.min[2] + (row + 0.5) * dz
+		for col = 0, W - 1 do
+			local x = b.min[1] + (col + 0.5) * dx
+			local i = row * W + col
+			local hit
+			for _ = 1, 8 do -- through at most 8 invisible parts
+				hit = workspace:Raycast(Vector3.new(x, top, z), down, params)
+				local inst = hit and hit.Instance
+				if inst and inst:IsA("BasePart") and not isTerrain(inst) and (inst :: BasePart).Transparency >= INVISIBLE then
+					addToFilter(params, inst)
+					hit = nil
+				else
+					break
+				end
+			end
+			if hit then
+				lit += 1
+				local inst = hit.Instance
+				local color: Color3?
+				if terrain and inst == terrain then
+					if hit.Material == Enum.Material.Water then
+						color = terrain.WaterColor
+					else
+						pcall(function()
+							color = terrain:GetMaterialColor(hit.Material)
+						end)
+					end
+				elseif inst:IsA("BasePart") then
+					color = (inst :: BasePart).Color
+				end
+				local c = color or Color3.new(0.6, 0.6, 0.6)
+				local nrm = hit.Normal
+				local slope = math.max(0, nrm.X * LIGHT[1] + nrm.Y * LIGHT[2] + nrm.Z * LIGHT[3])
+				local high = (hit.Position.Y - bottom) / math.max(top - bottom, 1e-6)
+				local shade = (0.6 + 0.4 * slope) * (0.85 + 0.15 * math.clamp(high, 0, 1))
+				heights[i + 1] = hit.Position.Y
+				rgb[i * 3 + 1] = c.R * 255 * shade
+				rgb[i * 3 + 2] = c.G * 255 * shade
+				rgb[i * 3 + 3] = c.B * 255 * shade
+			else
+				rgb[i * 3 + 1], rgb[i * 3 + 2], rgb[i * 3 + 3] = BACKGROUND[1], BACKGROUND[2], BACKGROUND[3]
+			end
+			if col % 32 == 31 then
+				pace()
+			end
+		end
+		pace()
+	end
+	-- A dark rim on whatever stands more than a stud and a half above a neighbour (a wall's top, a ledge, a floor's
+	-- edge over a drop), so raised things read as outlined shapes.
+	local step = 1.5
+	for row = 0, H - 1 do
+		for col = 0, W - 1 do
+			local i = row * W + col
+			local h = heights[i + 1]
+			local edge = h ~= -math.huge
+				and (
+					(col > 0 and heights[i] < h - step)
+					or (col < W - 1 and heights[i + 2] < h - step)
+					or (row > 0 and heights[i - W + 1] < h - step)
+					or (row < H - 1 and heights[i + W + 1] < h - step)
+				)
+			for k = 1, 3 do
+				local v = rgb[i * 3 + k]
+				if edge then
+					v *= 0.6
+				end
+				rgb[i * 3 + k] = math.clamp(math.floor(v + 0.5), 0, 255)
+			end
+		end
+	end
+	return rgb, W, H
+end
+
+-- Half the size, each pixel the average of four.
+local function halve(rgb: { number }, W: number, H: number): ({ number }, number, number)
+	local w2, h2 = math.max(1, W // 2), math.max(1, H // 2)
+	local out = table.create(w2 * h2 * 3, 0)
+	for y = 0, h2 - 1 do
+		for x = 0, w2 - 1 do
+			for k = 1, 3 do
+				local sum, count = 0, 0
+				for oy = 0, 1 do
+					for ox = 0, 1 do
+						local sx, sy = math.min(x * 2 + ox, W - 1), math.min(y * 2 + oy, H - 1)
+						sum += rgb[(sy * W + sx) * 3 + k]
+						count += 1
+					end
+				end
+				out[(y * w2 + x) * 3 + k] = math.floor(sum / count + 0.5)
+			end
+		end
+	end
+	return out, w2, h2
+end
+
+-- The map as a `map` event wants it: { bounds = { min, max }, size = { w, h }, image = data URL } and the heights it
+-- covers (top, bottom). Nil and why when there is nothing to draw.
+function Map.capture(options: Options): (any, string?)
+	local b = options.bounds
+	if b ~= nil then
+		local given: any = b
+		local ok = type(given) == "table" and type(given.min) == "table" and type(given.max) == "table"
+		for _, v in if ok then { given.min[1], given.min[2], given.max[1], given.max[2] } else {} do
+			ok = ok and type(v) == "number" and v == v and math.abs(v) < 1e6
+		end
+		if not ok then
+			return nil, "bounds are { min = { x, z }, max = { x, z } } in studs"
+		end
+		if type(given.top) ~= "number" or type(given.bottom) ~= "number" then
+			-- the heights the rays cover: the place's
+			local place = Map.bounds(nil, options.exclude)
+			b = {
+				min = { given.min[1], given.min[2] },
+				max = { given.max[1], given.max[2] },
+				top = if type(given.top) == "number" then given.top elseif place then place.top else 100,
+				bottom = if type(given.bottom) == "number" then given.bottom elseif place then place.bottom else -100,
+			}
+		end
+	else
+		b = Map.bounds(options.area, options.exclude)
+	end
+	if not b then
+		return nil, if options.area then "the area has no parts" else "the place has no parts to draw"
+	end
+	if not (b.max[1] > b.min[1] and b.max[2] > b.min[2]) then
+		return nil, "the bounds are empty: max must be past min on both axes"
+	end
+	local rgb, W, H = Map.draw(b, options)
+	local pace = pacer()
+	local image: string? = nil
+	for _ = 1, 4 do
+		local quality = 80
+		while true do
+			image = Jpeg.dataUrl(Jpeg.encode(rgb, W, H, quality, pace))
+			if #(image :: string) <= Map.MAX_CHARS or quality <= 35 then
+				break
+			end
+			quality -= 15
+		end
+		if #(image :: string) <= Map.MAX_CHARS or W <= 32 or H <= 32 then
+			break
+		end
+		rgb, W, H = halve(rgb, W, H)
+	end
+	if not image or #image > Map.MAX_CHARS then
+		return nil, "the picture doesn't fit in 60 KB"
+	end
+	return {
+		axis = "xz",
+		bounds = { min = b.min, max = b.max },
+		size = { W, H },
+		image = image,
+		top = options.top or b.top,
+		bottom = b.bottom,
+	}, nil
+end
+
+return Map
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000009"><Properties><string name="Name">Sender</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: sending batches from a Roblox server (SPEC §2 intake, batch_id; §5e).
+--
+-- Intake takes one session's batch a request, and a Roblox server may make 500 HTTP requests a minute for everything
+-- the game does. So Glitchless keeps to a budget of its own (`perMinute`, 100 by default): a token bucket every
+-- request takes from, the health check and retries included. The server (Server.luau) cuts each session's batch on
+-- its own turn, so with many players each one's batches come less often and hold more, rather than the requests
+-- outgrowing the budget. A batch keeps its batch_id through every retry, so intake stores it once:
+--   2xx                 sent
+--   401, 403            the client token was refused: say so once, and send nothing more
+--   400, 413, 422       the batch can't be taken: drop it, say so once
+--   429                 wait for Retry-After, then go on
+--   anything else       try again later: 2 s, 4 s, 8 s… up to 5 minutes, at most 12 tries
+-- HttpService failing with HTTP requests turned off (Game Settings → Security → Allow HTTP Requests) is said once
+-- and retried every 30 s, so turning it on in a running server starts the sends.
+-- Pure Luau: the request itself is a function the server passes in (HttpService:RequestAsync, or a test's fake).
+
+local Json = require(script.Parent.Json)
+
+local Sender = {}
+Sender.__index = Sender
+
+local MAX_PENDING = 300 -- batches waiting, across every session (the oldest are dropped past this)
+local MAX_TRIES = 12
+local MAX_IN_FLIGHT = 6
+
+export type Request = { url: string, method: string, body: string?, gzip: boolean? }
+export type Response = { status: number, body: string?, headers: { [string]: string }? }
+
+export type Config = {
+	intake: string,
+	token: string,
+	perMinute: number?,
+	-- Makes a request and yields until its answer: (true, response) or (false, error message).
+	request: (Request) -> (boolean, any),
+	spawn: (() -> ()) -> (),
+	now: () -> number, -- seconds, a monotonic clock
+	warn: (key: string, message: string) -> (),
+}
+
+function Sender.new(cfg: Config)
+	local perMinute = math.max(cfg.perMinute or 100, 6)
+	local self = setmetatable({
+		cfg = cfg,
+		perMinute = perMinute,
+		tokens = math.max(perMinute / 4, 2),
+		capacity = math.max(perMinute / 4, 2),
+		refilledAt = cfg.now(),
+		pending = {} :: { any },
+		inFlight = 0,
+		pausedUntil = 0,
+		stopped = nil :: string?, -- why nothing more is sent
+		features = nil :: { [string]: boolean }?,
+		healthAt = -math.huge,
+		healthInFlight = false,
+		sent = 0,
+		failed = 0,
+		requests = 0,
+	}, Sender)
+	return self
+end
+
+export type Sender = typeof(Sender.new(...))
+
+local function url(self: Sender, path: string): string
+	local base = string.gsub(self.cfg.intake, "/+$", "")
+	return base .. path
+end
+
+function Sender.refill(self: Sender)
+	local t = self.cfg.now()
+	self.tokens = math.min(self.capacity, self.tokens + (t - self.refilledAt) * self.perMinute / 60)
+	self.refilledAt = t
+end
+
+function Sender.take(self: Sender): boolean
+	self:refill()
+	if self.tokens < 1 then
+		return false
+	end
+	self.tokens -= 1
+	self.requests += 1
+	return true
+end
+
+-- ───────────────────────────── GET /v1/health ─────────────────────────────
+
+-- What the server takes (SPEC §2 /v1/health `features`): asked at start and every 15 s until it answers.
+function Sender.checkHealth(self: Sender)
+	if self.features or self.stopped or self.healthInFlight then
+		return
+	end
+	local t = self.cfg.now()
+	if t - self.healthAt < 15 or t < self.pausedUntil then
+		return
+	end
+	if not self:take() then
+		return
+	end
+	self.healthAt = t
+	self.healthInFlight = true
+	self.cfg.spawn(function()
+		local ok, res = self.cfg.request({ url = url(self, "/v1/health"), method = "GET" })
+		self.healthInFlight = false
+		if not ok then
+			self:requestFailed(res)
+			return
+		end
+		if res.status < 200 or res.status >= 300 then
+			return
+		end
+		local data = Json.decode(res.body or "")
+		if type(data) ~= "table" then
+			return
+		end
+		local features = {}
+		if type(data.features) == "table" then
+			for k, v in data.features do
+				if type(k) == "number" and type(v) == "string" then
+					features[v] = true
+				elseif type(k) == "string" and v == true then
+					features[k] = true
+				end
+			end
+		end
+		self.features = features
+	end)
+end
+
+-- Whether the server takes `feature`: true, false, or nil while it hasn't answered.
+function Sender.has(self: Sender, feature: string): boolean?
+	if not self.features then
+		return nil
+	end
+	return self.features[feature] == true
+end
+
+-- ───────────────────────────── batches ─────────────────────────────
+
+-- Queues a batch (the envelope, with its batch_id). `server`: a server-role batch, which waits until /v1/health
+-- lists server_mode and is dropped when it doesn't.
+function Sender.add(self: Sender, envelope: any, server: boolean?)
+	if self.stopped then
+		return
+	end
+	table.insert(self.pending, { envelope = envelope, server = server == true, tries = 0, nextAt = 0 })
+	if #self.pending > MAX_PENDING then
+		table.remove(self.pending, 1)
+		self.cfg.warn("pending", "more than " .. MAX_PENDING .. " batches are waiting to be sent: the oldest are dropped")
+	end
+end
+
+function Sender.requestFailed(self: Sender, message: any)
+	local m = tostring(message)
+	if string.find(m, "not enabled", 1, true) then
+		self.cfg.warn("http-off", "HTTP requests are turned off for this experience, so Glitchless can't send: turn on Allow HTTP Requests (Game Settings → Security)")
+		self.pausedUntil = self.cfg.now() + 30
+	elseif string.find(string.lower(m), "limit", 1, true) then
+		-- HttpService's own limit (500 a minute for the whole server): the game's requests come first
+		self.pausedUntil = self.cfg.now() + 10
+	end
+end
+
+-- The body as it goes: counters left out for a server that doesn't take them.
+function Sender.body(self: Sender, envelope: any): string
+	if self:has("counts") == false then
+		local kept = Json.array({})
+		for _, e in envelope.events do
+			if e.type ~= "counts" then
+				table.insert(kept, e)
+			end
+		end
+		envelope.events = kept
+	end
+	return Json.encode(envelope)
+end
+
+function Sender.send(self: Sender, item: any)
+	self.inFlight += 1
+	item.inFlight = true
+	self.cfg.spawn(function()
+		local body = self:body(item.envelope)
+		local ok, res = self.cfg.request({
+			url = url(self, "/v1/intake?token=" .. self.cfg.token),
+			method = "POST",
+			body = body,
+			gzip = #body > 1024,
+		})
+		self.inFlight -= 1
+		item.inFlight = false
+		local status = if ok and type(res) == "table" then res.status else 0
+		if status >= 200 and status < 300 then
+			self.sent += 1
+			self:remove(item)
+			return
+		end
+		if not ok then
+			self:requestFailed(res)
+		end
+		if status == 401 or status == 403 then
+			self.stopped = "token"
+			self.pending = {}
+			self.cfg.warn("token", "the Glitchless server refused the client token (HTTP " .. status .. "): check clientToken; nothing more is sent")
+			return
+		elseif status == 400 or status == 413 or status == 422 then
+			self.failed += 1
+			self:remove(item)
+			self.cfg.warn("rejected", "the Glitchless server couldn't take a batch (HTTP " .. status .. "): " .. string.sub(tostring(res.body), 1, 200))
+			return
+		elseif status == 429 then
+			local after = tonumber(res.headers and (res.headers["retry-after"] or res.headers["Retry-After"])) or 5
+			self.pausedUntil = self.cfg.now() + math.clamp(after, 1, 120)
+			item.nextAt = self.pausedUntil
+			return
+		end
+		item.tries += 1
+		if item.tries >= MAX_TRIES then
+			self.failed += 1
+			self:remove(item)
+			return
+		end
+		item.nextAt = self.cfg.now() + math.min(300, 2 ^ item.tries)
+	end)
+end
+
+function Sender.remove(self: Sender, item: any)
+	local i = table.find(self.pending, item)
+	if i then
+		table.remove(self.pending, i)
+	end
+end
+
+-- Called every second: sends what is due, as the budget allows. `force` (the server closing) sends everything now.
+function Sender.pump(self: Sender, force: boolean?)
+	if self.stopped then
+		return
+	end
+	self:checkHealth()
+	local t = self.cfg.now()
+	if t < self.pausedUntil and not force then
+		return
+	end
+	local serverOk = self:has("server_mode")
+	-- A snapshot: a send whose answer comes at once (a test's fake) removes its batch while this goes through them.
+	for _, item in table.clone(self.pending) do
+		if self.stopped then
+			return
+		end
+		if item.inFlight or (item.nextAt > t and not force) or not table.find(self.pending, item) then
+			continue
+		end
+		if item.server and serverOk == false then
+			-- an older Glitchless server: it would file the server's sessions among the players'
+			self.cfg.warn("server-mode", "this Glitchless server doesn't keep game servers apart from players yet (no server_mode in /v1/health): the server's own session isn't sent")
+			self:remove(item)
+			continue
+		end
+		if item.server and serverOk == nil and not force then
+			continue
+		end
+		if self.inFlight >= MAX_IN_FLIGHT and not force then
+			break
+		end
+		if not force and not self:take() then
+			break
+		end
+		if force then
+			self.requests += 1
+		end
+		self:send(item)
+	end
+end
+
+-- Batches not yet taken by the server (being sent or waiting).
+function Sender.waiting(self: Sender): number
+	return #self.pending
+end
+
+-- The player turned Glitchless off, or the game did: nothing waiting goes.
+function Sender.clear(self: Sender, filter: ((envelope: any) -> boolean)?)
+	if not filter then
+		self.pending = {}
+		return
+	end
+	local kept = {}
+	for _, item in self.pending do
+		if item.inFlight or not filter(item.envelope) then
+			table.insert(kept, item)
+		end
+	end
+	self.pending = kept
+end
+
+return Sender
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000A"><Properties><string name="Name">Server</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless on a Roblox game server (SPEC §5e): it keeps every session in the experience and sends them all.
+--
+-- Only server scripts can make HTTP requests on Roblox, so the server does what an engine SDK does on a device, for
+-- each player at once and for itself:
+--   - a session per player, from PlayerAdded to PlayerRemoving (its end says why: they left, they were kicked, the
+--     server closed), fed by the game's calls from server scripts and by what the player's client measured and sent
+--     over the RemoteEvent (Inbox.luau checks every message, and each player gets 10 messages at once, then 1 a
+--     second);
+--   - the server's own session (role "server", filed under "<service>.server"): a server_window every 5 s with the
+--     server's frames, players, memory and data, and the errors its scripts raise;
+--   - sending: one session's batch a request, each session on its own turn, within a budget of requests a minute
+--     (Sender.luau), and everything at once when the server closes (BindToClose).
+-- Players are anonymous: their sessions carry random IDs, never a user ID, name or display name, and every text sent
+-- is scrubbed of the names and user IDs of the players in the server (PRIVACY.md).
+-- Extras the game turns on, each off by default, counts and true/false only: ProximityPrompts triggered (`prompts`),
+-- seats sat in (`seats`), whether the player followed a friend in (`joinedWithFriend`), and how many of their friends
+-- are in the server (`friendsInServer`). And a top-down map of the place for heatmaps (`captureMap`, Map.luau).
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local ScriptContext = game:GetService("ScriptContext")
+local Stats = game:GetService("Stats")
+
+local Json = require(script.Parent.Json)
+local Words = require(script.Parent.Words)
+local Errors = require(script.Parent.Errors)
+local Session = require(script.Parent.Session)
+local Ticks = require(script.Parent.Ticks)
+local Sender = require(script.Parent.Sender)
+local Inbox = require(script.Parent.Inbox)
+local Map = require(script.Parent.Map)
+
+local Server = {}
+Server.__index = Server
+
+local SDK = "glitchless-roblox/0.3.0"
+local MAX_SERVER_SESSION_MS = 6 * 3600 * 1000
+local NAME_MEMORY_S = 120 -- a player who left is still scrubbed from text this long (their character's errors)
+
+export type Options = {
+	service: string,
+	clientToken: string,
+	intake: string?,
+	version: string?,
+	env: string?,
+	sampleRate: number?,
+	requestsPerMinute: number?,
+	flushInterval: number?,
+	windowSeconds: number?,
+	positions: boolean?,
+	positionHz: number?,
+	deaths: boolean?,
+	serverAsMatch: boolean?,
+	hashGroupIds: boolean?,
+	optIn: boolean?,
+	saveChoice: boolean?,
+	sessionType: string?,
+	properties: { [string]: any }?,
+	region: string?,
+	client: boolean?,
+	debug: boolean?,
+	prompts: boolean?,
+	seats: boolean?,
+	joinedWithFriend: boolean?,
+	friendsInServer: boolean?,
+	-- for tests: the service objects and clocks to use
+	request: ((any) -> (boolean, any))?,
+}
+
+local function warnOnce(self: any, key: string, message: string)
+	if self.warned[key] then
+		return
+	end
+	self.warned[key] = true
+	if self.debug then
+		warn("[glitchless] " .. message)
+	end
+end
+
+local function nowMs(): number
+	return math.floor(workspace:GetServerTimeNow() * 1000)
+end
+
+local function randomHex(n: number): string
+	local hex = string.lower((string.gsub(HttpService:GenerateGUID(false), "-", "")))
+	while #hex < n do
+		hex ..= string.lower((string.gsub(HttpService:GenerateGUID(false), "-", "")))
+	end
+	return string.sub(hex, 1, n)
+end
+
+-- HttpService:RequestAsync, as Sender wants it: (true, {status, body, headers}) or (false, message).
+local function httpRequest(req: any): (boolean, any)
+	local ok, res = pcall(function()
+		return HttpService:RequestAsync({
+			Url = req.url,
+			Method = req.method,
+			Headers = if req.body then { ["Content-Type"] = "application/json" } else nil,
+			Body = req.body,
+			Compress = if req.gzip then Enum.HttpCompression.Gzip else nil,
+		})
+	end)
+	if not ok then
+		return false, res
+	end
+	local headers = {}
+	for k, v in (res.Headers or {}) do
+		headers[string.lower(k)] = v
+	end
+	return true, { status = res.StatusCode, body = res.Body, headers = headers }
+end
+
+function Server.start(module: Instance, options: Options)
+	assert(type(options) == "table", "Glitchless.init needs options: { service = ..., clientToken = ... }")
+	assert(type(options.service) == "string" and options.service ~= "", "Glitchless.init: service (your game's name in Glitchless) is required")
+	assert(type(options.clientToken) == "string" and options.clientToken ~= "", "Glitchless.init: clientToken (from Glitchless) is required")
+	local studio = RunService:IsStudio()
+	local self = setmetatable({
+		module = module,
+		options = options,
+		service = options.service,
+		version = options.version or tostring(game.PlaceVersion),
+		env = options.env or (if studio then "dev" else "prod"),
+		studio = studio,
+		debug = if options.debug ~= nil then options.debug else studio,
+		windowS = options.windowSeconds or 5,
+		flushS = math.max(options.flushInterval or 15, 5),
+		perMinute = options.requestsPerMinute or 100,
+		sessionType = options.sessionType or (if studio then "tester" else "user"),
+		positions = options.positions == true,
+		positionHz = math.clamp(options.positionHz or 4, 0.5, 10),
+		hashGroupIds = options.hashGroupIds ~= false,
+		warned = {},
+		entries = {} :: { [Player]: any },
+		names = {} :: { [string]: number }, -- name → when it may be forgotten (math.huge while in the server)
+		gameDeaths = false, -- the game reports deaths itself, so automatic ones are off
+		connections = {} :: { RBXScriptConnection },
+		closing = false,
+		lastWindowAt = os.clock(),
+		lastSecondAt = os.clock(),
+		lastPosAt = os.clock(),
+		lastBeat = nil :: number?,
+		datastore = nil :: any,
+		gone = setmetatable({}, { __mode = "k" }) :: { [Player]: boolean }, -- players who left (their Player lingers)
+		friendPairs = {} :: { [string]: boolean }, -- "<user ID>:<user ID>", smaller first → friends (friendsInServer)
+		friendJobs = {} :: { any },
+		friendsBusy = false,
+		-- init.luau's: calls made for a player before Glitchless saw them join, made when it does (or dropped)
+		onPlayer = nil :: ((Player) -> ())?,
+		onPlayerGone = nil :: ((Player) -> ())?,
+	}, Server)
+	self.warn = function(key: string, message: string)
+		warnOnce(self, key, message)
+	end
+	local jobId = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID(false)
+	self.matchId = if options.serverAsMatch ~= false then jobId else nil
+	self.sender = Sender.new({
+		intake = options.intake or "https://api.glitchless.gg",
+		token = options.clientToken,
+		perMinute = self.perMinute,
+		request = options.request or httpRequest,
+		spawn = function(fn)
+			task.spawn(fn)
+		end,
+		now = os.clock,
+		warn = self.warn,
+	})
+	self.ticks = Ticks.new(nowMs)
+	self.serverSession = self:newSession("server", nil)
+	if self.matchId then
+		self.serverSession:setGroup("match", self.matchId, nil)
+	end
+	self.serverSession.nextFlushAt = os.clock() + self.flushS
+	self:setUpRemote()
+	self:startClient()
+	self:connect()
+	for _, player in Players:GetPlayers() do
+		self:playerAdded(player)
+	end
+	return self
+end
+
+export type Server = typeof(Server.start(...))
+
+function Server.newSession(self: Server, role: string, device: any): any
+	local s = Session.new({
+		role = role,
+		service = self.service,
+		now = nowMs,
+		sessionId = "s_" .. randomHex(24),
+		sessionType = self.sessionType,
+		hashGroupIds = self.hashGroupIds,
+		positions = self.positions,
+		warn = self.warn,
+		device = device or (if role == "server"
+			then { browser = "Roblox", browser_version = version(), os = "Roblox", mobile = false }
+			else { browser = "Roblox" }),
+		server = if role == "server"
+			then {
+				tick_hz = Ticks.TARGET_HZ,
+				tick_source = "heartbeat",
+				max_players = Players.MaxPlayers,
+				build = if self.studio then "studio" else "dedicated",
+				region = self.options.region,
+				host = { os = "Roblox" },
+			}
+			else nil,
+		props = self.options.properties,
+	})
+	s.autoMatch = self.matchId ~= nil
+	s.loadSent = false
+	return s
+end
+
+-- ───────────────────────────── the client and the RemoteEvent ─────────────────────────────
+
+function Server.setUpRemote(self: Server)
+	local remote = self.module:FindFirstChild("GlitchlessRemote")
+	if not remote then
+		remote = Instance.new("RemoteEvent")
+		remote.Name = "GlitchlessRemote"
+		remote.Parent = self.module
+	end
+	self.remote = remote :: RemoteEvent
+end
+
+-- Puts the GlitchlessClient LocalScript (shipped inside the module) in StarterPlayerScripts, so every player who
+-- joins measures their frames without a line of client code. `client = false` leaves it to the game.
+function Server.startClient(self: Server)
+	if self.options.client == false then
+		return
+	end
+	local boot = self.module:FindFirstChild("GlitchlessClient")
+	local starter = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
+	if not boot or not starter or starter:FindFirstChild("GlitchlessClient") then
+		return
+	end
+	local copy = boot:Clone()
+	local ref = Instance.new("ObjectValue")
+	ref.Name = "Module"
+	ref.Value = self.module
+	ref.Parent = copy
+	copy.Parent = starter
+end
+
+function Server.tell(self: Server, player: Player, message: any)
+	pcall(function()
+		self.remote:FireClient(player, message)
+	end)
+end
+
+-- ───────────────────────────── players ─────────────────────────────
+
+function Server.remember(self: Server, player: Player, untilT: number)
+	for _, n in { player.Name, player.DisplayName, tostring(player.UserId) } do
+		if n ~= "" then
+			self.names[n] = untilT
+		end
+	end
+end
+
+function Server.scrubList(self: Server): { string }
+	local t = os.clock()
+	local out = {}
+	for n, untilT in self.names do
+		if untilT >= t then
+			table.insert(out, n)
+		else
+			self.names[n] = nil
+		end
+	end
+	-- longest first, so "Bob_2" goes before "Bob"
+	table.sort(out, function(a, b)
+		return #a > #b
+	end)
+	return out
+end
+
+function Server.playerAdded(self: Server, player: Player)
+	if self.entries[player] then
+		return
+	end
+	self:remember(player, math.huge)
+	local entry = {
+		player = player,
+		session = nil :: any,
+		sampled = math.random() < (self.options.sampleRate or 1),
+		on = true,
+		ready = false, -- the saved choice has been read
+		tokens = 10,
+		tokensAt = os.clock(),
+		device = { browser = "Roblox" },
+		budgets = {},
+		budgetAt = os.clock(),
+		level = nil :: string?,
+	}
+	self.entries[player] = entry
+	if self.options.friendsInServer then
+		self:queueFriends(player)
+	end
+	if not entry.sampled then
+		self:tell(player, { op = "state", on = false })
+		self:added(player)
+		return
+	end
+	entry.session = self:newSession("player", nil)
+	entry.session.player = player
+	-- spread over the flush interval, so a full server's first batches don't all go in the same second
+	entry.session.nextFlushAt = os.clock() + self.flushS * (0.5 + 0.5 * math.random())
+	if entry.session.autoMatch then
+		entry.session:setGroup("match", self.matchId, nil)
+	end
+	if self.options.joinedWithFriend then
+		-- Followed a friend into this server (joined from their profile or a friend's join button): only the yes or no
+		-- is kept, never whose ID it was.
+		local ok, follow = pcall(function()
+			return player.FollowUserId
+		end)
+		entry.followed = ok and type(follow) == "number" and follow ~= 0
+		entry.session:setProperties({ joined_with_friend = entry.followed })
+	end
+	self:readChoice(entry)
+	if self.options.deaths ~= false or self.options.seats then
+		self:watchCharacter(entry)
+	end
+	self:added(player)
+end
+
+-- The calls the game made for this player before Glitchless saw them join are made now.
+function Server.added(self: Server, player: Player)
+	if self.onPlayer then
+		self.onPlayer(player)
+	end
+end
+
+-- A player in the server whose join Glitchless hasn't handled yet (the game's PlayerAdded ran before Glitchless's, or
+-- Glitchless.init came after they joined): calls for them wait for it.
+function Server.awaiting(self: Server, player: any): boolean
+	return typeof(player) == "Instance"
+		and player:IsA("Player")
+		and self.entries[player] == nil
+		and not self.gone[player]
+		and player.Parent == Players
+end
+
+-- The player's saved choice (SPEC §4d), from the game's DataStore: "off" ends the session before anything is sent.
+function Server.readChoice(self: Server, entry: any)
+	local function decide(choice: string?)
+		if self.entries[entry.player] ~= entry then
+			return
+		end
+		entry.ready = true
+		if entry.chosen ~= nil then
+			-- the player chose while the saved choice was being read: theirs stands
+			self:tell(entry.player, { op = "state", on = entry.on and entry.sampled })
+			return
+		end
+		local on = if choice == "off" then false elseif choice == "on" then true else not self.options.optIn
+		if not on then
+			self:turnOff(entry, false)
+		else
+			self:tell(entry.player, { op = "state", on = true })
+		end
+	end
+	if self.options.saveChoice == false then
+		decide(nil)
+		return
+	end
+	task.spawn(function()
+		local ok, value = pcall(function()
+			return self:store():GetAsync("u" .. entry.player.UserId)
+		end)
+		if not ok then
+			self.warn("datastore", "the player's Glitchless setting couldn't be read from DataStore (in Studio, turn on Enable Studio Access to API Services): " .. tostring(value))
+		end
+		decide(if ok and type(value) == "string" then value else nil)
+	end)
+end
+
+function Server.store(self: Server): any
+	if not self.datastore then
+		self.datastore = game:GetService("DataStoreService"):GetDataStore("Glitchless")
+	end
+	return self.datastore
+end
+
+function Server.saveChoice(self: Server, player: Player, on: boolean)
+	if self.options.saveChoice == false then
+		return
+	end
+	task.spawn(function()
+		local ok, err = pcall(function()
+			self:store():SetAsync("u" .. player.UserId, if on then "on" else "off")
+		end)
+		if not ok then
+			self.warn("datastore-save", "the player's Glitchless setting couldn't be saved to DataStore: " .. tostring(err))
+		end
+	end)
+end
+
+-- The player turned Glitchless off: nothing more is measured or sent, and what was waiting is dropped.
+function Server.turnOff(self: Server, entry: any, save: boolean)
+	entry.on = false
+	if save then
+		entry.chosen = false
+		self:saveChoice(entry.player, false)
+	end
+	local s = entry.session
+	if s then
+		local id = s.id
+		entry.offLevel = if s.levelOpen then s.level else nil
+		entry.level = s.level
+		s:drop()
+		self.sender:clear(function(envelope)
+			return envelope.session_id == id
+		end)
+		entry.session = nil
+	end
+	self:tell(entry.player, { op = "state", on = false })
+end
+
+function Server.turnOn(self: Server, entry: any)
+	entry.chosen = true
+	if entry.on then
+		self:saveChoice(entry.player, true)
+		return
+	end
+	entry.on = true
+	self:saveChoice(entry.player, true)
+	if not entry.sampled then
+		return
+	end
+	local s = self:newSession("player", entry.device)
+	s.level = entry.level
+	s.offLevel = entry.offLevel
+	s:changeCtx(nowMs())
+	s.nextFlushAt = os.clock() + self.flushS
+	s.player = entry.player
+	entry.session = s
+	if s.autoMatch then
+		s:setGroup("match", self.matchId, nil)
+	end
+	if entry.followed ~= nil then
+		s:setProperties({ joined_with_friend = entry.followed })
+	end
+	self:tell(entry.player, { op = "state", on = true })
+end
+
+function Server.playerRemoving(self: Server, player: Player, reason: any)
+	local entry = self.entries[player]
+	self:remember(player, os.clock() + NAME_MEMORY_S)
+	self.gone[player] = true
+	if self.onPlayerGone then
+		self.onPlayerGone(player)
+	end
+	if self.options.friendsInServer then
+		self:forgetFriends(player)
+	end
+	if not entry then
+		return
+	end
+	self.entries[player] = nil
+	local s = entry.session
+	if not s then
+		return
+	end
+	local kicked = typeof(reason) == "EnumItem" and (reason.Name == "CreatorKick" or reason.Name == "PlatformKick")
+	Server.flushPositions(s)
+	s:finish(if kicked then "kicked" else "quit")
+	self:flushSession(s, true)
+end
+
+-- Each character the player spawns: its Humanoid's deaths (`deaths`) and the seats it sits in (`seats`).
+function Server.watchCharacter(self: Server, entry: any)
+	local function watch(character: Model)
+		local humanoid = character:FindFirstChildOfClass("Humanoid") or character:WaitForChild("Humanoid", 10)
+		if not humanoid or not humanoid:IsA("Humanoid") then
+			return
+		end
+		if self.options.seats then
+			humanoid.Seated:Connect(function(active, seat)
+				if active and seat then
+					pcall(self.sat, self, entry, seat)
+				end
+			end)
+		end
+		if self.options.deaths == false then
+			return
+		end
+		humanoid.Died:Connect(function()
+			if self.gameDeaths or not entry.session then
+				return
+			end
+			local token = {}
+			entry.autoDeath = token
+			local at = nowMs()
+			local pos = self:positionOf(entry.player)
+			-- A second for the game to report this death itself (with its cause); then it goes as it is.
+			task.delay(1, function()
+				if entry.autoDeath ~= token or self.gameDeaths or not entry.session then
+					return
+				end
+				entry.autoDeath = nil
+				entry.session:death(pos or {}, at)
+			end)
+		end)
+	end
+	if entry.player.Character then
+		task.spawn(watch, entry.player.Character)
+	end
+	table.insert(self.connections, entry.player.CharacterAdded:Connect(watch))
+end
+
+function Server.positionOf(self: Server, player: Player): { x: number, y: number, z: number }?
+	local character = player.Character
+	local root = character and (character.PrimaryPart or character:FindFirstChild("HumanoidRootPart"))
+	if root and root:IsA("BasePart") then
+		local p = root.Position
+		return { x = p.X, y = p.Y, z = p.Z }
+	end
+	return nil
+end
+
+-- ───────────────────────────── extras the game turns on ─────────────────────────────
+
+-- A ProximityPrompt the player triggered (`prompts`): one more `prompt` in their counters, grouped by the prompt's
+-- ActionText and ObjectText, the game's words, scrubbed of players' names first (a prompt on a player's plot can say
+-- whose it is).
+function Server.promptTriggered(self: Server, prompt: any, player: Player)
+	local entry = self.entries[player]
+	local s = entry and entry.session
+	if not s then
+		return
+	end
+	local names = self:scrubList()
+	local what = {}
+	local action = Words.name(prompt.ActionText)
+	if action then
+		what.action = Words.scrub(action, names)
+	end
+	local object = Words.name(prompt.ObjectText)
+	if object then
+		what.object = Words.scrub(object, names)
+	end
+	s:count("prompt", what)
+end
+
+-- The player's character sat in a seat (`seats`): one more `sit`, grouped by the seat's name (its model's when the seat
+-- still has its class's name) and whether it drives (`vehicle`, a VehicleSeat).
+function Server.sat(self: Server, entry: any, seat: Instance)
+	local s = entry.session
+	if not s or not (seat:IsA("Seat") or seat:IsA("VehicleSeat")) then
+		return
+	end
+	local name = seat.Name
+	local parent = seat.Parent
+	if (name == "Seat" or name == "VehicleSeat") and parent and parent ~= workspace then
+		name = parent.Name
+	end
+	local word = Words.name(name)
+	s:count("sit", { seat = if word then Words.scrub(word, self:scrubList()) else nil, vehicle = seat:IsA("VehicleSeat") })
+end
+
+local function pairKey(a: Player, b: Player): string
+	local x, y = a.UserId, b.UserId
+	if x > y then
+		x, y = y, x
+	end
+	return tostring(x) .. ":" .. tostring(y)
+end
+
+-- A player joined (`friendsInServer`): whether they are friends with each player already here is asked of Roblox
+-- (Player:IsFriendsWith, which waits on a web request), one pair at a time in a thread of its own, never in a frame,
+-- and kept while both are in the server.
+function Server.queueFriends(self: Server, player: Player)
+	for _, other in Players:GetPlayers() do
+		if other ~= player then
+			table.insert(self.friendJobs, { a = player, b = other, tries = 0 })
+		end
+	end
+	if #self.friendJobs == 0 or self.friendsBusy then
+		return
+	end
+	self.friendsBusy = true
+	task.spawn(function()
+		while #self.friendJobs > 0 and not self.closing do
+			local job = table.remove(self.friendJobs, 1)
+			local key = pairKey(job.a, job.b)
+			if self.entries[job.a] and self.entries[job.b] and self.friendPairs[key] == nil then
+				local ok, yes = pcall(function()
+					return job.a:IsFriendsWith(job.b.UserId)
+				end)
+				if ok then
+					self.friendPairs[key] = yes == true
+				elseif job.tries < 2 then
+					-- Roblox's web request failed: try again in a moment, twice at most
+					job.tries += 1
+					table.insert(self.friendJobs, job)
+					task.wait(2)
+				end
+			end
+		end
+		self.friendsBusy = false
+	end)
+end
+
+function Server.forgetFriends(self: Server, player: Player)
+	local id = tostring(player.UserId)
+	for key in self.friendPairs do
+		local a, b = string.match(key, "^(.-):(.*)$")
+		if a == id or b == id then
+			self.friendPairs[key] = nil
+		end
+	end
+end
+
+-- How many of the player's friends are in the server now. A player who turned Glitchless off isn't counted in anyone's.
+function Server.friendsOf(self: Server, player: Player): number
+	local n = 0
+	for other, entry in self.entries do
+		if other ~= player and entry.on and self.friendPairs[pairKey(player, other)] then
+			n += 1
+		end
+	end
+	return n
+end
+
+-- ───────────────────────────── the map ─────────────────────────────
+
+-- Draws a top-down map of the place (or of `options.area`, within `options.bounds`) and sends it as a `map` event for
+-- the level `options.level`, the zone `options.zone`, or the whole place (neither), in a batch of its own: a map is
+-- the game's, not a player's, so it goes under the game's service with no session_start (it starts no session).
+-- Returns the map ({ axis, bounds, size, image, top, bottom }), or nil and why.
+function Server.captureMap(self: Server, options: any): (any, string?)
+	local map, why = Map.capture(options)
+	if not map then
+		self.warn("map:" .. tostring(why), "the map wasn't drawn: " .. tostring(why))
+		return nil, why
+	end
+	local names = self:scrubList()
+	local level, zone = Words.name(options.level), Words.name(options.zone)
+	local e = {
+		type = "map",
+		ts = nowMs(),
+		level = if level then Words.scrub(level, names) else nil,
+		zone = if zone then Words.scrub(zone, names) else nil,
+		axis = map.axis,
+		bounds = map.bounds,
+		size = map.size,
+		image = map.image,
+	}
+	self.sender:add({
+		service = self.service,
+		env = self.env,
+		version = self.version,
+		session_id = "s_" .. randomHex(24),
+		sdk = SDK,
+		batch_id = "b_" .. randomHex(16),
+		events = Json.array({ e }),
+	}, false)
+	self.sender:pump()
+	if self.debug then
+		print(string.format("[glitchless] map of %s sent: %d×%d px, %.0f KB, bounds min [%g, %g], max [%g, %g] (x, z)", if level then "level " .. level elseif zone then "zone " .. zone else "the place", map.size[1], map.size[2], #map.image / 1024, map.bounds.min[1], map.bounds.min[2], map.bounds.max[1], map.bounds.max[2]))
+	end
+	return map, nil
+end
+
+-- ───────────────────────────── what clients send ─────────────────────────────
+
+function Server.allow(self: Server, entry: any): boolean
+	local t = os.clock()
+	entry.tokens = math.min(10, entry.tokens + (t - entry.tokensAt))
+	entry.tokensAt = t
+	if entry.tokens < 1 then
+		return false
+	end
+	entry.tokens -= 1
+	return true
+end
+
+-- How many events of a type a player's client may send a minute.
+local PER_MINUTE = {
+	frame_window = 30, hitch = 60, counts = 30, load = 2, error = 60, props = 30, zone = 60,
+	custom = 600, level_start = 120, level_complete = 120, level_fail = 120, level_abandon = 120, death = 120,
+}
+
+function Server.budget(self: Server, entry: any, kind: string): boolean
+	local t = os.clock()
+	if t - entry.budgetAt >= 60 then
+		entry.budgets = {}
+		entry.budgetAt = t
+	end
+	local used = (entry.budgets[kind] or 0) + 1
+	entry.budgets[kind] = used
+	return used <= (PER_MINUTE[kind] or 0)
+end
+
+function Server.onClient(self: Server, player: Player, message: any)
+	local entry = self.entries[player]
+	if not entry or type(message) ~= "table" or not self:allow(entry) then
+		return
+	end
+	local op = message.op
+	if op == "hello" then
+		entry.device = Inbox.device(message.device)
+		if entry.session then
+			entry.session.device = entry.device
+		end
+		if entry.ready then
+			self:tell(player, { op = "state", on = entry.on and entry.sampled })
+		end
+	elseif op == "enabled" then
+		if message.on == true then
+			self:turnOn(entry)
+		elseif message.on == false then
+			self:turnOff(entry, true)
+		end
+	elseif op == "events" and type(message.events) == "table" then
+		local s = entry.session
+		if not s then
+			return
+		end
+		local n = 0
+		for _, raw in message.events do
+			n += 1
+			if n > Inbox.MAX_EVENTS then
+				break
+			end
+			local e = Inbox.event(raw)
+			if e and self:budget(entry, e.type) then
+				self:apply(entry, s, e)
+			end
+		end
+	end
+end
+
+-- A checked client event, applied to the player's session.
+function Server.apply(self: Server, entry: any, s: any, e: any)
+	local t = nowMs()
+	if e.ts == nil or e.ts > t + 2000 or e.ts < s.startedAt - 5000 then
+		e.ts = t
+	end
+	local ty = e.type
+	if ty == "frame_window" and self.options.friendsInServer then
+		e.ctx = e.ctx or {}
+		e.ctx.friends_in_server = self:friendsOf(entry.player)
+		s:push(e)
+	elseif ty == "frame_window" or ty == "counts" then
+		s:push(e)
+	elseif ty == "hitch" then
+		e.recent = s:recentBefore(e.ts, 1500)
+		s:push(e)
+	elseif ty == "load" then
+		if not s.loadSent then
+			s.loadSent = true
+			-- From the player joining the server to their first frame after the game loaded: the loading screen.
+			s:push({ type = "load", ts = e.ts, ttff_ms = math.clamp(e.ts - s.startedAt, 0, 600000) })
+		end
+	elseif ty == "error" then
+		self:reportError(s, e.kind, e.message, e.stack, e.attrs, e.ts)
+	elseif ty == "custom" then
+		s:track(e.name, e.attrs, e.ts)
+	elseif ty == "level_start" then
+		s:levelStart(e.level, e.attrs, e.ts)
+	elseif ty == "level_complete" then
+		s:levelComplete(e.level, { duration_s = e.duration_s, score = e.score }, e.ts)
+	elseif ty == "level_fail" then
+		s:levelFail(e.level, { cause = e.cause }, e.ts)
+	elseif ty == "level_abandon" then
+		s:levelAbandon(e.level, nil, e.ts)
+	elseif ty == "death" then
+		self:death(entry, { cause = e.cause }, e.ts)
+	elseif ty == "props" then
+		s:setProperties(e.props, e.ts, e.remove)
+	elseif ty == "zone" then
+		s:setZone(e.zone, e.ts)
+	end
+end
+
+-- An error from a script: scrubbed of players' names, read into an error event and queued on `s`.
+function Server.reportError(self: Server, s: any, kind: string, message: string, stack: string?, attrs: any, ts: number?)
+	local names = self:scrubList()
+	local report = Errors.read(Words.scrub(message, names), if stack then Words.scrub(stack, names) else nil)
+	if report.own then
+		return
+	end
+	s:error({
+		ts = ts,
+		kind = kind,
+		message = report.message,
+		stack = report.stack,
+		source = report.source,
+		line = report.line,
+		fn = report.fn,
+		fingerprint = Errors.fingerprint(kind, report.message, report.fn),
+		attrs = Words.attrs(attrs),
+	})
+end
+
+function Server.death(self: Server, entry: any, info: any, ts: number?)
+	if not entry then
+		return
+	end
+	entry.autoDeath = nil
+	if not entry.session then
+		return
+	end
+	local d = table.clone(info)
+	if self.positions and d.x == nil then
+		local p = self:positionOf(entry.player)
+		if p then
+			d.x, d.y, d.z = p.x, p.y, p.z
+		end
+	end
+	entry.session:death(d, ts)
+end
+
+-- ───────────────────────────── the loop ─────────────────────────────
+
+function Server.connect(self: Server)
+	local c = self.connections
+	table.insert(c, Players.PlayerAdded:Connect(function(player)
+		self:playerAdded(player)
+	end))
+	table.insert(c, Players.PlayerRemoving:Connect(function(player, reason)
+		self:playerRemoving(player, reason)
+	end))
+	if self.options.prompts then
+		table.insert(c, game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt, player)
+			local ok, err = pcall(self.promptTriggered, self, prompt, player)
+			if not ok then
+				self.warn("prompt", "a ProximityPrompt couldn't be counted: " .. tostring(err))
+			end
+		end))
+	end
+	table.insert(c, self.remote.OnServerEvent:Connect(function(player, message)
+		local ok, err = pcall(self.onClient, self, player, message)
+		if not ok then
+			self.warn("client-message", "a client's message couldn't be read: " .. tostring(err))
+		end
+	end))
+	-- A server Script's error stops its thread, never the server, and a server often closes right after one (its
+	-- last players left, a save failed at shutdown): `server_script`, which no one reads as a crash.
+	table.insert(c, ScriptContext.Error:Connect(function(message, stack)
+		pcall(self.reportError, self, self.serverSession, "server_script", tostring(message), tostring(stack), nil, nil)
+	end))
+	table.insert(c, RunService.Heartbeat:Connect(function(dt)
+		local ok, err = pcall(self.beat, self, dt)
+		if not ok then
+			self.warn("loop", "Glitchless's server loop failed: " .. tostring(err))
+		end
+	end))
+	game:BindToClose(function()
+		self:close()
+	end)
+end
+
+-- A Stats time, in milliseconds (Stats reports them in seconds).
+function Server.statMs(key: string): number?
+	local ok, v = pcall(function()
+		return (Stats :: any)[key]
+	end)
+	return if ok and type(v) == "number" and v == v then v * 1000 else nil
+end
+
+function Server.beat(self: Server, dt: number)
+	if self.closing then
+		return
+	end
+	local t = os.clock()
+	self.ticks:tick(dt * 1000, Server.statMs("HeartbeatTime"), Server.statMs("PhysicsStepTime"))
+	if self.positions and t - self.lastPosAt >= 1 / self.positionHz then
+		self.lastPosAt = t
+		self:samplePositions()
+	end
+	if t - self.lastSecondAt >= 1 then
+		self.lastSecondAt = t
+		self:second()
+	end
+	if t - self.lastWindowAt >= self.windowS then
+		self.lastWindowAt = t
+		self:closeWindows()
+	end
+end
+
+function Server.second(self: Server)
+	local players = Players:GetPlayers()
+	self.ticks:players(#players)
+	for _, p in players do
+		local ok, ping = pcall(function()
+			return p:GetNetworkPing()
+		end)
+		if ok and type(ping) == "number" and ping > 0 then
+			self.ticks:playerPing(ping * 1000)
+		end
+	end
+	-- A server session lasts the server's life, cut every 6 hours so a day's numbers don't wait for it to close.
+	local s = self.serverSession
+	if nowMs() - s.startedAt >= MAX_SERVER_SESSION_MS then
+		s:finish("max_duration")
+		self:flushSession(s, true)
+		local groups = table.clone(s.groups)
+		self.serverSession = self:newSession("server", nil)
+		for kind, id in groups do
+			self.serverSession.groups[kind] = id
+			self.serverSession:push({ type = "group", kind = kind, id = id })
+		end
+		self.serverSession:changeCtx(nowMs())
+		self.serverSession.nextFlushAt = os.clock() + self.flushS
+	end
+	-- Each session's batch on its turn: every `flushInterval` seconds, longer when the budget has to go round more
+	-- sessions (a full server's players each send less often, with more in each batch).
+	local sessions = { self.serverSession }
+	for _, entry in self.entries do
+		if entry.session then
+			table.insert(sessions, entry.session)
+		end
+	end
+	local interval = math.max(self.flushS, #sessions * 60 / (self.perMinute * 0.8))
+	local t = os.clock()
+	for _, sess in sessions do
+		if t >= (sess.nextFlushAt or 0) then
+			sess.nextFlushAt = t + interval
+			self:flushSession(sess, false)
+		end
+	end
+	self.sender:pump()
+end
+
+function Server.samplePositions(self: Server)
+	local t = nowMs()
+	for _, entry in self.entries do
+		local s = entry.session
+		if s then
+			local p = self:positionOf(entry.player)
+			if p then
+				s.pts = s.pts or Json.array({})
+				if #s.pts < 200 then
+					local function r(v: number): number
+						return math.floor(v * 100 + 0.5) / 100
+					end
+					table.insert(s.pts, { t, r(p.x), r(p.y), r(p.z) })
+				end
+			end
+		end
+	end
+end
+
+function Server.closeWindows(self: Server)
+	local countsOk = self.sender:has("counts")
+	local mem
+	pcall(function()
+		mem = Stats:GetTotalMemoryUsageMb()
+	end)
+	local kbIn, kbOut
+	pcall(function()
+		kbIn, kbOut = Stats.DataReceiveKbps * 8, Stats.DataSendKbps * 8 -- Stats says kilobytes a second; the wire, kilobits
+	end)
+	local players = #Players:GetPlayers()
+	local sw = self.ticks:close({ players = players, mem_mb = mem, in_kbps = kbIn, out_kbps = kbOut })
+	self.serverSession:push(sw)
+	self.serverSession:closeWindow(nil, countsOk)
+	for _, entry in self.entries do
+		local s = entry.session
+		if s then
+			s:closeWindow(nil, countsOk)
+			Server.flushPositions(s)
+		end
+	end
+end
+
+-- The positions sampled since the window began, as one pos event.
+function Server.flushPositions(s: any)
+	if s.pts and #s.pts > 0 then
+		s:push({ type = "pos", ts = s.pts[1][1], pts = s.pts })
+		s.pts = nil
+	end
+end
+
+-- Cuts a session's batch and gives it to the sender. `now`: it ended, so it goes on the next pump.
+function Server.flushSession(self: Server, s: any, now: boolean)
+	local events = s:take()
+	if not events or #events == 0 then
+		return
+	end
+	-- No player's name or user ID leaves the server, wherever the game or a client put one.
+	local names = Words.names(self:scrubList())
+	for _, e in events do
+		Words.scrubTree(e, names)
+	end
+	local envelope: { [string]: any } = {
+		service = self.service,
+		env = self.env,
+		version = self.version,
+		session_id = s.id,
+		sdk = SDK,
+		batch_id = "b_" .. randomHex(16),
+		events = Json.array(events),
+	}
+	if s.role == "server" then
+		envelope.role = "server"
+	end
+	self.sender:add(envelope, s.role == "server")
+	if now then
+		self.sender:pump()
+	end
+end
+
+-- The server is closing (BindToClose): every session ends and everything goes now. Roblox gives a closing server 30
+-- seconds; this takes up to 25.
+function Server.close(self: Server)
+	if self.closing then
+		return
+	end
+	self:closeWindows()
+	self.closing = true
+	for player, entry in self.entries do
+		if entry.session then
+			Server.flushPositions(entry.session)
+			entry.session:finish("close")
+			self:flushSession(entry.session, false)
+		end
+		self.entries[player] = nil
+	end
+	self.serverSession:finish("close")
+	self:flushSession(self.serverSession, false)
+	local deadline = os.clock() + 25
+	while self.sender:waiting() > 0 and os.clock() < deadline and not self.sender.stopped do
+		self.sender:pump(true)
+		task.wait(0.25)
+	end
+	for _, c in self.connections do
+		c:Disconnect()
+	end
+end
+
+-- ───────────────────────────── the game's calls ─────────────────────────────
+
+-- The session a call from a server script is for: a player's, or nil (with one warning) for anything else.
+function Server.sessionOf(self: Server, player: any): any
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		self.warn("player-arg", "on the server, Glitchless's calls take the player first (Glitchless.track(player, name, attrs)); use Glitchless.server for the server's own events")
+		return nil
+	end
+	local entry = self.entries[player]
+	return entry and entry.session
+end
+
+function Server.entryOf(self: Server, player: any): any
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return nil
+	end
+	return self.entries[player]
+end
+
+-- Tells a player's client its context changed, so its frame window closes there too.
+function Server.changed(self: Server, player: Player)
+	self:tell(player, { op = "ctx" })
+end
+
+function Server.newRunId(): string
+	return "r_" .. randomHex(12)
+end
+
+function Server.setGroup(self: Server, s: any, kind: string, id: any, attrs: any): string?
+	if kind == "match" then
+		s.autoMatch = false
+	end
+	if kind == "run" and id == nil then
+		id = true
+	end
+	if kind == "run" and type(id) == "string" then
+		-- A saved run carried on: in anonymous mode it becomes a new run, said to be resumed (SPEC §1 groups).
+		return s:setGroup("run", true, attrs, nil, Server.newRunId, true)
+	end
+	return s:setGroup(kind, id, attrs, nil, Server.newRunId)
+end
+
+function Server.endGroup(self: Server, s: any, kind: string)
+	if kind == "match" then
+		s.autoMatch = false
+	end
+	s:setGroup(kind, nil, nil)
+end
+
+return Server
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000B"><Properties><string name="Name">Session</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: one session as the Roblox server keeps it, a player's or the server's own (SPEC §2, §5e).
+--
+-- On Roblox only the server can send, so the server holds every session in the experience: one per player, from
+-- PlayerAdded to PlayerRemoving, and its own (role "server", filed under "<service>.server"). A session here is its
+-- queue of events and what every event carries: the level, the zone and the groups (match, party, run) at the time
+-- the event happened, its properties and its counters. The game's calls from server scripts and what a player's
+-- client sends (Inbox.luau checks that first) both land here, so the rules are applied once, in one place:
+--   - a level's outcome needs its start: one for a level not started in this session is dropped, and one that comes
+--     after the session ended (a level torn down as the player leaves) too, since the session already sent the
+--     level_abandon;
+--   - what each event carries is looked up by its time (`history`), so a frame window the client measured before a
+--     level started carries the level before it, even though it arrives after;
+--   - properties go in session_start when set before the first batch, later as one `props` event a window at most;
+--   - counters (`count`) add up into one `counts` event a window.
+-- Pure Luau: no Roblox APIs, so Lune drives it in roblox/test.
+
+local Json = require(script.Parent.Json)
+local Words = require(script.Parent.Words)
+local Sketch = require(script.Parent.Sketch)
+
+local Session = {}
+Session.__index = Session
+
+local MAX_QUEUE = 2000
+local MAX_HISTORY = 32
+local MAX_RECENT = 20
+local MAX_COUNT_ENTRIES = 64
+local MAX_COUNT_ATTRS = 4
+local MAX_COUNT_N = 1000000
+local MAX_ERRORS_PER_FINGERPRINT = 25
+local MAX_DISCONNECTS = 20
+
+export type Config = {
+	role: string, -- "player" or "server"
+	service: string,
+	now: () -> number, -- epoch ms
+	sessionId: string,
+	sessionType: string,
+	hashGroupIds: boolean,
+	positions: boolean,
+	warn: (key: string, message: string) -> (),
+	device: { [string]: any }?,
+	server: { [string]: any }?,
+	props: { [string]: any }?,
+	groups: { [string]: { id: string, attrs: { [string]: any }? } }?,
+	level: string?,
+	zone: string?,
+}
+
+type Ctx = { ts: number, level: string?, zone: string?, match: string?, party: string?, run: string? }
+
+function Session.new(cfg: Config)
+	local now = cfg.now()
+	local self = setmetatable({
+		cfg = cfg,
+		role = cfg.role,
+		id = cfg.sessionId,
+		startedAt = now,
+		queue = {} :: { any },
+		dropped = 0,
+		startSent = false,
+		ended = false,
+		device = cfg.device or {},
+		-- context
+		level = cfg.level,
+		zone = cfg.zone,
+		groups = {} :: { [string]: string },
+		history = {} :: { Ctx },
+		-- the attempt in play
+		levelOpen = false,
+		levelStartedAt = now,
+		leftLevel = nil :: string?,
+		offLevel = nil :: string?,
+		-- properties
+		props = {} :: { [string]: any },
+		propKeys = {} :: { [string]: boolean },
+		propKeyCount = 0,
+		propsSent = {} :: { [string]: any },
+		propsChangedAt = nil :: number?,
+		-- counters: the server-side window (a player's client counts its own and sends counts events)
+		countWin = nil :: any,
+		-- errors and recent game events
+		errorCounts = {} :: { [string]: number },
+		recent = {} :: { { name: string, ts: number } },
+		disconnects = 0,
+	}, Session)
+	self.countWin = self:newCountWindow(now)
+	table.insert(self.history, { ts = now - 1, level = self.level, zone = self.zone })
+	if cfg.props then
+		self:setProperties(cfg.props, now)
+	end
+	return self
+end
+
+export type Session = typeof(Session.new(...))
+
+-- ───────────────────────────── what every event carries ─────────────────────────────
+
+function Session.ctxAt(self: Session, ts: number): Ctx
+	local h = self.history
+	for i = #h, 1, -1 do
+		if h[i].ts <= ts then
+			return h[i]
+		end
+	end
+	return h[1]
+end
+
+-- The context changes at `ts`: a new entry with what changed and the rest as it was.
+function Session.changeCtx(self: Session, ts: number)
+	local entry: Ctx = {
+		ts = ts,
+		level = self.level,
+		zone = self.zone,
+		match = self.groups.match,
+		party = self.groups.party,
+		run = self.groups.run,
+	}
+	local last = self.history[#self.history]
+	if last and last.ts == ts then
+		self.history[#self.history] = entry
+	else
+		table.insert(self.history, entry)
+	end
+	if #self.history > MAX_HISTORY then
+		table.remove(self.history, 1)
+	end
+end
+
+local function stamp(e: any, ctx: Ctx)
+	if e.level == nil then
+		e.level = ctx.level
+	end
+	if e.zone == nil then
+		e.zone = ctx.zone
+	end
+	for _, kind in { "match", "party", "run" } do
+		if e[kind] == nil then
+			e[kind] = (ctx :: any)[kind]
+		end
+	end
+end
+
+-- Queues an event, with what it carries at its time. Events after the session ended are dropped.
+function Session.push(self: Session, e: any)
+	if self.ended then
+		return
+	end
+	e.ts = e.ts or self.cfg.now()
+	stamp(e, self:ctxAt(e.ts))
+	if #self.queue >= MAX_QUEUE then
+		self.dropped += 1
+		if self.dropped == 1 then
+			self.cfg.warn("queue", "a session's queue is full (" .. MAX_QUEUE .. " events): events are dropped until it is sent")
+		end
+		return
+	end
+	table.insert(self.queue, e)
+end
+
+function Session.remember(self: Session, name: string, ts: number)
+	table.insert(self.recent, { name = name, ts = ts })
+	if #self.recent > MAX_RECENT then
+		table.remove(self.recent, 1)
+	end
+end
+
+-- The names of the game events in the `ms` before `ts`, oldest first, each once: what a hitch or error came after.
+function Session.recentBefore(self: Session, ts: number, ms: number, max: number?): { string }
+	local out = Json.array({})
+	local seen = {}
+	for _, r in self.recent do
+		if r.ts <= ts and r.ts >= ts - ms and not seen[r.name] then
+			seen[r.name] = true
+			table.insert(out, r.name)
+		end
+	end
+	if max and #out > max then
+		out = Json.array(table.move(out, #out - max + 1, #out, 1, {}))
+	end
+	return out
+end
+
+local function round(v: number, digits: number): number
+	return Sketch.round(v, digits)
+end
+
+-- ───────────────────────────── levels and deaths ─────────────────────────────
+
+function Session.levelStart(self: Session, level: string, attrs: any, ts: number?)
+	local t = ts or self.cfg.now()
+	self:closeWindow(t) -- counters never span two levels
+	self.level = level
+	self.levelOpen = true
+	self.levelStartedAt = t
+	self.leftLevel = nil
+	self.offLevel = nil
+	self:changeCtx(t)
+	self:push({ type = "level_start", ts = t, level = level, attrs = Words.attrs(attrs) })
+	self:remember("level_start", t)
+end
+
+-- The attempt that was going when the player turned Glitchless off has no start in this session (SPEC §4d), and
+-- one that ended with the session already has its outcome.
+function Session.outcomeDropped(self: Session, level: string?): boolean
+	if level ~= nil and level == self.offLevel then
+		return true
+	end
+	return self.ended and level ~= nil and level == self.leftLevel
+end
+
+function Session.levelComplete(self: Session, level: string?, info: any, ts: number?)
+	local t = ts or self.cfg.now()
+	local lvl = level or self.level
+	if self:outcomeDropped(lvl) then
+		return
+	end
+	info = if type(info) == "table" then info else {}
+	local duration = tonumber(info.durationS or info.duration_s)
+	if lvl == self.level and duration == nil then
+		duration = (t - self.levelStartedAt) / 1000
+	end
+	local score = tonumber(info.score)
+	self.levelOpen = false
+	self:push({
+		type = "level_complete",
+		ts = t,
+		level = lvl,
+		duration_s = if duration then round(duration, 2) else nil,
+		score = if score and score == score and math.abs(score) ~= math.huge then score else nil,
+	})
+	self:remember("level_complete", t)
+end
+
+function Session.levelFail(self: Session, level: string?, info: any, ts: number?)
+	local t = ts or self.cfg.now()
+	local lvl = level or self.level
+	if self:outcomeDropped(lvl) then
+		return
+	end
+	info = if type(info) == "table" then info else {}
+	local cause = Words.name(info.cause)
+	if cause == "abandon" then
+		-- the cause "abandon" is reserved: such a fail is a level_abandon (SPEC §2)
+		self:levelAbandon(lvl, nil, t)
+		return
+	end
+	self.levelOpen = false
+	self:push({ type = "level_fail", ts = t, level = lvl, cause = cause })
+	self:remember("level_fail", t)
+end
+
+function Session.levelAbandon(self: Session, level: string?, reason: string?, ts: number?)
+	local t = ts or self.cfg.now()
+	local lvl = level or self.level
+	if reason == nil and self:outcomeDropped(lvl) then
+		return
+	end
+	self.levelOpen = false
+	self:push({
+		type = "level_abandon",
+		ts = t,
+		level = lvl,
+		duration_s = if lvl == self.level then round((t - self.levelStartedAt) / 1000, 2) else nil,
+		reason = reason,
+	})
+	self:remember("level_abandon", t)
+end
+
+-- A death. Its place goes only when positions are on (`positions`); the cause always does.
+function Session.death(self: Session, info: any, ts: number?)
+	local t = ts or self.cfg.now()
+	info = if type(info) == "table" then info else {}
+	local cause = Words.name(info.cause)
+	local e: { [string]: any } = { type = "death", ts = t, cause = cause }
+	if self.cfg.positions then
+		for _, k in { "x", "y", "z" } do
+			local v = tonumber(info[k])
+			if v and v == v and math.abs(v) < 1e7 then
+				e[k] = round(v, 2)
+			end
+		end
+	end
+	self:push(e)
+	self:remember("death:" .. (cause or ""), t)
+end
+
+-- ───────────────────────────── the game's own events ─────────────────────────────
+
+function Session.track(self: Session, name: any, attrs: any, ts: number?)
+	local n = Words.name(name)
+	if not n then
+		self.cfg.warn("track-name", "track() needs a name (a string of up to 64 characters)")
+		return
+	end
+	local t = ts or self.cfg.now()
+	self:push({ type = "custom", ts = t, name = n, attrs = Words.attrs(attrs) or {} })
+	self:remember(n, t)
+end
+
+function Session.newCountWindow(self: Session, ts: number)
+	return { startedAt = ts, entries = {}, list = {}, names = {}, dropped = 0 }
+end
+
+-- One more of a stream of events in this window (SPEC §1 count): the call's words and flags (the first 4 by key) say
+-- which entry it adds to, its numbers (the first 4) are added up, `n` adds to the count.
+function Session.count(self: Session, name: any, what: any, n: any, ts: number?)
+	local nm = Words.name(name)
+	if not nm then
+		return
+	end
+	local k = tonumber(n) or 1
+	k = math.min(math.floor(k), MAX_COUNT_N)
+	if k < 1 then
+		return
+	end
+	local attrs: { [string]: any } = {}
+	if type(what) == "table" then
+		attrs = what
+	elseif what ~= nil then
+		attrs = { what = what }
+	end
+	local keys = {}
+	for key in attrs do
+		if type(key) == "string" then
+			table.insert(keys, key)
+		end
+	end
+	table.sort(keys)
+	local group, sums = {}, {}
+	local grouped, summed = 0, 0
+	local id = nm
+	for _, key in keys do
+		local v = attrs[key]
+		local tv = typeof(v)
+		if tv == "EnumItem" then
+			v = v.Name
+			tv = "string"
+		end
+		if tv == "boolean" or tv == "string" then
+			if grouped < MAX_COUNT_ATTRS then
+				local word = if tv == "string" then Words.cut(v, 64) else v
+				group[Words.cut(key, 64)] = word
+				id ..= "\n" .. key .. "=" .. (if tv == "string" then "s" .. word else (if v then "b1" else "b0"))
+				grouped += 1
+			end
+		elseif tv == "number" and v == v and math.abs(v) ~= math.huge then
+			if summed < MAX_COUNT_ATTRS then
+				sums[Words.cut(key, 64)] = v
+				summed += 1
+			end
+		end
+	end
+	local t = ts or self.cfg.now()
+	local w = self.countWin
+	local entry = w.entries[id]
+	if not entry then
+		if #w.list < MAX_COUNT_ENTRIES then
+			entry = { name = nm, attrs = group, n = 0, sums = {}, first_ts = t }
+			w.entries[id] = entry
+			w.names[nm] = true
+			table.insert(w.list, entry)
+		elseif not w.names[nm] then
+			w.dropped += k -- a new name in a full window
+			return
+		else
+			-- a new group of a name already counted: its words become "(other)"
+			local other = nm .. "\n(other)"
+			entry = w.entries[other]
+			if not entry then
+				local blank = {}
+				for gk in group do
+					blank[gk] = "(other)"
+				end
+				entry = { name = nm, attrs = blank, n = 0, sums = {}, first_ts = t }
+				w.entries[other] = entry
+				table.insert(w.list, entry)
+			end
+		end
+	end
+	entry.n += k
+	local sumCount = 0
+	for _ in entry.sums do
+		sumCount += 1
+	end
+	for sk, sv in sums do
+		if entry.sums[sk] ~= nil then
+			entry.sums[sk] += sv
+		elseif sumCount < MAX_COUNT_ATTRS then
+			entry.sums[sk] = sv
+			sumCount += 1
+		end
+	end
+end
+
+-- ───────────────────────────── properties ─────────────────────────────
+
+-- Sets properties (nil or Json.null removes one: pass `remove` for keys to remove). What breaks the rules is
+-- dropped with one warning per key.
+function Session.setProperties(self: Session, props: any, ts: number?, remove: { string }?)
+	if type(props) ~= "table" then
+		props = {}
+	end
+	local t = ts or self.cfg.now()
+	local changed = false
+	local function apply(key: string, value: any)
+		local problem = Words.propKeyProblem(key)
+		if problem then
+			self.cfg.warn("prop:" .. tostring(key), "property " .. tostring(key) .. " is dropped: " .. problem)
+			return
+		end
+		if not self.propKeys[key] then
+			if self.propKeyCount >= Words.MAX_PROPS then
+				self.cfg.warn("prop-count", "a session has at most " .. Words.MAX_PROPS .. " properties: " .. key .. " is dropped")
+				return
+			end
+			self.propKeys[key] = true
+			self.propKeyCount += 1
+		end
+		if value == nil or value == Json.null then
+			if self.props[key] ~= nil then
+				self.props[key] = nil
+				changed = true
+			end
+			return
+		end
+		local v = Words.propValue(value)
+		if v == nil then
+			self.cfg.warn("prop-value:" .. key, "property " .. key .. " is dropped: its value is not a word, a flag or a whole number, or it looks like it says who the player is")
+			return
+		end
+		if self.props[key] ~= v then
+			self.props[key] = v
+			changed = true
+		end
+	end
+	local keys = {}
+	for k in props do
+		table.insert(keys, k)
+	end
+	table.sort(keys, function(a, b)
+		return tostring(a) < tostring(b)
+	end)
+	for _, k in keys do
+		apply(k, props[k])
+	end
+	for _, k in remove or {} do
+		apply(k, nil)
+	end
+	if changed then
+		self.propsChangedAt = t
+	end
+end
+
+-- The properties changed since the server last heard: a props event, or nil.
+function Session.propsEvent(self: Session): any
+	if not self.startSent or self.propsChangedAt == nil then
+		return nil
+	end
+	local diff = {}
+	local any = false
+	for k, v in self.props do
+		if self.propsSent[k] ~= v then
+			diff[k] = v
+			any = true
+		end
+	end
+	for k in self.propsSent do
+		if self.props[k] == nil then
+			diff[k] = Json.null
+			any = true
+		end
+	end
+	local ts = self.propsChangedAt
+	self.propsChangedAt = nil
+	if not any then
+		return nil -- set and changed back within the window
+	end
+	self.propsSent = table.clone(self.props)
+	return { type = "props", ts = ts, props = diff }
+end
+
+-- ───────────────────────────── groups and zones ─────────────────────────────
+
+-- Sets a group (`id` nil ends it). Returns the ID sent, or nil. A run with no ID gets a new one (`newRunId`).
+function Session.setGroup(self: Session, kind: string, id: any, attrs: any, ts: number?, newRunId: (() -> string)?, resumed: boolean?): string?
+	if not Words.GROUP_KINDS[kind] then
+		self.cfg.warn("group-kind", "setGroup's kind is match, party or run, not " .. tostring(kind))
+		return nil
+	end
+	local t = ts or self.cfg.now()
+	local sent: string?
+	if id == nil then
+		if self.groups[kind] == nil then
+			return nil
+		end
+		sent = nil
+	elseif kind == "run" and id == true and newRunId then
+		sent = newRunId()
+	else
+		if not Words.validGroupId(id) then
+			self.cfg.warn("group-id", "a group ID is 8 to 64 of A-Z a-z 0-9 _ . : - (" .. tostring(id) .. " is dropped)")
+			return nil
+		end
+		sent = if kind ~= "run" and self.cfg.hashGroupIds then Words.hashGroupId(self.cfg.service, id) else id
+	end
+	local a = Words.attrs(attrs)
+	if sent ~= nil and self.groups[kind] == sent and a == nil then
+		return sent -- the same group again, nothing new to say
+	end
+	self:closeWindow(t) -- a window never spans two matches
+	self.groups[kind] = sent
+	self:changeCtx(t)
+	local e: { [string]: any } = { type = "group", ts = t, kind = kind, id = if sent == nil then Json.null else sent, attrs = a }
+	if resumed then
+		e.resumed = true
+	end
+	-- The event itself carries the group it sets (not the one it ends).
+	self:push(e)
+	return sent
+end
+
+function Session.setZone(self: Session, zone: any, ts: number?)
+	local z: string? = nil
+	if type(zone) == "string" then
+		local s = Words.cut(Words.trim(zone), 64)
+		z = if s ~= "" then s else nil
+	end
+	if z == self.zone then
+		return
+	end
+	local t = ts or self.cfg.now()
+	self:closeWindow(t)
+	self.zone = z
+	self:changeCtx(t)
+end
+
+-- ───────────────────────────── errors and the network ─────────────────────────────
+
+-- An error event already read (Errors.read) and scrubbed. 25 a session per fingerprint.
+function Session.error(self: Session, e: any)
+	local n = (self.errorCounts[e.fingerprint] or 0) + 1
+	self.errorCounts[e.fingerprint] = n
+	if n > MAX_ERRORS_PER_FINGERPRINT then
+		return
+	end
+	e.type = "error"
+	e.ts = e.ts or self.cfg.now()
+	e.recent = self:recentBefore(e.ts, 60000, 6)
+	self:push(e)
+	self:remember("error:" .. Words.cut(e.message or "", 40), e.ts)
+end
+
+function Session.disconnect(self: Session, reason: string, ts: number?)
+	if self.disconnects >= MAX_DISCONNECTS then
+		return
+	end
+	self.disconnects += 1
+	self:push({ type = "disconnect", ts = ts or self.cfg.now(), reason = reason })
+end
+
+-- ───────────────────────────── windows, batches and the end ─────────────────────────────
+
+-- Closes the server-side window: its counters as one counts event and the properties that changed as one props event.
+-- `countsOk` false drops counters (a server whose /v1/health doesn't list "counts"); nil keeps them until it answers.
+function Session.closeWindow(self: Session, ts: number?, countsOk: boolean?)
+	local t = ts or self.cfg.now()
+	local w = self.countWin
+	if #w.list > 0 or w.dropped > 0 then
+		self.countWin = self:newCountWindow(t)
+		if countsOk ~= false then
+			local list = Json.array({})
+			for _, c in w.list do
+				local entry: { [string]: any } = { name = c.name, attrs = c.attrs, n = c.n, first_ts = c.first_ts }
+				if next(c.sums) then
+					entry.sums = c.sums
+				end
+				table.insert(list, entry)
+			end
+			self:push({
+				type = "counts",
+				ts = w.startedAt,
+				duration_s = round(math.max(t - w.startedAt, 1) / 1000, 2),
+				dropped = w.dropped,
+				counts = list,
+			})
+		end
+	else
+		w.startedAt = t
+	end
+	local props = self:propsEvent()
+	if props then
+		self:push(props)
+	end
+end
+
+function Session.startEvent(self: Session): any
+	local e: { [string]: any } = {
+		type = "session_start",
+		ts = self.startedAt,
+		session_type = self.cfg.sessionType,
+		privacy = "anonymous",
+		device = self.device,
+	}
+	if self.role == "server" then
+		e.server = self.cfg.server
+	end
+	if next(self.props) then
+		e.props = table.clone(self.props)
+	end
+	self.propsSent = table.clone(self.props)
+	self.propsChangedAt = nil
+	return e -- no level, zone or group: session_start carries none (SPEC §5 groups)
+end
+
+-- The events to send now, oldest first, with session_start first in the session's first batch. Nil when there are
+-- none.
+function Session.take(self: Session): { any }?
+	if #self.queue == 0 and self.startSent then
+		return nil
+	end
+	local events = self.queue
+	self.queue = {}
+	if not self.startSent then
+		self.startSent = true
+		table.insert(events, 1, self:startEvent())
+		-- Properties set before the first batch went in session_start: a props event for them says nothing new.
+		local kept = {}
+		for _, e in events do
+			if e.type ~= "props" then
+				table.insert(kept, e)
+			end
+		end
+		events = kept
+	end
+	table.sort(events, function(a, b)
+		if a.type == "session_start" then
+			return b.type ~= "session_start"
+		elseif b.type == "session_start" then
+			return false
+		end
+		return a.ts < b.ts
+	end)
+	return events
+end
+
+-- The session ends: a level still open is abandoned (`reason`: quit, close, kicked…), then session_end.
+function Session.finish(self: Session, reason: string, ts: number?)
+	if self.ended then
+		return
+	end
+	local t = ts or self.cfg.now()
+	-- A player who leaves mid-level abandoned it; a server's map is never abandoned (it closes with the server).
+	if self.levelOpen and self.level ~= nil and self.role ~= "server" then
+		self.leftLevel = self.level
+		self:levelAbandon(self.level, if reason == "close" then "close" else "quit", t)
+	end
+	self:closeWindow(t)
+	self:push({ type = "session_end", ts = t, reason = reason, duration_s = round((t - self.startedAt) / 1000, 1) })
+	self.ended = true
+end
+
+-- Turned off by the player (SPEC §4d): no session_end, no abandon, everything waiting dropped.
+function Session.drop(self: Session)
+	self.queue = {}
+	self.countWin = self:newCountWindow(self.cfg.now())
+	if self.levelOpen then
+		self.offLevel = self.level
+	end
+	self.levelOpen = false
+	self.ended = true
+end
+
+return Session
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000C"><Properties><string name="Name">Sha1</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: SHA-1 of a string, for match and party IDs (SPEC §1 groups). Every Glitchless SDK sends a match's ID as
+-- "h_" and the first 24 hex characters of SHA-1("<service, lower case>:<id>"), so a Roblox server, its players and a
+-- game's other clients in one match send one ID. Roblox has no hash function scripts can call, so it is written out
+-- here with bit32. Luau strings are bytes, so this hashes the UTF-8 the other SDKs hash.
+
+local function sha1(text: string): string
+	local len = #text
+	local bytes = table.create(len + 72, 0)
+	for i = 1, len do
+		bytes[i] = string.byte(text, i)
+	end
+	bytes[len + 1] = 0x80
+	local total = len + 1
+	while total % 64 ~= 56 do
+		total += 1
+		bytes[total] = 0
+	end
+	local bits = len * 8
+	for i = 7, 0, -1 do
+		total += 1
+		bytes[total] = math.floor(bits / 2 ^ (i * 8)) % 256
+	end
+
+	local h0, h1, h2, h3, h4 = 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0
+	local w = table.create(80, 0)
+	for chunk = 0, total - 1, 64 do
+		for t = 0, 15 do
+			local o = chunk + t * 4
+			w[t + 1] = bit32.bor(bit32.lshift(bytes[o + 1], 24), bit32.lshift(bytes[o + 2], 16), bit32.lshift(bytes[o + 3], 8), bytes[o + 4])
+		end
+		for t = 17, 80 do
+			w[t] = bit32.lrotate(bit32.bxor(w[t - 3], w[t - 8], w[t - 14], w[t - 16]), 1)
+		end
+		local a, b, c, d, e = h0, h1, h2, h3, h4
+		for t = 1, 80 do
+			local f, k
+			if t <= 20 then
+				f, k = bit32.bor(bit32.band(b, c), bit32.band(bit32.bnot(b), d)), 0x5A827999
+			elseif t <= 40 then
+				f, k = bit32.bxor(b, c, d), 0x6ED9EBA1
+			elseif t <= 60 then
+				f, k = bit32.bor(bit32.band(b, c), bit32.band(b, d), bit32.band(c, d)), 0x8F1BBCDC
+			else
+				f, k = bit32.bxor(b, c, d), 0xCA62C1D6
+			end
+			local tmp = (bit32.lrotate(a, 5) + f + e + k + w[t]) % 4294967296
+			e, d, c, b, a = d, c, bit32.lrotate(b, 30), a, tmp
+		end
+		h0 = (h0 + a) % 4294967296
+		h1 = (h1 + b) % 4294967296
+		h2 = (h2 + c) % 4294967296
+		h3 = (h3 + d) % 4294967296
+		h4 = (h4 + e) % 4294967296
+	end
+	return string.format("%08x%08x%08x%08x%08x", h0, h1, h2, h3, h4)
+end
+
+return sha1
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000D"><Properties><string name="Name">Sketch</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: a small DDSketch-style quantile sketch, a port of packages/sdk/src/sketch.js.
+--
+-- Frame times have long tails, so an average of each session's p95 means nothing. Each frame window sends this
+-- log-bucketed histogram instead; the Glitchless server merges them and reads percentiles to within 2% of the true
+-- value. The bucket numbers must match the JavaScript sketch exactly, or the server would merge buckets that mean
+-- different things: roblox/test/sketch.test.luau checks this file against the JavaScript sketch's own output
+-- (roblox/test/fixtures/js-fixture.json, written by roblox/test/make-fixtures.mjs).
+
+local Sketch = {}
+Sketch.__index = Sketch
+
+export type Sketch = typeof(setmetatable(
+	{} :: {
+		a: number,
+		gamma: number,
+		lnGamma: number,
+		bins: { [number]: number },
+		n: number,
+		zeros: number,
+		sum: number,
+		min: number,
+		max: number,
+	},
+	Sketch
+))
+
+function Sketch.new(alpha: number?): Sketch
+	local a = alpha or 0.02
+	local gamma = (1 + a) / (1 - a)
+	return setmetatable({
+		a = a,
+		gamma = gamma,
+		lnGamma = math.log(gamma),
+		bins = {},
+		n = 0,
+		zeros = 0,
+		sum = 0,
+		min = math.huge,
+		max = -math.huge,
+	}, Sketch)
+end
+
+function Sketch.index(self: Sketch, v: number): number
+	return math.ceil(math.log(v) / self.lnGamma)
+end
+
+function Sketch.value(self: Sketch, i: number): number
+	return 2 * self.gamma ^ i / (self.gamma + 1)
+end
+
+function Sketch.add(self: Sketch, v: number, count: number?)
+	local c = count or 1
+	if not (v >= 0) then
+		return -- NaN and negatives, as the JavaScript sketch
+	end
+	if v < 1e-3 then
+		self.zeros += c
+	else
+		local i = self:index(v)
+		self.bins[i] = (self.bins[i] or 0) + c
+	end
+	self.n += c
+	self.sum += v * c
+	if v < self.min then
+		self.min = v
+	end
+	if v > self.max then
+		self.max = v
+	end
+end
+
+local function sortedKeys(bins: { [number]: number }): { number }
+	local keys = {}
+	for k in bins do
+		table.insert(keys, k)
+	end
+	table.sort(keys)
+	return keys
+end
+
+-- The value at quantile q (0.5 is the median), or nil with no samples.
+function Sketch.quantile(self: Sketch, q: number): number?
+	if self.n == 0 then
+		return nil
+	end
+	local rank = q * (self.n - 1)
+	local acc = self.zeros
+	if acc > rank then
+		return 0
+	end
+	for _, k in sortedKeys(self.bins) do
+		acc += self.bins[k]
+		if acc > rank then
+			return math.clamp(self:value(k), self.min, self.max)
+		end
+	end
+	return self.max
+end
+
+-- The share of samples above a threshold, such as frames over budget.
+function Sketch.fractionAbove(self: Sketch, threshold: number): number
+	if self.n == 0 then
+		return 0
+	end
+	local cut = self:index(threshold)
+	local above = 0
+	for k, c in self.bins do
+		if k > cut then
+			above += c
+		end
+	end
+	return above / self.n
+end
+
+-- JavaScript's Math.round: halves go up, also for negative numbers.
+local function round(v: number, digits: number): number
+	local m = 10 ^ digits
+	return math.floor(v * m + 0.5) / m
+end
+Sketch.round = round
+
+-- What goes on the wire as frame_window.ft: {a, b, n, z, s, mn, mx}. Bucket keys are strings, as in JSON.
+function Sketch.json(self: Sketch): { [string]: any }
+	local b = {}
+	for k, c in self.bins do
+		-- math.ceil gives -0 for a value just under 1, and JavaScript writes that key "0"
+		b[if k == 0 then "0" else tostring(k)] = c
+	end
+	return {
+		a = self.a,
+		b = b,
+		n = self.n,
+		z = self.zeros,
+		s = round(self.sum, 1),
+		mn = if self.n > 0 then round(self.min, 2) else nil,
+		mx = if self.n > 0 then round(self.max, 2) else nil,
+	}
+end
+
+return Sketch
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000E"><Properties><string name="Name">Ticks</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: the Roblox server's own frames, as server_window events (SPEC §2 server_window, §5e).
+--
+-- A Roblox game server runs its world at 60 frames a second and gives scripts no tick time of their own to read, so
+-- a tick here is one of the server's frames, timed from one Heartbeat to the next: when the server has more to do
+-- than fits in 1/60 s, its frames stretch and everything it simulates and sends lags for every player at once. A
+-- tick is late when it took over 1.5 slots (25 ms, `budget_ms`), as a frame window's slow frames are. Every 5 s a
+-- window: ticks as a sketch at 2%, the rate reached, the players connected, the server's memory, the data it sent
+-- and received, and the players' round trips as the server sees them.
+-- Pure Luau; roblox/test/ticks.test.luau drives it.
+
+local Sketch = require(script.Parent.Sketch)
+
+local Ticks = {}
+Ticks.__index = Ticks
+
+Ticks.TARGET_HZ = 60
+Ticks.BUDGET_MS = 1000 / 60 * 1.5
+
+local function round(v: number?, d: number): number?
+	if v == nil or v ~= v then
+		return nil
+	end
+	return Sketch.round(v, d)
+end
+
+function Ticks.new(now: () -> number)
+	local self = setmetatable({ now = now, win = nil :: any }, Ticks)
+	self.win = self:newWindow()
+	return self
+end
+
+export type Ticks = typeof(Ticks.new(...))
+
+function Ticks.newWindow(self: Ticks)
+	return {
+		startedAt = self.now(),
+		ticks = 0,
+		sketch = Sketch.new(0.02),
+		max = 0,
+		late = 0,
+		playersMax = 0,
+		rtt = Sketch.new(0.05),
+		sums = {} :: { [string]: number },
+		counts = {} :: { [string]: number },
+		ctx = {} :: { [string]: number },
+	}
+end
+
+-- One server frame took `ms`. `heartbeatMs` and `physicsMs` are what Stats said the frame's work took.
+function Ticks.tick(self: Ticks, ms: number, heartbeatMs: number?, physicsMs: number?)
+	if not (ms >= 0) or ms >= 5000 then
+		return -- a pause (the Studio debugger), not a tick
+	end
+	local w = self.win
+	w.ticks += 1
+	w.sketch:add(ms)
+	w.max = math.max(w.max, ms)
+	if ms > Ticks.BUDGET_MS then
+		w.late += 1
+	end
+	for k, v in { heartbeat_ms = heartbeatMs, physics_ms = physicsMs } do
+		if type(v) == "number" and v == v then
+			w.sums[k] = (w.sums[k] or 0) + v
+			w.counts[k] = (w.counts[k] or 0) + 1
+		end
+	end
+end
+
+-- The players connected now (each second).
+function Ticks.players(self: Ticks, n: number)
+	self.win.playersMax = math.max(self.win.playersMax, n)
+end
+
+-- A player's round trip as the server sees it.
+function Ticks.playerPing(self: Ticks, ms: number)
+	if ms == ms and ms >= 0 then
+		self.win.rtt:add(ms)
+	end
+end
+
+function Ticks.gauge(self: Ticks, key: string, v: number)
+	self.win.ctx[key] = math.max(self.win.ctx[key] or v, v)
+end
+
+-- Closes the window: a server_window event. `now` holds what is read as it closes (players, memory, kbps).
+function Ticks.close(self: Ticks, now: { players: number?, mem_mb: number?, in_kbps: number?, out_kbps: number? }): any
+	local w = self.win
+	local t = self.now()
+	self.win = self:newWindow()
+	local secs = math.max((t - w.startedAt) / 1000, 0.001)
+	local s = w.sketch
+	local function avg(k: string): number?
+		local n = w.counts[k]
+		return if n and n > 0 then round(w.sums[k] / n, 2) else nil
+	end
+	return {
+		type = "server_window",
+		ts = w.startedAt,
+		duration_s = round(secs, 2),
+		ticks = w.ticks,
+		tick_hz = round(w.ticks / secs, 1),
+		tick = s:json(),
+		tick_p50 = round(s:quantile(0.5), 2),
+		tick_p95 = round(s:quantile(0.95), 2),
+		tick_max = round(w.max, 1),
+		late = w.late,
+		budget_ms = round(Ticks.BUDGET_MS, 2),
+		tick_source = "heartbeat",
+		heartbeat_ms = avg("heartbeat_ms"),
+		physics_ms = avg("physics_ms"),
+		players = now.players,
+		players_max = math.max(w.playersMax, now.players or 0),
+		net_objects = nil,
+		in_kbps = round(now.in_kbps, 1),
+		out_kbps = round(now.out_kbps, 1),
+		cpu_pct = nil, -- Roblox doesn't tell a server's scripts its CPU time
+		mem_mb = round(now.mem_mb, 1),
+		rtt_p95 = round(w.rtt:quantile(0.95), 1),
+		ctx = w.ctx,
+	}
+end
+
+return Ticks
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000F"><Properties><string name="Name">Words</string><ProtectedString name="Source"><![CDATA[--!strict
+-- Glitchless: the game's words, checked before they leave (SPEC §1 setProperties, §2 custom, props, group). A port of
+-- packages/sdk/src/props.js and groups.js, with the same rules as every other Glitchless SDK:
+--   - session properties: what holds for the session in the game's words (a mode, a rank tier, a car class), never who
+--     the player is. Keys that name a person or a device are dropped by name, values that look like an email address,
+--     a link, a phone number or an ID by shape;
+--   - attributes of custom events and level starts: 12 of them, strings cut to 64 characters, lists of up to 16;
+--   - group IDs: 8 to 64 of [A-Za-z0-9_.:-], match and party IDs hashed as "h_" + 24 hex characters of SHA-1.
+-- And one rule only Roblox needs: names. A Roblox error names the script it came from by its path, and a player's
+-- scripts and character are named after the player (Players.<name>.PlayerGui…, Workspace.<name>.Animate), so every
+-- text the SDK sends is scrubbed of the names and user IDs of the players in the server (Words.scrub).
+
+local sha1 = require(script.Parent.Sha1)
+local Json = require(script.Parent.Json)
+
+local Words = {}
+
+Words.MAX_PROPS = 12
+local PROP_NUMBER = 1000000
+
+local RESERVED = {}
+for _, k in
+	{
+		"version", "level", "env", "platform", "browser", "device_tier", "session_type", "privacy", "role", "link", "type",
+		"players", "sessions", "hours", "zone", "match", "party", "run",
+		"steam_build", "steam_branch", "steam_hardware", "steam_deck", "steam_controller", "steam_language", "proton",
+		"big_picture", "family_shared", "timed_trial",
+	}
+do
+	RESERVED[k] = true
+end
+
+local IDENTIFYING = {}
+for _, k in
+	{
+		"name", "username", "user", "email", "phone", "user_id", "account", "account_id", "player_id", "steam_id", "epic_id",
+		"psn_id", "xbox_id", "ip", "address", "device_id", "idfa", "gaid", "ad_id", "location", "lat", "lon", "city",
+		"birthday", "age", "gender",
+		-- Roblox's own words for who a player is.
+		"userid", "display_name", "displayname", "roblox_id",
+	}
+do
+	IDENTIFYING[k] = true
+end
+
+-- A string cut to `n` characters (UTF-8 code points, so a character is never split in half).
+function Words.cut(s: string, n: number): string
+	if #s <= n then
+		return s
+	end
+	local ok, at = pcall(utf8.offset, s, n + 1)
+	if ok and at then
+		return string.sub(s, 1, at - 1)
+	end
+	return string.sub(s, 1, n)
+end
+
+function Words.trim(s: string): string
+	return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
+end
+
+-- What a value looks like when it would say who someone is: an email address, a link, a run of 7 digits, a phone
+-- number, a UUID, 16 hex characters, or 16 characters of random-looking base64.
+local SHAPES = {
+	"[^%s@]+@[^%s@]+%.[^%s@]+", -- an email address
+	"%a[%w+%.%-]*://", -- a link
+	"%f[%w_]www%.", -- www.
+	"%d%d%d%d%d%d%d", -- a run of 7 or more digits
+	"%+%d[%d%s%(%)%.%-][%d%s%(%)%.%-][%d%s%(%)%.%-][%d%s%(%)%.%-][%d%s%(%)%.%-][%d%s%(%)%.%-][%d%s%(%)%.%-]*%d", -- +44 20 7946 0958
+	"%(%d%d%d%)%s?%d%d%d[%s%.%-]?%d%d%d%d", -- (555) 123-4567
+	"%f[%w_]%d%d%d[%s%.%-]%d%d%d[%s%.%-]%d%d%d%d%f[^%w_]", -- 555-123-4567
+	"%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x", -- a UUID
+	"%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x", -- 16 hex characters
+}
+
+function Words.looksIdentifying(text: string): boolean
+	local lower = string.lower(text)
+	for _, p in SHAPES do
+		if string.find(lower, p) then
+			return true
+		end
+	end
+	for run in string.gmatch(text, "[%w+/=_%-]+") do
+		if #run >= 16 and string.find(run, "%u") and string.find(run, "%l") and string.find(run, "%d") then
+			return true
+		end
+	end
+	return false
+end
+
+-- Why a property key can't be used, or nil when it can.
+function Words.propKeyProblem(key: any): string?
+	if type(key) ~= "string" or not string.find(key, "^%l[%l%d_]*$") or #key > 32 then
+		return "keys are lower-case words of up to 32 characters (a-z, 0-9, _)"
+	end
+	if RESERVED[key] then
+		return "it is a built-in split"
+	end
+	if IDENTIFYING[key] then
+		return "it would say who the player is"
+	end
+	return nil
+end
+
+-- A property value as it is sent, or nil when it is dropped: a string (trimmed, cut to 64 characters, not shaped like
+-- an ID), a boolean, or a whole number from -1,000,000 to 1,000,000. An EnumItem goes as its name.
+function Words.propValue(value: any): any
+	local t = typeof(value)
+	if t == "boolean" then
+		return value
+	elseif t == "number" then
+		if value == math.floor(value) and math.abs(value) <= PROP_NUMBER then
+			return value
+		end
+		return nil
+	elseif t == "EnumItem" then
+		value = value.Name
+	elseif t ~= "string" then
+		return nil
+	end
+	local text = Words.cut(Words.trim(value), 64)
+	if text == "" or Words.looksIdentifying(text) then
+		return nil
+	end
+	return text
+end
+
+local function attrValue(v: any): any
+	local t = typeof(v)
+	if t == "string" then
+		return Words.cut(v, 64)
+	elseif t == "boolean" then
+		return v
+	elseif t == "number" then
+		if v ~= v or v == math.huge or v == -math.huge then
+			return nil
+		end
+		return v
+	elseif t == "EnumItem" then
+		return v.Name
+	end
+	return nil
+end
+
+local function listValue(list: { any }): { any }
+	local out = Json.array({})
+	local seen = {}
+	for _, item in list do
+		local v = attrValue(item)
+		if v ~= nil and not seen[v] then
+			seen[v] = true
+			table.insert(out, v)
+			if #out == 16 then
+				break
+			end
+		end
+	end
+	return out
+end
+
+-- Attributes as a custom event keeps them (SPEC §2 custom): 12 of them by key, strings cut to 64 characters, finite
+-- numbers, booleans, and lists of up to 16 distinct strings, numbers or booleans. Anything else (an Instance, a
+-- Vector3, a table of tables) is left out. Nil when none is left.
+function Words.attrs(attrs: any): { [string]: any }?
+	if type(attrs) ~= "table" then
+		return nil
+	end
+	local keys = {}
+	for k in attrs do
+		if type(k) == "string" then
+			table.insert(keys, k)
+		end
+	end
+	table.sort(keys)
+	local out = {}
+	local n = 0
+	for _, k in keys do
+		if n >= 12 then
+			break
+		end
+		local v = attrs[k]
+		local value
+		if type(v) == "table" then
+			if #v > 0 then
+				value = listValue(v)
+			end
+		else
+			value = attrValue(v)
+		end
+		if value ~= nil then
+			out[Words.cut(k, 64)] = value
+			n += 1
+		end
+	end
+	return if n > 0 then out else nil
+end
+
+-- An event or counter name: a string of up to 64 characters, or nil.
+function Words.name(name: any): string?
+	if typeof(name) == "EnumItem" then
+		name = name.Name
+	end
+	if type(name) ~= "string" then
+		return nil
+	end
+	local s = Words.cut(Words.trim(name), 64)
+	return if s ~= "" then s else nil
+end
+
+-- ───────────────────────────── groups ─────────────────────────────
+
+Words.GROUP_KINDS = { match = true, party = true, run = true }
+
+function Words.validGroupId(id: any): boolean
+	return type(id) == "string" and #id >= 8 and #id <= 64 and string.find(id, "^[%w_%.:%-]+$") ~= nil
+end
+
+-- The salt is the game's own service even on its server (filed under "<service>.server"), so both sides agree.
+function Words.hashGroupId(service: string, id: string): string
+	return "h_" .. string.sub(sha1(string.lower(service) .. ":" .. id), 1, 24)
+end
+
+-- ───────────────────────────── names ─────────────────────────────
+
+local function escape(s: string): string
+	return (string.gsub(s, "[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"))
+end
+
+-- Replaces each name in `names` (a player's name, display name and user ID) where it stands as a whole word (letters
+-- and digits; "_" and punctuation around it are word breaks), with
+-- "<player>" (a user ID with "<user>"). Names shorter than 3 characters are left alone: they would wreck the message
+-- and say nothing on their own.
+function Words.scrub(text: string, names: { string }): string
+	for _, name in names do
+		if #name >= 3 then
+			local word = if string.find(name, "^%d+$") then "<user>" else "<player>"
+			-- "_" separates words here, so a name inside an identifier goes too (Player_<user>, <player>_house)
+			local before = if string.find(name, "^%w") then "%f[%w]" else ""
+			local after = if string.find(name, "%w$") then "%f[^%w]" else ""
+			text = string.gsub(text, before .. escape(name) .. after, word)
+		end
+	end
+	return text
+end
+
+-- The names to scrub as a set for a quick look (each word of a name too, for a display name with spaces), and the
+-- list Words.scrub replaces from, longest first.
+export type Names = { set: { [string]: boolean }, list: { string } }
+
+function Words.names(list: { string }): Names
+	local set = {}
+	local kept = {}
+	for _, name in list do
+		if #name >= 3 then
+			set[name] = true
+			for word in string.gmatch(name, "%w+") do
+				if #word >= 3 then
+					set[word] = true
+				end
+			end
+			table.insert(kept, name)
+		end
+	end
+	table.sort(kept, function(a, b)
+		return #a > #b
+	end)
+	return { set = set, list = kept }
+end
+
+-- Every string in an event scrubbed of the names, and every number that is one of the user IDs (7 digits or more)
+-- dropped, wherever the game put it: an attribute, a level, a zone, a count's words or sums. In place; returns the
+-- value, or nil for a dropped number.
+function Words.scrubTree(v: any, names: Names): any
+	local t = type(v)
+	if t == "string" then
+		for word in string.gmatch(v, "%w+") do
+			if names.set[word] then
+				return Words.scrub(v, names.list)
+			end
+		end
+		return v
+	elseif t == "number" then
+		if v >= 1000000 and v == math.floor(v) and names.set[string.format("%d", v)] then
+			return nil
+		end
+		return v
+	elseif t == "table" and v ~= Json.null then
+		for k, x in v do
+			v[k] = Words.scrubTree(x, names)
+		end
+		return v
+	end
+	return v
+end
+
+return Words
+]]></ProtectedString></Properties></Item></Item></roblox>

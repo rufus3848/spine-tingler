@@ -1,0 +1,47 @@
+# Spine Tingler
+
+Roblox multiplayer horror game: players descend an endless procedurally generated Paris
+catacomb, chopping through plank barricades while a monster hunts them. Owner: Rufus.
+
+## Places
+- Lobby / menu place: 133133689833350 (separate place, not in this repo)
+- Main game place: 117985618608273 (this repo)
+
+## Layout (Rojo, see `default.project.json`)
+- `src/ServerScriptService/*.server.luau`: Scripts
+- `src/StarterPlayerScripts/*.client.luau`: LocalScripts
+- `src/StarterGui/*.client.luau`: LocalScripts (menu, HUD)
+- `src/ReplicatedStorage/Glitchless.rbxmx`: third-party Glitchless telemetry SDK (do not edit)
+
+Every service in the project file has `$ignoreUnknownInstances: true`, so syncing only
+adds or updates the scripts listed here and never deletes anything else in the place.
+Because Rojo matches by name, **renaming a script file leaves the old copy in Studio
+running**. Delete the old one in Studio by hand if you rename. (That is why
+`SpingtinglerFootsteps` keeps its typo.)
+
+## Not in the repo (lives only in the place file)
+- `ServerStorage.MonsterRig`: the skinned mesh monster (R15, AnimationConstraints,
+  ~13 studs, attributes `MeshRig`, `RootToSole`, `CrawlHipHeight`, `HasEyes`).
+  Its head part is `Head`; the old block monster's is `MonsterSkull`, so code that looks
+  for the monster's head must check both.
+- `ServerStorage.MonsterRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
+- `Workspace.MenuCamera`: optional menu camera part.
+- Game settings: HTTP requests on (Glitchless), teleports allowed.
+
+## How the scripts talk
+All RemoteEvents/BindableEvents are created at runtime by the scripts (nothing to make by hand):
+`GameStarted`, `FlashlightFlash` (MonsterAI), `SpinetinglerSFX`, `DropItem`,
+`ServerStorage.PlankBreakSound` (TombGenerator), `ReturnToMenu` (SpinetinglerSession).
+Monster state is shared through attributes on the monster model (`State`, `FlashCount`,
+`AttackCount`, `BreakCount`, `Crawl`, `TargetUserId`, `Jumpscare`). Lights tagged
+`TombFlicker` are flickered client-side by `TorchFlicker`.
+
+## Rules
+- Server is authoritative. Validate every RemoteEvent argument (type, range, NaN) and
+  rate-limit on the server; never trust client cooldowns.
+- **Security:** a backdoor called `ClientReplicator` (`require(4582164150)`) has been
+  removed from this place twice. Never add scripts that `require()` an asset id, or use
+  `loadstring`/`getfenv`. Check any free model's descendants for scripts before using it.
+- The Glitchless client token in `SpinetinglerGlitchless` is public/write-only and must stay
+  server-side. Don't publish the repo.
+- Keep the plain-English comment style: the owner reads the CONFIG blocks to tune the game.

@@ -1,0 +1,510 @@
+--[[
+	SPINETINGLER - Spectate
+	------------------------------------------------------------
+	SETUP:
+	Insert a LocalScript into StarterPlayer > StarterPlayerScripts and paste
+	this in. It needs SpinetinglerSession (Script in ServerScriptService) and
+	the updated HorrorDeathScreen.
+
+	WHEN YOU DIE:
+	- After the death jumpscare you watch a player who is still alive, from
+	  behind and slightly above.
+	- LEFT / RIGHT arrows (or A / D, or Q / E, or the on-screen arrows)
+	  switch between the living players.
+	- Hold the RIGHT MOUSE BUTTON and move the mouse to look around, scroll to
+	  zoom in and out. Otherwise the camera swings in behind them by itself.
+	- The MAIN MENU button (top right) sends you to the main menu game.
+	- When everyone is dead a countdown appears and everybody is sent to the
+	  menu automatically.
+]]
+
+local RunService = game:GetService("RunService")
+if not RunService:IsClient() then
+	warn("[Spectate] This must be a LocalScript in StarterPlayerScripts.")
+	return
+end
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+--// CONFIG ------------------------------------------------------
+local MENU_BUTTON_TEXT = "MAIN MENU"
+
+local CAM_DISTANCE = 11 -- studs behind the player you are watching
+local MIN_DISTANCE = 5
+local MAX_DISTANCE = 26
+local CAM_HEIGHT = 1.2 -- studs above their head the camera looks at
+local FOLLOW_SMOOTHING = 9 -- higher = tighter follow
+local AUTO_ALIGN = 1.3 -- how quickly the view swings in behind them (0 = never)
+local MOUSE_SENSITIVITY = 0.005
+local FIELD_OF_VIEW = 70
+
+-- The tomb is pitch black and other players' flashlights are not visible to you,
+-- so a faint cold light follows the spectator camera.
+local SPECTATE_LIGHT = true
+local LIGHT_BRIGHTNESS = 1.1
+local LIGHT_RANGE = 45
+
+local SWITCH_KEYS = {
+	[Enum.KeyCode.Right] = 1,
+	[Enum.KeyCode.D] = 1,
+	[Enum.KeyCode.E] = 1,
+	[Enum.KeyCode.Left] = -1,
+	[Enum.KeyCode.A] = -1,
+	[Enum.KeyCode.Q] = -1,
+}
+
+local SCARE_WAIT = 8 -- max seconds to wait for the death jumpscare to finish
+--// END CONFIG --------------------------------------------------
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local COLORS = {
+	bg = Color3.fromRGB(8, 8, 10),
+	text = Color3.fromRGB(205, 200, 195),
+	dim = Color3.fromRGB(110, 105, 100),
+	blood = Color3.fromRGB(150, 12, 12),
+	bloodBright = Color3.fromRGB(220, 25, 25),
+}
+
+local function damp(current, target, rate, dt)
+	return current + (target - current) * (1 - math.exp(-rate * dt))
+end
+
+local function tween(obj, time, props)
+	TweenService:Create(obj, TweenInfo.new(time, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+end
+
+--// UI ----------------------------------------------------------
+local old = playerGui:FindFirstChild("SpinetinglerSpectateUI")
+if old then
+	old:Destroy()
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "SpinetinglerSpectateUI"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 900
+gui.Enabled = false
+gui.Parent = playerGui
+
+local function styleButton(btn, stroke)
+	btn.MouseEnter:Connect(function()
+		tween(btn, 0.15, { TextColor3 = COLORS.bloodBright, BackgroundTransparency = 0.25 })
+		tween(stroke, 0.15, { Color = COLORS.bloodBright })
+	end)
+	btn.MouseLeave:Connect(function()
+		tween(btn, 0.2, { TextColor3 = COLORS.text, BackgroundTransparency = 0.45 })
+		tween(stroke, 0.2, { Color = COLORS.dim })
+	end)
+end
+
+local function makeButton(text, size, pos, anchor)
+	local btn = Instance.new("TextButton")
+	btn.AnchorPoint = anchor
+	btn.Position = pos
+	btn.Size = size
+	btn.BackgroundColor3 = COLORS.bg
+	btn.BackgroundTransparency = 0.45
+	btn.AutoButtonColor = false
+	btn.Text = text
+	btn.Font = Enum.Font.Gotham
+	btn.TextSize = 18
+	btn.TextColor3 = COLORS.text
+	btn.Parent = gui
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = COLORS.dim
+	stroke.Thickness = 1.5
+	stroke.Parent = btn
+	styleButton(btn, stroke)
+	return btn, stroke
+end
+
+-- Main menu button (top right)
+local menuBtn = makeButton(MENU_BUTTON_TEXT, UDim2.fromOffset(170, 42), UDim2.new(1, -20, 0, 20), Vector2.new(1, 0))
+
+-- Switch bar (bottom centre)
+local prevBtn = makeButton("<", UDim2.fromOffset(46, 46), UDim2.new(0.5, -150, 1, -70), Vector2.new(0.5, 0.5))
+local nextBtn = makeButton(">", UDim2.fromOffset(46, 46), UDim2.new(0.5, 150, 1, -70), Vector2.new(0.5, 0.5))
+prevBtn.TextSize = 24
+nextBtn.TextSize = 24
+
+local spectatingLabel = Instance.new("TextLabel")
+spectatingLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+spectatingLabel.Position = UDim2.new(0.5, 0, 1, -90)
+spectatingLabel.Size = UDim2.fromOffset(240, 18)
+spectatingLabel.BackgroundTransparency = 1
+spectatingLabel.Text = "SPECTATING"
+spectatingLabel.Font = Enum.Font.Gotham
+spectatingLabel.TextSize = 13
+spectatingLabel.TextColor3 = COLORS.dim
+spectatingLabel.Parent = gui
+
+local nameLabel = Instance.new("TextLabel")
+nameLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+nameLabel.Position = UDim2.new(0.5, 0, 1, -68)
+nameLabel.Size = UDim2.fromOffset(240, 30)
+nameLabel.BackgroundTransparency = 1
+nameLabel.Text = ""
+nameLabel.Font = Enum.Font.GothamBold
+nameLabel.TextSize = 24
+nameLabel.TextColor3 = COLORS.text
+nameLabel.Parent = gui
+local nameStroke = Instance.new("UIStroke")
+nameStroke.Color = Color3.new(0, 0, 0)
+nameStroke.Thickness = 2
+nameStroke.Parent = nameLabel
+
+local hintLabel = Instance.new("TextLabel")
+hintLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+hintLabel.Position = UDim2.new(0.5, 0, 1, -30)
+hintLabel.Size = UDim2.fromOffset(520, 18)
+hintLabel.BackgroundTransparency = 1
+hintLabel.Text = "Left / Right to switch   -   hold right mouse to look   -   scroll to zoom"
+hintLabel.Font = Enum.Font.Gotham
+hintLabel.TextSize = 13
+hintLabel.TextColor3 = COLORS.dim
+hintLabel.TextTransparency = 0.3
+hintLabel.Parent = gui
+
+-- Big message (everyone dead / nobody left to watch)
+local bigLabel = Instance.new("TextLabel")
+bigLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+bigLabel.Position = UDim2.fromScale(0.5, 0.2)
+bigLabel.Size = UDim2.fromScale(0.8, 0.07)
+bigLabel.BackgroundTransparency = 1
+bigLabel.Text = ""
+bigLabel.Font = Enum.Font.GothamBlack
+bigLabel.TextScaled = true
+bigLabel.TextColor3 = COLORS.blood
+bigLabel.Visible = false
+bigLabel.Parent = gui
+local bigStroke = Instance.new("UIStroke")
+bigStroke.Color = Color3.new(0, 0, 0)
+bigStroke.Thickness = 3
+bigStroke.Parent = bigLabel
+
+local subLabel = Instance.new("TextLabel")
+subLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+subLabel.Position = UDim2.fromScale(0.5, 0.26)
+subLabel.Size = UDim2.fromScale(0.6, 0.035)
+subLabel.BackgroundTransparency = 1
+subLabel.Text = ""
+subLabel.Font = Enum.Font.Gotham
+subLabel.TextScaled = true
+subLabel.TextColor3 = COLORS.text
+subLabel.Visible = false
+subLabel.Parent = gui
+
+--// STATE -------------------------------------------------------
+local spectating = false
+local target = nil
+local yaw, pitch, dist = 0, -0.22, CAM_DISTANCE
+local lastFocus = nil
+local lightPart = nil
+local menuClickedAt = 0
+
+local function isAlive(plr)
+	local char = plr.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	return hum ~= nil and hrp ~= nil and hum.Health > 0
+end
+
+local function aliveOthers()
+	local list = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player and isAlive(plr) then
+			table.insert(list, plr)
+		end
+	end
+	table.sort(list, function(a, b)
+		return a.UserId < b.UserId
+	end)
+	return list
+end
+
+local function behindYaw(plr)
+	local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		return yaw
+	end
+	local look = hrp.CFrame.LookVector
+	return math.atan2(-look.X, -look.Z)
+end
+
+local function setTarget(plr)
+	target = plr
+	if plr then
+		nameLabel.Text = plr.DisplayName
+		yaw = behindYaw(plr)
+		pitch = -0.22
+	else
+		nameLabel.Text = "-"
+	end
+	local many = #aliveOthers() > 1
+	prevBtn.Visible = many
+	nextBtn.Visible = many
+end
+
+local function switchTarget(step)
+	local list = aliveOthers()
+	if #list == 0 then
+		setTarget(nil)
+		return
+	end
+	local index = 0
+	for i, plr in ipairs(list) do
+		if plr == target then
+			index = i
+			break
+		end
+	end
+	local nextIndex = ((index - 1 + step) % #list) + 1
+	if index == 0 then
+		nextIndex = 1
+	end
+	setTarget(list[nextIndex])
+	lastFocus = nil -- cut straight to the new player
+end
+
+--// START / STOP ------------------------------------------------
+local function makeLight()
+	if not SPECTATE_LIGHT or lightPart then
+		return
+	end
+	lightPart = Instance.new("Part")
+	lightPart.Name = "SpectateLight"
+	lightPart.Size = Vector3.new(0.2, 0.2, 0.2)
+	lightPart.Transparency = 1
+	lightPart.Anchored = true
+	lightPart.CanCollide = false
+	lightPart.CanQuery = false
+	lightPart.CanTouch = false
+	lightPart.Parent = workspace
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(185, 195, 230)
+	light.Brightness = LIGHT_BRIGHTNESS
+	light.Range = LIGHT_RANGE
+	light.Shadows = false
+	light.Parent = lightPart
+end
+
+local function startSpectating()
+	if spectating then
+		return
+	end
+	spectating = true
+	player:SetAttribute("Spectating", true)
+	gui.Enabled = true
+	local cam = workspace.CurrentCamera
+	cam.CameraType = Enum.CameraType.Scriptable
+	cam.FieldOfView = FIELD_OF_VIEW
+	dist = CAM_DISTANCE
+	lastFocus = nil
+	makeLight()
+	switchTarget(1)
+end
+
+local function stopSpectating()
+	if not spectating then
+		return
+	end
+	spectating = false
+	player:SetAttribute("Spectating", nil)
+	gui.Enabled = false
+	target = nil
+	lastFocus = nil
+	if lightPart then
+		lightPart:Destroy()
+		lightPart = nil
+	end
+	local cam = workspace.CurrentCamera
+	cam.CameraType = Enum.CameraType.Custom
+	cam.FieldOfView = 75
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if hum then
+		cam.CameraSubject = hum
+	end
+	menuBtn.Text = MENU_BUTTON_TEXT
+end
+
+--// CAMERA ------------------------------------------------------
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.RespectCanCollide = true
+
+pcall(function()
+	RunService:UnbindFromRenderStep("SpinetinglerSpectate")
+end)
+RunService:BindToRenderStep("SpinetinglerSpectate", Enum.RenderPriority.Camera.Value + 5, function(dt)
+	if not spectating then
+		return
+	end
+	dt = math.min(dt, 0.05)
+	local cam = workspace.CurrentCamera
+	cam.CameraType = Enum.CameraType.Scriptable
+	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+
+	-- if the player we are watching dies or leaves, move on
+	if target and not isAlive(target) then
+		switchTarget(1)
+	elseif not target and #aliveOthers() > 0 then
+		switchTarget(1)
+	end
+
+	local char = target and target.Character
+	local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
+	if head then
+		local focus = head.Position + Vector3.new(0, CAM_HEIGHT, 0)
+		if lastFocus then
+			lastFocus = lastFocus:Lerp(focus, 1 - math.exp(-FOLLOW_SMOOTHING * dt))
+		else
+			lastFocus = focus
+		end
+
+		-- swing in behind them unless the player is looking around
+		if AUTO_ALIGN > 0 and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+			local diff = ((behindYaw(target) - yaw + math.pi) % (math.pi * 2)) - math.pi
+			yaw += diff * (1 - math.exp(-AUTO_ALIGN * dt))
+		end
+	end
+
+	if lastFocus then
+		local rot = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
+		local desired = lastFocus + rot:VectorToWorldSpace(Vector3.new(0, 0, dist))
+
+		local ignore = {}
+		if char then
+			table.insert(ignore, char)
+		end
+		if player.Character then
+			table.insert(ignore, player.Character)
+		end
+		if lightPart then
+			table.insert(ignore, lightPart)
+		end
+		rayParams.FilterDescendantsInstances = ignore
+		local toCam = desired - lastFocus
+		local hit = workspace:Raycast(lastFocus, toCam, rayParams)
+		if hit then
+			desired = hit.Position - toCam.Unit * 0.8
+		end
+
+		cam.CFrame = CFrame.lookAt(desired, lastFocus)
+		if lightPart then
+			lightPart.CFrame = CFrame.new(desired)
+		end
+	end
+end)
+
+--// INPUT -------------------------------------------------------
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed or not spectating then
+		return
+	end
+	local step = SWITCH_KEYS[input.KeyCode]
+	if step then
+		switchTarget(step)
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input, processed)
+	if not spectating then
+		return
+	end
+	if input.UserInputType == Enum.UserInputType.MouseMovement then
+		if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+			yaw -= input.Delta.X * MOUSE_SENSITIVITY
+			pitch = math.clamp(pitch - input.Delta.Y * MOUSE_SENSITIVITY, -1.3, 0.7)
+		end
+	elseif input.UserInputType == Enum.UserInputType.MouseWheel and not processed then
+		dist = math.clamp(dist - input.Position.Z * 1.5, MIN_DISTANCE, MAX_DISTANCE)
+	end
+end)
+
+prevBtn.MouseButton1Click:Connect(function()
+	switchTarget(-1)
+end)
+nextBtn.MouseButton1Click:Connect(function()
+	switchTarget(1)
+end)
+
+menuBtn.MouseButton1Click:Connect(function()
+	if os.clock() - menuClickedAt < 3 then
+		return
+	end
+	menuClickedAt = os.clock()
+	menuBtn.Text = "RETURNING..."
+	task.spawn(function()
+		local remote = ReplicatedStorage:WaitForChild("ReturnToMenu", 10)
+		if remote then
+			remote:FireServer()
+		end
+	end)
+	task.delay(8, function()
+		if spectating then
+			menuBtn.Text = MENU_BUTTON_TEXT
+		end
+	end)
+end)
+
+--// EVERYONE DEAD MESSAGE ---------------------------------------
+local function refreshMessage()
+	local remaining = ReplicatedStorage:GetAttribute("AllDeadCountdown")
+	if remaining ~= nil then
+		bigLabel.Text = "EVERYONE IS DEAD"
+		bigLabel.Visible = true
+		subLabel.Text = "Returning to the main menu in " .. tostring(remaining) .. "..."
+		subLabel.Visible = true
+	elseif spectating and #aliveOthers() == 0 then
+		bigLabel.Text = "NO ONE LEFT TO WATCH"
+		bigLabel.Visible = true
+		subLabel.Visible = false
+	else
+		bigLabel.Visible = false
+		subLabel.Visible = false
+	end
+end
+
+ReplicatedStorage:GetAttributeChangedSignal("AllDeadCountdown"):Connect(refreshMessage)
+task.spawn(function()
+	while true do
+		task.wait(0.5)
+		refreshMessage()
+	end
+end)
+
+--// DEATH / RESPAWN ---------------------------------------------
+local function onCharacter(char)
+	-- a new character means we are back in the game
+	stopSpectating()
+	player:SetAttribute("ScareFinished", nil)
+
+	local hum = char:WaitForChild("Humanoid", 10)
+	if not hum then
+		return
+	end
+	hum.Died:Connect(function()
+		player:SetAttribute("ScareFinished", nil)
+		task.spawn(function()
+			-- let the jumpscare play first (HorrorDeathScreen sets this when it is done)
+			local waited = 0
+			while not player:GetAttribute("ScareFinished") and waited < SCARE_WAIT do
+				waited += task.wait(0.1)
+			end
+			if player.Character == char then
+				startSpectating()
+			end
+		end)
+	end)
+end
+
+player.CharacterAdded:Connect(onCharacter)
+if player.Character then
+	task.spawn(onCharacter, player.Character)
+end

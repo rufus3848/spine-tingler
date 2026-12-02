@@ -1,0 +1,222 @@
+--[[
+	SPINETINGLER - Session (no respawning, back to the menu)
+	------------------------------------------------------------
+	SETUP:
+	1. Insert a normal SCRIPT (NOT a LocalScript) into ServerScriptService
+	   and paste this in.
+	2. Set MENU_PLACE_ID below to the place id of your main menu game.
+	3. Add SpinetinglerSpectate (LocalScript, StarterPlayerScripts) and use
+	   the updated HorrorDeathScreen.
+
+	WHAT IT DOES:
+	- Turns off Roblox's automatic respawning. A dead player stays dead and
+	  spectates the players who are still alive.
+	- A dead player can press the MAIN MENU button to be sent to your menu game.
+	- When EVERY player in the server is dead, a short countdown starts and
+	  then everyone is sent to the menu game automatically.
+
+	TESTING IN STUDIO:
+	Teleporting does not work inside Studio (and MENU_PLACE_ID = 0 means "no menu
+	game set"). In both cases the players are simply respawned instead, so you
+	can keep testing. In a real server they are teleported.
+]]
+
+local Players = game:GetService("Players")
+local TeleportService = game:GetService("TeleportService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+if not RunService:IsServer() then
+	warn("[Session] This must be a normal Script in ServerScriptService, not a LocalScript.")
+	return
+end
+
+--// CONFIG ------------------------------------------------------
+local MENU_PLACE_ID = 133133689833350 -- <-- paste the place id of your main menu game here
+local ALL_DEAD_DELAY = 8 -- seconds after the last player dies before everyone is sent to the menu
+local RESPAWN_WHEN_NO_MENU = true -- Studio / no place id set: respawn everyone instead of teleporting
+local TELEPORT_RETRIES = 3
+local DEBUG = false
+--// END CONFIG --------------------------------------------------
+
+local function dprint(...)
+	if DEBUG then
+		print("[Session]", ...)
+	end
+end
+
+-- Dead players stay dead; the spectate script takes over
+Players.CharacterAutoLoads = false
+
+local returnRemote = Instance.new("RemoteEvent")
+returnRemote.Name = "ReturnToMenu"
+returnRemote.Parent = ReplicatedStorage
+
+local dead = {} -- players whose character has died
+local leaving = {}
+local countdownToken = 0
+local lastReturn = {}
+
+local function menuConfigured()
+	return MENU_PLACE_ID > 0 and not RunService:IsStudio()
+end
+
+-- Respawns a player (used when there is no menu game to go to)
+local function respawn(plr)
+	dead[plr] = nil
+	task.spawn(function()
+		pcall(function()
+			plr:LoadCharacter()
+		end)
+	end)
+end
+
+local function sendToMenu(list)
+	if #list == 0 then
+		return
+	end
+	if not menuConfigured() then
+		if RESPAWN_WHEN_NO_MENU then
+			dprint("no menu game to teleport to (Studio, or MENU_PLACE_ID is 0): respawning instead")
+			for _, plr in ipairs(list) do
+				respawn(plr)
+			end
+		end
+		return
+	end
+
+	for attempt = 1, TELEPORT_RETRIES do
+		local ok, err = pcall(function()
+			if #list == 1 then
+				TeleportService:Teleport(MENU_PLACE_ID, list[1])
+			else
+				TeleportService:TeleportAsync(MENU_PLACE_ID, list)
+			end
+		end)
+		if ok then
+			dprint("teleporting", #list, "player(s) to the main menu")
+			return
+		end
+		warn("[Session] Teleport failed (attempt " .. attempt .. "): " .. tostring(err))
+		task.wait(1.5)
+	end
+	if RESPAWN_WHEN_NO_MENU then
+		for _, plr in ipairs(list) do
+			respawn(plr)
+		end
+	end
+end
+
+local function cancelCountdown()
+	countdownToken += 1
+	ReplicatedStorage:SetAttribute("AllDeadCountdown", nil)
+end
+
+local function startCountdown()
+	countdownToken += 1
+	local token = countdownToken
+	task.spawn(function()
+		for remaining = ALL_DEAD_DELAY, 1, -1 do
+			if token ~= countdownToken then
+				return
+			end
+			ReplicatedStorage:SetAttribute("AllDeadCountdown", remaining)
+			task.wait(1)
+		end
+		if token ~= countdownToken then
+			return
+		end
+		ReplicatedStorage:SetAttribute("AllDeadCountdown", nil)
+		local list = {}
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if dead[plr] then
+				table.insert(list, plr)
+			end
+		end
+		sendToMenu(list)
+	end)
+end
+
+local function evaluate()
+	local total, deadCount = 0, 0
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if not leaving[plr] then
+			total += 1
+			if dead[plr] then
+				deadCount += 1
+			end
+		end
+	end
+	if total > 0 and deadCount == total then
+		if ReplicatedStorage:GetAttribute("AllDeadCountdown") == nil then
+			dprint("everyone is dead: going back to the menu in", ALL_DEAD_DELAY, "seconds")
+			startCountdown()
+		end
+	else
+		if ReplicatedStorage:GetAttribute("AllDeadCountdown") ~= nil then
+			cancelCountdown()
+		end
+	end
+end
+
+local function onCharacter(plr, char)
+	dead[plr] = nil
+	evaluate()
+	local hum = char:WaitForChild("Humanoid", 10)
+	if not hum then
+		return
+	end
+	hum.Died:Connect(function()
+		dead[plr] = true
+		dprint(plr.Name, "died")
+		evaluate()
+	end)
+end
+
+local function onPlayer(plr)
+	plr.CharacterAdded:Connect(function(char)
+		onCharacter(plr, char)
+	end)
+	if plr.Character then
+		task.spawn(onCharacter, plr, plr.Character)
+	else
+		-- first spawn (automatic loading is off, so do it here)
+		task.spawn(function()
+			task.wait(0.5) -- lets the tomb generator hook the player first
+			if plr.Parent and not plr.Character then
+				pcall(function()
+					plr:LoadCharacter()
+				end)
+			end
+		end)
+	end
+end
+
+Players.PlayerAdded:Connect(onPlayer)
+for _, plr in ipairs(Players:GetPlayers()) do
+	onPlayer(plr)
+end
+
+Players.PlayerRemoving:Connect(function(plr)
+	leaving[plr] = true
+	dead[plr] = nil
+	lastReturn[plr] = nil
+	task.defer(function()
+		leaving[plr] = nil
+		evaluate()
+	end)
+end)
+
+-- The MAIN MENU button (only dead players may use it)
+returnRemote.OnServerEvent:Connect(function(plr)
+	if not dead[plr] then
+		return
+	end
+	local now = os.clock()
+	if now - (lastReturn[plr] or 0) < 3 then
+		return
+	end
+	lastReturn[plr] = now
+	dprint(plr.Name, "pressed MAIN MENU")
+	sendToMenu({ plr })
+end)
