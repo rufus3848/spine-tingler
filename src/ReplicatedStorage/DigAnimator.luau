@@ -58,6 +58,17 @@ Anim.ANIMATION_IDS = {
 Anim.SPEED = 1 -- every clip plays at this speed
 Anim.VARIATION = 0.12 -- each time a clip plays, its speed and strength vary by up to this much
 Anim.FADE = 0.25 -- seconds to blend from one clip into the next
+-- THE JUMPSCARE: when each beat lands, in seconds from the moment it goes for you.
+-- (DigModel.TIMING hands these to DigAI and DigClient, so the body, the camera, the sounds and
+-- the kill all stay in step: change them here and everything follows)
+Anim.SCARE = {
+	appear = 0.3, -- 1. it surges into view, head first, shoulders and body dragged after it
+	close = 0.62, -- 2. ...right in your face now, the mouth opening wider and wider...
+	recoil = 0.8, -- ...it gathers itself, a fraction back...
+	strike = 0.92, -- 3. ...and lunges the last of the way, jaws at their widest...
+	kill = 1.02, -- ...the claw lands (you die)
+	hold = 1.8, -- 4. it holds there, trembling and breathing on you, until the screen goes dark
+}
 Anim.HAIR_SAG = 0.55 -- how much the fur strands hang toward the ground when it bends (0 = stiff, 1 = straight down)
 --// END CONFIG --------------------------------------------------
 
@@ -288,18 +299,49 @@ C.Lunge = {
 	look = 1, breath = 0, twitch = 0.3,
 }
 
--- the kill (timed to DigModel.TIMING: mouth opens at once, claw drawn back, slash lands at 0.62 s)
+-- THE JUMPSCARE, in four beats (when each lands: Anim.SCARE)
+--  1 head first it surges at you, the shoulders and body dragged after it, the jaw parting
+--  2 right in your face: the mouth opens slowly, then faster, the head tilting, a claw drawn
+--    back; then it gathers itself, a fraction back...
+--  3 ...and strikes: the last lunge, jaws at their widest, the claw slashing across, the body
+--    following through
+--  4 it holds on you, trembling, heaving, the mouth still gaping
+-- (DigModel.animate moves the whole body toward you in the same beats)
+local S = Anim.SCARE
 C.Attack = {
-	length = 1.0,
+	length = S.hold,
+	exact = true, -- (no random speed: the camera, the sounds and the kill are timed to it)
+	fadeIn = 0.06, -- (no slow blend: suddenly it is there)
+	lockLook = true, -- (its eyes never leave you)
 	keys = {
-		{ 0.0, { spine = 0.35, sL = 1.0, sR = 1.0 } },
-		{ 0.12, { spine = 0.5, jaw = 0.9, sL = 1.6, sR = 2.9, oR = 0.4, eR = -1.3, wR = 0.4, cR = -0.3 }, "snap" },
-		{ 0.42, { spine = 0.85, jaw = 1, sL = 1.6, sR = 2.9, oR = 0.45, eR = -1.3, wR = 0.4, cR = -0.3 } },
-		{ 0.47, { spine = 0.85, jaw = 1, sL = 1.6, sR = 3.0, oR = 0.55, eR = -1.4, wR = 0.45, cR = -0.4 } },
-		{ 0.67, { spine = 1.0, jaw = 1, sL = 1.6, sR = 0.5, oR = -0.75, eR = -0.2, wR = -0.2, cR = 1.2 }, "snap" },
-		{ 1.0, { spine = 1.0, jaw = 0.9, sL = 1.6, sR = 0.5, oR = -0.75, eR = -0.2, wR = -0.2, cR = 1.2 } },
+		{ 0.0, { spine = 0.3, neck1P = -0.1, sL = 0.9, sR = 0.9 } },
+		-- 1. the head leads...
+		{ S.appear * 0.4, { spine = 0.35, neck1P = 0.55, neck2P = 0.4, headR = 0.12, jaw = 0.2, sL = 1.1, sR = 1.1, cL = 0.6, cR = 0.6 }, "snap" },
+		-- ...the shoulders and body follow
+		{ S.appear, { spine = 0.75, twist = 0.12, neck1P = 0.3, neck2P = 0.25, headR = -0.08, jaw = 0.35, sL = 1.7, sR = 1.9, eL = -0.5, eR = -0.5, cL = -0.2, cR = -0.2 }, "out" },
+		-- 2. the mouth opens, slow and then faster; the claw goes back
+		{ S.close, { spine = 0.8, twist = 0.05, neck1P = 0.25, neck2P = 0.3, headR = 0.3, jaw = 0.85, sL = 1.8, sR = 2.6, oR = 0.4, eR = -1.1, wR = 0.3, cL = -0.3, cR = -0.3 }, "in" },
+		-- ...it gathers itself
+		{ S.recoil, { spine = 0.6, twist = 0.15, neck1P = 0.05, neck2P = 0.2, headR = 0.38, jaw = 0.9, sL = 1.9, sR = 3.0, oR = 0.55, eR = -1.4, wR = 0.45, cL = -0.4, cR = -0.4 }, "smooth" },
+		-- 3. strikes: jaws at their widest
+		{ S.strike, { spine = 1.15, twist = -0.1, neck1P = 0.45, neck2P = 0.35, headR = 0.1, jaw = 1.2, sL = 2.1, sR = 3.0, oR = 0.55, eR = -1.4, wR = 0.45, cL = -0.4, cR = -0.4 }, "snap" },
+		-- ...the claw slashes across, the body following through
+		{ S.kill + 0.06, { spine = 1.2, twist = -0.35, roll = 0.15, neck1P = 0.4, neck2P = 0.3, headR = -0.25, jaw = 1.2, sL = 2.0, sR = 0.5, oR = -0.75, eR = -0.2, wR = -0.2, cL = -0.3, cR = 1.2 }, "snap" },
+		-- 4. it holds on you
+		{ S.kill + 0.35, { spine = 1.05, twist = -0.15, roll = 0.05, neck1P = 0.35, neck2P = 0.3, headR = -0.12, jaw = 1.1, sL = 2.0, sR = 0.7, oR = -0.5, eR = -0.3, wR = -0.1, cL = -0.2, cR = 1.0 }, "smooth" },
+		{ S.hold, { spine = 1.0, twist = -0.1, neck1P = 0.3, neck2P = 0.3, headR = -0.18, jaw = 1.05, sL = 2.0, sR = 0.75, oR = -0.45, eR = -0.3, wR = -0.1, cL = -0.2, cR = 1.0 } },
 	},
-	look = 1, breath = 0, twitch = 0.4,
+	-- while it holds you: the jaw trembling, the head never quite still, heaving breaths
+	cycle = function(t, p)
+		local hold = math.clamp((t - S.kill - 0.2) / 0.3, 0, 1)
+		if hold > 0 then
+			p.jaw += math.sin(t * 37) * 0.025 * hold
+			p.headR += math.noise(t * 6, 1.7) * 0.08 * hold
+			p.neck2P += math.noise(t * 5, 4.1) * 0.06 * hold
+			p.spine += math.sin(t * 5.5) * 0.04 * hold
+		end
+	end,
+	look = 1, breath = 0, twitch = 0.6,
 }
 
 -- standing tall, head sweeping from side to side, stopping to sniff
@@ -550,7 +592,7 @@ local function startClip(st, name, t0, now, r)
 		st.prev = { clip = st.clip, t0 = st.t0, speed = st.speed, amp = st.amp, track = st.track }
 		st.fadeStart = now
 	end
-	local v = Anim.VARIATION
+	local v = clip.exact and 0 or Anim.VARIATION
 	st.clip = clip
 	st.clipName = name
 	st.t0 = t0
@@ -571,7 +613,7 @@ local function startClip(st, name, t0, now, r)
 		if ok and track then
 			track.Looped = clip.loop == true
 			track.Priority = Enum.AnimationPriority.Action
-			track:Play(Anim.FADE, 1, st.speed)
+			track:Play(clip.fadeIn or Anim.FADE, 1, st.speed)
 			st.track = track
 		end
 	end
@@ -613,7 +655,7 @@ function Anim.update(model, clipName, t0, now, rootCF, look)
 	-- 1. the clip, crossfaded from the last one
 	local p = clipPose(clip, t, st.speed, st.amp, rng)
 	if st.prev then
-		local w = math.clamp((now - st.fadeStart) / Anim.FADE, 0, 1)
+		local w = math.clamp((now - st.fadeStart) / (clip.fadeIn or Anim.FADE), 0, 1)
 		if w >= 1 then
 			st.prev = nil
 		else
@@ -629,12 +671,14 @@ function Anim.update(model, clipName, t0, now, rootCF, look)
 		local base = rootCF * CFrame.Angles(0, p.turn, 0)
 		local rel = base:PointToObjectSpace(look)
 		local flat = math.max(1, math.sqrt(rel.X * rel.X + rel.Z * rel.Z))
-		if now >= st.nextLook then
+		-- (in sudden, irregular jumps; a clip with lockLook keeps its eyes fixed on you instead)
+		local locked = clip.lockLook
+		if locked or now >= st.nextLook then
 			st.nextLook = now + rng:NextNumber(0.05, 0.35)
-			st.goalYaw = math.clamp(math.atan2(-rel.X, -rel.Z), -1.5, 1.5) + rng:NextNumber(-0.08, 0.08)
+			st.goalYaw = math.clamp(math.atan2(-rel.X, -rel.Z), -1.5, 1.5) + (locked and 0 or rng:NextNumber(-0.08, 0.08))
 			st.goalPitch = math.clamp(math.atan2(rel.Y - 0.8 * H, flat), -0.9, 0.6)
 		end
-		local k = 1 - math.exp(-dt * 22)
+		local k = 1 - math.exp(-dt * (locked and 40 or 22))
 		st.lookYaw += (st.goalYaw - st.lookYaw) * k
 		st.lookPitch += (st.goalPitch - st.lookPitch) * k
 		p.neck1Y += st.lookYaw * 0.45 * lookW

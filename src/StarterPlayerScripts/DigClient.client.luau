@@ -6,9 +6,12 @@
 
 	- Animates every Dig on your screen (twitchy, jerky, always turning its
 	  head to stare at you).
-	- When it goes for you: your view snaps onto its face, it lunges with its
-	  mouth gaping open, draws back a claw and slashes straight across your
-	  screen.
+	- When it goes for you (the timing of every beat: DigAnimator's Anim.SCARE;
+	  camera and sound settings: DigModel.SCARE):
+	  1. your view is torn round onto it as it surges at you, head first
+	  2. it is right in your face, the mouth opening wider and wider; it gathers itself...
+	  3. ...and strikes, jaws at their widest, a claw slashing across your screen
+	  4. it holds on you, breathing, until everything goes dark
 ]]
 
 local Players = game:GetService("Players")
@@ -25,9 +28,7 @@ local T = DigModel.TIMING
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
-local SCREECH = "rbxassetid://6929727004"
-local SCREAM = "rbxassetid://85438846694496"
-local SLAM = "rbxassetid://7385343500"
+local FX = DigModel.SCARE
 
 local function sound(id, volume, speed)
 	local s = Instance.new("Sound")
@@ -69,6 +70,15 @@ gui.ResetOnSpawn = false
 gui.DisplayOrder = 60
 gui.Parent = playerGui
 
+-- the screen going dark at the end
+local dark = Instance.new("Frame")
+dark.Size = UDim2.fromScale(1, 1)
+dark.BackgroundColor3 = Color3.new(0, 0, 0)
+dark.BackgroundTransparency = 1
+dark.BorderSizePixel = 0
+dark.ZIndex = 5
+dark.Parent = gui
+
 local flash = Instance.new("Frame")
 flash.Size = UDim2.fromScale(1, 1)
 flash.BackgroundColor3 = Color3.fromRGB(150, 0, 0)
@@ -103,23 +113,82 @@ end
 
 local scaring = false
 scareRemote.OnClientEvent:Connect(function(model)
-	if scaring or typeof(model) ~= "Instance" then
+	if scaring or typeof(model) ~= "Instance" or not model:IsDescendantOf(workspace) then
 		return
 	end
 	scaring = true
 	local cam = workspace.CurrentCamera
+	local C = FX.camera
 	local H = model:GetAttribute("Height") or 14
 	local oldFov = cam.FieldOfView
+	local from = cam.CFrame
 	cam.CameraType = Enum.CameraType.Scriptable
 	local grade = Instance.new("ColorCorrectionEffect")
 	grade.Saturation = -0.5
 	grade.Contrast = 0.25
 	grade.Parent = Lighting
+	-- a cold light under its face, so it can be seen in the dark
+	local lamp = Instance.new("Part")
+	lamp.Name = "DigScareLight"
+	lamp.Anchored = true
+	lamp.CanCollide = false
+	lamp.CanQuery = false
+	lamp.CanTouch = false
+	lamp.Transparency = 1
+	lamp.Size = Vector3.new(0.2, 0.2, 0.2)
+	lamp.Parent = workspace
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(150, 170, 205)
+	light.Brightness = C.faceLight
+	light.Range = 1.1 * H
+	light.Shadows = true
+	light.Parent = lamp
 
-	sound(SCREECH, 3, 0.72)
-	sound(SCREAM, 2, 1.25)
-	local slashed = false
+	local function at(beat, plus)
+		return (beat == "start" and 0 or T[beat]) + plus
+	end
+	local cues = {}
+	for _, c in ipairs(FX.sounds) do
+		table.insert(cues, { time = at(c[4], c[5]), id = c[1], volume = c[2], speed = c[3] })
+	end
+	-- each jolt of the camera dies away quickly: { when, how hard }
+	local kicks = { { 0, C.shakeAppear }, { T.strike, C.shakeStrike }, { T.kill, C.shakeHit } }
+
+	local slashed, finished = false, false
 	local start = os.clock()
+	local function finish()
+		if finished then
+			return
+		end
+		finished = true
+		RunService:UnbindFromRenderStep("DigScareCam")
+		grade:Destroy()
+		lamp:Destroy()
+		cam.FieldOfView = oldFov
+		flash.BackgroundTransparency = 1
+		for _, m in ipairs(marks) do
+			m.Visible = false
+		end
+		-- if you somehow lived (it was taken away mid-scare), hand the camera back
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health > 0 then
+			cam.CameraType = Enum.CameraType.Custom
+			cam.CameraSubject = hum
+		end
+		task.delay(0.6, function()
+			dark.BackgroundTransparency = 1
+		end)
+		scaring = false
+	end
+	-- interrupted: it was removed, or you respawned
+	local gone = model.AncestryChanged:Connect(function()
+		if not model:IsDescendantOf(workspace) then
+			finish()
+		end
+	end)
+	local respawn = player.CharacterAdded:Connect(finish)
+
 	RunService:BindToRenderStep("DigScareCam", Enum.RenderPriority.Camera.Value + 1, function()
 		local t = os.clock() - start
 		local bones = heads[model]
@@ -127,26 +196,59 @@ scareRemote.OnClientEvent:Connect(function(model)
 		if not head then
 			return
 		end
-		-- in front of its mouth, looking into it: far at first, then it is right in your face
 		local mouth = bones.mouth or (head * CFrame.new(0, 0, -0.2 * H)).Position
-		local u = math.clamp((t - T.snap) / T.lunge, 0, 1)
-		local d = (0.6 - 0.46 * (1 - (1 - u) ^ 3)) * H
-		local shake = (t < T.snap and 0.02 or 0.05 + (slashed and 0.25 or 0)) * H
-		local jolt = Vector3.new(math.noise(t * 31, 1), math.noise(t * 31, 2), math.noise(t * 31, 3)) * shake
-		local eye = mouth + head.LookVector * d + jolt
-		local cf = CFrame.lookAt(eye, mouth)
+
+		-- how far in front of its mouth the camera sits, beat by beat
+		local d
+		if t < T.appear then
+			d = C.distStart + (C.distClose - C.distStart) * (1 - (1 - t / T.appear) ^ 3)
+		elseif t < T.recoil then
+			local u = (t - T.appear) / (T.recoil - T.appear)
+			d = C.distClose + (C.distNear - C.distClose) * u * u * (3 - 2 * u)
+		elseif t < T.strike then
+			d = C.distNear + (C.distStrike - C.distNear) * (1 - (1 - (t - T.recoil) / (T.strike - T.recoil)) ^ 4)
+		else
+			d = C.distStrike + 0.01 * math.sin(t * 2.3)
+		end
+
+		-- the shake: a small constant tremor, plus a jolt at each beat that dies away
+		local amp = C.tremor
+		for _, k in ipairs(kicks) do
+			if t >= k[1] then
+				amp += k[2] * math.exp(-(t - k[1]) * C.shakeDecay)
+			end
+		end
+		amp *= H
+		local jolt = Vector3.new(math.noise(t * 31, 1), math.noise(t * 31, 2), math.noise(t * 31, 3)) * amp
+		local tilt = CFrame.Angles(math.noise(t * 23, 4) * amp * 0.05, math.noise(t * 23, 5) * amp * 0.05, math.noise(t * 17, 6) * amp * 0.08)
+		local eye = mouth + head.LookVector * d * H + jolt
+		local cf = CFrame.lookAt(eye, mouth + Vector3.new(0, 0.04 * H, 0)) * tilt -- (a touch above the mouth: its eyes in frame too)
+		if t < C.swing then
+			cf = from:Lerp(cf, 1 - (1 - t / C.swing) ^ 2) -- (your view torn round onto it)
+		end
 		if slashed then
 			-- knocked sideways by the hit
 			local k = math.clamp((t - T.kill) / 0.25, 0, 1)
 			cf *= CFrame.Angles(0, 0, -0.5 * (1 - (1 - k) ^ 2)) * CFrame.new(-0.12 * H * k, -0.06 * H * k, 0)
 		end
 		cam.CFrame = cf
-		cam.FieldOfView = 70 - 12 * u
+		-- the view narrows as it closes in, and kicks wide for an instant on the strike
+		local close = math.clamp(t / T.close, 0, 1)
+		local punch = t >= T.strike and C.fovPunch * math.exp(-(t - T.strike) * 10) or 0
+		cam.FieldOfView = C.fov - (C.fov - C.fovClose) * close * close * (3 - 2 * close) + punch
+		-- the cold light just below and in front of its face
+		lamp.CFrame = CFrame.new(mouth + head.LookVector * 0.12 * H - Vector3.new(0, 0.12 * H, 0))
+
+		for i = #cues, 1, -1 do
+			if t >= cues[i].time then
+				sound(cues[i].id, cues[i].volume, cues[i].speed)
+				table.remove(cues, i)
+			end
+		end
 
 		if not slashed and t >= T.kill - 0.05 then
 			slashed = true
 			sfx("chop")
-			sound(SLAM, 2.5, 0.8)
 			flash.BackgroundTransparency = 0.25
 			for i, m in ipairs(marks) do
 				m.Visible = true
@@ -159,15 +261,12 @@ scareRemote.OnClientEvent:Connect(function(model)
 		if slashed then
 			flash.BackgroundTransparency = math.min(0.6, flash.BackgroundTransparency + 0.01)
 		end
+		-- and at the very end, everything goes dark
+		dark.BackgroundTransparency = 1 - math.clamp((t - (T.hold - C.darkFade)) / C.darkFade, 0, 1)
 	end)
 
-	task.wait(T.kill + 1.1)
-	RunService:UnbindFromRenderStep("DigScareCam")
-	grade:Destroy()
-	cam.FieldOfView = oldFov
-	flash.BackgroundTransparency = 1
-	for _, m in ipairs(marks) do
-		m.Visible = false
-	end
-	scaring = false
+	task.wait(T.hold)
+	gone:Disconnect()
+	respawn:Disconnect()
+	finish()
 end)

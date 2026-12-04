@@ -40,11 +40,42 @@ DigModel.TIMING = {
 	burst = 0.55, -- bursting out of the dirt
 	watch = 5, -- stands watching you this long, then burrows away
 	burrow = 0.9, -- sinking back into the soil
-	snap = 0.12, -- the jumpscare: your view snaps onto its face...
-	lunge = 0.3, -- ...it lunges, mouth opening...
-	windup = 0.35, -- ...claw drawn back...
-	slash = 0.2, -- ...and the slash
-	kill = 0.62, -- when the slash lands (you die)
+}
+-- ...plus the beats of the jumpscare (appear, close, recoil, strike, kill, hold): those live in
+-- DigAnimator (Anim.SCARE), so its body, the camera, the sounds and the kill share one clock
+for k, v in pairs(Anim.SCARE) do
+	DigModel.TIMING[k] = v
+end
+
+--// THE JUMPSCARE: CAMERA AND SOUND (DigClient plays these) -----------
+-- Distances and shakes are in creature heights, so a bigger Dig fills the screen the same way.
+DigModel.SCARE = {
+	camera = {
+		swing = 0.07, -- seconds for your view to be torn round onto it (a fast swing, not a cut)
+		distStart = 0.85, -- how far in front of its mouth the camera is when it comes for you...
+		distClose = 0.42, -- ...once it has surged at you...
+		distNear = 0.36, -- ...as it gathers itself...
+		distStrike = 0.24, -- ...and when it strikes: right in your face (any closer and you only see its throat)
+		fov = 70, -- field of view at the start...
+		fovClose = 60, -- ...narrowing as it closes in...
+		fovPunch = 9, -- ...and kicking this much wider for an instant on the strike
+		tremor = 0.004, -- the small constant shake the whole time it's on you
+		shakeAppear = 0.05, -- the jolt as it appears
+		shakeStrike = 0.07, -- ...as it strikes
+		shakeHit = 0.12, -- ...as the claw lands
+		shakeDecay = 9, -- how fast each jolt dies away (bigger = shorter)
+		faceLight = 3, -- brightness of the cold light under its face, so it can be seen in the dark
+		darkFade = 0.35, -- seconds the screen takes to go black at the end
+	},
+	-- { sound id, volume, playback speed, beat ("start" or a TIMING name), seconds after it }
+	sounds = {
+		{ "rbxassetid://6929727004", 3, 0.72, "start", 0 }, -- the screech as it comes for you
+		{ "rbxassetid://9118770347", 1.5, 1.3, "start", 0 }, -- dirt thrown up as it moves
+		{ "rbxassetid://85438846694496", 2.2, 1.15, "strike", -0.04 }, -- its scream, right in your face
+		{ "rbxassetid://9120950231", 2, 0.6, "strike", 0 }, -- the weight of the lunge
+		{ "rbxassetid://7385343500", 2.5, 0.8, "kill", 0 }, -- the claw landing
+		{ "rbxassetid://9120494643", 1.2, 0.8, "kill", 0.3 }, -- breathing on you as it holds
+	},
 }
 
 local TEMPLATE = ReplicatedStorage:WaitForChild("DigRig")
@@ -214,6 +245,11 @@ local function ease(u)
 	return 1 - (1 - math.clamp(u, 0, 1)) ^ 3
 end
 
+local function smooth(u)
+	u = math.clamp(u, 0, 1)
+	return u * u * (3 - 2 * u)
+end
+
 -- Animates it for this frame. `now`: workspace:GetServerTimeNow(); `look`: what its
 -- head should turn toward (the camera). Returns { head, mouth } for the jumpscare camera.
 function DigModel.animate(model, now, look)
@@ -230,15 +266,32 @@ function DigModel.animate(model, now, look)
 		t0 = model:GetAttribute("T0") or now
 	end
 
-	-- in the kill it turns square onto its victim and lunges at them
+	-- in the jumpscare it turns square onto its victim and comes at them in the same beats as the
+	-- animation: a surge, a creep, a fraction back, the last lunge. It ends 0.3 heights away
+	-- (DigAI puts it there afterwards, to burrow).
 	if clip == "Attack" then
 		local victim = model:GetAttribute("Victim")
 		if typeof(victim) == "Vector3" then
 			local to = Vector3.new(victim.X - root.X, 0, victim.Z - root.Z)
 			if to.Magnitude > 0.1 then
 				local T = DigModel.TIMING
-				local u = math.clamp((now - t0) / (T.snap + T.lunge), 0, 1)
-				root = CFrame.lookAt(root.Position, root.Position + to) + to.Unit * math.max(0, to.Magnitude - 0.3 * H) * ease(u)
+				local D = to.Magnitude
+				local g1, g2, g4 = math.min(D, 0.45 * H), math.min(D, 0.36 * H), math.min(D, 0.3 * H)
+				local g3 = math.min(D, g2 + 0.06 * H)
+				local t = now - t0
+				local gap
+				if t < T.appear then
+					gap = D + (g1 - D) * ease(t / T.appear)
+				elseif t < T.close then
+					gap = g1 + (g2 - g1) * smooth((t - T.appear) / (T.close - T.appear))
+				elseif t < T.recoil then
+					gap = g2 + (g3 - g2) * smooth((t - T.close) / (T.recoil - T.close))
+				elseif t < T.strike then
+					gap = g3 + (g4 - g3) * (1 - (1 - (t - T.recoil) / (T.strike - T.recoil)) ^ 4)
+				else
+					gap = g4
+				end
+				root = CFrame.lookAt(root.Position, root.Position + to) + to.Unit * (D - gap)
 			end
 		end
 	end
