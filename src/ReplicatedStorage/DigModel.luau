@@ -37,7 +37,7 @@ local CLAWS_PER_PAW = 4
 
 -- seconds (DigAI and DigClient use these)
 DigModel.TIMING = {
-	approach = 4.5, -- you hear (and feel) it tunnelling toward you this long before it breaks out
+	approach = 3, -- you hear (and feel) it tunnelling toward you this long before it breaks out
 	burst = Anim.length("DigOut"), -- clawing its way out of the floor (DigAnimator's DigOut clip)
 	watch = 5, -- stands watching you this long, then burrows away
 	burrow = Anim.length("DigIn"), -- digging back down into the floor (DigAnimator's DigIn clip)
