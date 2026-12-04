@@ -23,6 +23,15 @@
 	- Every room is dressed like the Paris catacombs: walls of stacked femurs and
 	  skulls, skull friezes, bone-wrapped columns, inscriptions, bone piles, ossuary
 	  barrels, chains, cobwebs, dripping water and dust (see CATACOMB DETAILING).
+<<<<<<< HEAD
+=======
+	- On top of that every room gets flagstones, masonry, stalactites, roots and rubble,
+	  and often traces of earlier victims: skeletons with lanterns, tally marks,
+	  bloody handprints and warnings in blood (see EXTRA DETAIL).
+	- Behind the spawn room is a boarded-up cultist chamber (summoning circle, kneeling
+	  cultists, altar, braziers). The monster starts the game there and breaks out.
+	- Torch flicker runs on each player's screen (TorchFlicker LocalScript), not here.
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 ]]
 
 local Players = game:GetService("Players")
@@ -48,8 +57,13 @@ local AMBIENT = Color3.fromRGB(3, 3, 5)
 local FOG_END = 90
 local TORCHES_PER_ROOM = 1
 local TORCH_CHANCE = 0.5
+<<<<<<< HEAD
 local TORCH_BRIGHTNESS = 1.1
 local TORCH_RANGE = 26
+=======
+local TORCH_BRIGHTNESS = 0.45
+local TORCH_RANGE = 16
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 local SCONCE_CHANCE = 0.65 -- chance a room has a burning torch on one of its walls
 
 -- Room size (studs). CELL is the footprint, H the ceiling height.
@@ -72,7 +86,17 @@ local PASSAGE_MAX_WIDTH = 9
 local PASSAGE_CEILING = 10 -- studs; low ceiling over the passages
 local BIG_ROOM_CHANCE = 0.2 -- chance that a huge room begins here (long halls and 2x2 grand halls)
 local SYRINGE_CHANCE = 0.06 -- chance each new room (after the first) has a stamina syringe: about 1 room in 16
+<<<<<<< HEAD
 local LOOSE_BONES = 0.4 -- how many loose bones lie around (floors, piles, tunnels, graves); 1 = the old amount
+=======
+
+-- Extra detail (chance per room, 0 = never, 1 = every room)
+local REMAINS_CHANCE = 0.4 -- the skeleton of someone who came down before you, with their lantern
+local SCRAWL_CHANCE = 0.3 -- a warning written in blood on a wall
+local HANDPRINT_CHANCE = 0.25 -- bloody handprints dragged down a wall
+local TALLY_CHANCE = 0.3 -- tally marks scratched into a wall
+local GRATE_CHANCE = 0.3 -- an iron drain grate in the floor
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 
 local STONE = Color3.fromRGB(150, 138, 114) -- pale catacomb limestone
 local DARK_STONE = Color3.fromRGB(88, 80, 68)
@@ -174,8 +198,13 @@ local function flame(parent, pos, scale)
 	fire.Parent = f
 
 	local light = Instance.new("PointLight")
+<<<<<<< HEAD
 	light.Color = Color3.fromRGB(255, 136, 58)
 	light.Range = TORCH_RANGE * math.max(scale, 0.55)
+=======
+	light.Color = Color3.fromRGB(255, 150, 70)
+	light.Range = TORCH_RANGE
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 	light.Brightness = TORCH_BRIGHTNESS * scale
 	light.Shadows = scale >= 1 -- torches and sconces cast real shadows; small candles don't (cheaper)
 	light:SetAttribute("Base", light.Brightness)
@@ -748,6 +777,26 @@ local function makeAxe(handleCF)
 	return tool
 end
 
+<<<<<<< HEAD
+=======
+-- Where each axe lies, relative to the spot near the room's entrance (along, depth)
+local AXE_SLOTS = {
+	{ 6, 0 },
+	{ -6, 0 },
+	{ 3, -5 },
+	{ -3, -5 },
+}
+
+local function spawnAxe(room, k)
+	k = k or 1
+	local slot = AXE_SLOTS[((k - 1) % #AXE_SLOTS) + 1]
+	local extra = math.floor((k - 1) / #AXE_SLOTS) * 6
+	local side = room.entranceSide or ((room.exitSide + 2) % 4)
+	local pos = room.C + DIRS[side] * (HALF * 0.5 + slot[2] + extra) + tangentOf(side) * slot[1] + up(0.6)
+	local axe = makeAxe(CFrame.new(pos) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0) * CFrame.Angles(0, 0, math.rad(90)))
+	axe.Parent = room.model
+end
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 
 -- Stamina syringe: equip it and click. The player's Sprint script reacts to the
 -- "SyringeUsed" attribute (full stamina + a short speed boost).
@@ -1243,7 +1292,11 @@ local ROOM_TYPES = {
 -- skull friezes and crosses, bone-wrapped corner columns, carved inscriptions,
 -- ceiling ribs, chains, cobwebs, dripping water, floor bones, ossuary barrels...
 -- Everything here is non-solid and invisible to raycasts (except the stone pilasters
+<<<<<<< HEAD
 -- and barrels), so it never changes how the brute or the players move.
+=======
+-- and barrels), so it never changes how the monster or the players move.
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 local INSCRIPTIONS = {
 	"ARRETE! C'EST ICI L'EMPIRE DE LA MORT",
 	"MEMENTO MORI",
@@ -1274,6 +1327,7 @@ local function R(a, b)
 	return rng:NextNumber(a, b)
 end
 
+<<<<<<< HEAD
 -- how many of `n` loose bones to actually place (LOOSE_BONES scales them all)
 local function bones(n)
 	return math.round(n * LOOSE_BONES)
@@ -1329,6 +1383,8 @@ local function floorProp(parent, name, floorPos, rot, size, solid)
 	return p
 end
 
+=======
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 local function boneColor()
 	local s = rng:NextInteger(-26, 12)
 	return Color3.fromRGB(205 + s, 196 + s, 168 + s)
@@ -1340,9 +1396,12 @@ local EYE_DARK = Color3.fromRGB(10, 8, 6)
 local function skull(parent, pos, face, scale, eyes, jaw)
 	scale = scale or 1
 	local cf = CFrame.lookAt(pos, pos + face)
+<<<<<<< HEAD
 	if prop(parent, "Skull", cf, 1.15 * scale) then
 		return -- (the real skull model faces -Z, the same way as `face`)
 	end
+=======
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 	local s = 1.1 * scale
 	deco(parent, "Skull", Vector3.new(s, s, s), cf, boneColor(), Enum.Material.Slate, { Shape = Enum.PartType.Ball })
 	if eyes ~= false then
@@ -1356,10 +1415,13 @@ end
 -- A femur: shaft along the CFrame's X axis with a knob at each end
 local function femur(parent, cf, len, thick)
 	thick = thick or 0.38
+<<<<<<< HEAD
 	-- the real femur model lies along its Z axis: stretch it to this length and thickness
 	if prop(parent, "Femur", cf * CFrame.Angles(0, math.rad(90), 0), Vector3.new(thick * 1.35, thick * 1.35, len)) then
 		return
 	end
+=======
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 	deco(parent, "Femur", Vector3.new(len, thick, thick), cf, boneColor(), Enum.Material.Slate, { Shape = Enum.PartType.Cylinder })
 	local k = thick * 1.45
 	for _, e in ipairs({ -1, 1 }) do
@@ -1372,6 +1434,7 @@ local function alongRot(s)
 end
 
 -- ---------------------------------------------------------------- bone wall panels
+<<<<<<< HEAD
 -- The bones themselves don't collide (there are hundreds), so each panel gets one
 -- invisible solid slab over the depth they stick out from the wall. Players bump
 -- into it; the Brute (collision group "Brute") and its pathfinding pass through.
@@ -1397,6 +1460,11 @@ end
 local function panelStack(m, C, s, tCenter)
 	local d, t = DIRS[s], tangentOf(s)
 	panelCollider(m, C, s, tCenter)
+=======
+-- Rows of stacked femurs topped by a band of skulls on a stone shelf
+local function panelStack(m, C, s, tCenter)
+	local d, t = DIRS[s], tangentOf(s)
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 	local rot = alongRot(s)
 	for r = 0, 4 do
 		local y = 0.7 + r * 0.9
@@ -1428,7 +1496,10 @@ end
 -- A solid wall of skulls
 local function panelSkulls(m, C, s, tCenter)
 	local d, t = DIRS[s], tangentOf(s)
+<<<<<<< HEAD
 	panelCollider(m, C, s, tCenter)
+=======
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 	deco(m, "BoneBacking", orient(s, PANEL_SPAN, 9.5, 1.2), CFrame.new(C + d * (HALF - 0.6) + t * tCenter + up(4.75)), Color3.fromRGB(22, 18, 14), Enum.Material.Slate)
 	for r = 0, 5 do
 		local y = 0.9 + r * 1.5
@@ -1444,7 +1515,10 @@ end
 -- Crosses and rows of bone pressed into a dark wall
 local function panelCross(m, C, s, tCenter)
 	local d, t = DIRS[s], tangentOf(s)
+<<<<<<< HEAD
 	panelCollider(m, C, s, tCenter)
+=======
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 	local rot = alongRot(s)
 	deco(m, "BoneBacking", orient(s, PANEL_SPAN, 9.5, 1.2), CFrame.new(C + d * (HALF - 0.6) + t * tCenter + up(4.75)), Color3.fromRGB(18, 14, 11), Enum.Material.Slate)
 	for _, y in ipairs({ 0.7, 1.6, 8.0, 8.9 }) do
@@ -1642,6 +1716,7 @@ end
 
 local function floorDressing(m, C)
 	-- scattered femurs, ribs and skulls
+<<<<<<< HEAD
 	for _ = 1, bones(10) do
 		femur(m, CFrame.new(randSpot(C) + up(0.2)) * CFrame.Angles(0, R(0, 6.28), 0), R(1.6, 2.7), 0.34)
 	end
@@ -1649,13 +1724,26 @@ local function floorDressing(m, C)
 		deco(m, "Rib", Vector3.new(0.12, 0.12, R(1, 1.7)), CFrame.new(randSpot(C) + up(0.15)) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), 0), boneColor(), Enum.Material.Slate)
 	end
 	for _ = 1, bones(8) do
+=======
+	for _ = 1, 10 do
+		femur(m, CFrame.new(randSpot(C) + up(0.2)) * CFrame.Angles(0, R(0, 6.28), 0), R(1.6, 2.7), 0.34)
+	end
+	for _ = 1, 10 do
+		deco(m, "Rib", Vector3.new(0.12, 0.12, R(1, 1.7)), CFrame.new(randSpot(C) + up(0.15)) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), 0), boneColor(), Enum.Material.Slate)
+	end
+	for _ = 1, 8 do
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 		local dir = Vector3.new(R(-1, 1), R(-0.3, 0.3), R(-1, 1)).Unit
 		skull(m, randSpot(C) + up(0.55), dir, 1.0, true, true)
 	end
 
 	-- bone piles with skulls on top
 	local candled = false
+<<<<<<< HEAD
 	for _ = 1, bones(4) do
+=======
+	for _ = 1, 4 do
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 		local p = randSpot(C)
 		for j = 1, 5 do
 			femur(m, CFrame.new(p + Vector3.new(R(-1.4, 1.4), 0.25 + j * 0.11, R(-1.4, 1.4))) * CFrame.Angles(R(-0.25, 0.25), R(0, 6.28), R(-0.25, 0.25)), R(1.8, 2.8), 0.38)
@@ -1673,6 +1761,7 @@ local function floorDressing(m, C)
 	-- ossuary barrels, brimming with skulls
 	for _ = 1, 3 do
 		local p = randSpot(C)
+<<<<<<< HEAD
 		if not prop(m, "Barrel", CFrame.new(p + up(1.5)) * CFrame.Angles(0, R(0, 6.28), 0), 3, true) then
 			mk(m, "BoneBarrel", Vector3.new(3, 2.8, 2.8), CFrame.new(p + up(1.5)) * CFrame.Angles(0, 0, math.rad(90)), WOOD, Enum.Material.Wood, { Shape = Enum.PartType.Cylinder })
 			for _, y in ipairs({ 0.55, 2.45 }) do
@@ -1680,6 +1769,13 @@ local function floorDressing(m, C)
 			end
 		end
 		for _ = 1, bones(5) do
+=======
+		mk(m, "BoneBarrel", Vector3.new(3, 2.8, 2.8), CFrame.new(p + up(1.5)) * CFrame.Angles(0, 0, math.rad(90)), WOOD, Enum.Material.Wood, { Shape = Enum.PartType.Cylinder })
+		for _, y in ipairs({ 0.55, 2.45 }) do
+			deco(m, "BarrelBand", Vector3.new(0.25, 2.95, 2.95), CFrame.new(p + up(y)) * CFrame.Angles(0, 0, math.rad(90)), IRON, Enum.Material.Metal, { Shape = Enum.PartType.Cylinder })
+		end
+		for _ = 1, 5 do
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 			skull(m, p + Vector3.new(R(-0.8, 0.8), 3.0 + R(0, 0.5), R(-0.8, 0.8)), Vector3.new(R(-1, 1), R(0.1, 0.6), R(-1, 1)).Unit, 1.0, true, true)
 		end
 	end
@@ -1718,6 +1814,7 @@ local function wallDressing(m, C)
 	end
 end
 
+<<<<<<< HEAD
 -- Real props: crates and barrels stacked against the walls, a coffin, candle
 -- clusters, hanging lanterns, rubble, a broken chair, now and then a sarcophagus.
 local function propDressing(m, C, open)
@@ -1795,6 +1892,257 @@ local function propDressing(m, C, open)
 	end
 	if rng:NextNumber() < 0.4 then
 		floorProp(m, "Chair", wallSpot(5), spin(), 3.2, true)
+=======
+--// EXTRA DETAIL ------------------------------------------------
+-- A second layer on top of the catacomb dressing: flagstone floors, masonry courses,
+-- stalactites and roots, fallen rubble, loose paper, and traces of the people who
+-- came down before you (tally marks, bloody handprints, warnings written in blood,
+-- their skeletons). Like the rest of the detailing it is all non-solid.
+local SCRAWLS = {
+	"IL VOIT DANS LE NOIR", -- it sees in the dark
+	"NE COURS PAS", -- don't run
+	"IL ENTEND TOUT", -- it hears everything
+	"PAS DE SORTIE", -- no way out
+	"ON NE REMONTE JAMAIS", -- nobody ever goes back up
+	"NE T'ARRETE PAS", -- don't stop
+	"IL EST DERRIERE TOI", -- it is behind you
+	"COMBIEN DE JOURS ?", -- how many days?
+}
+local MORTAR = Color3.fromRGB(60, 54, 46)
+local DRIED_BLOOD = Color3.fromRGB(70, 8, 6)
+local WET_BLOOD = Color3.fromRGB(110, 10, 8)
+
+local function solidSides(open)
+	local list = {}
+	for s = 0, 3 do
+		if not (open and open[s]) then
+			table.insert(list, s)
+		end
+	end
+	return list
+end
+
+-- A spot on a wall face, |offset| between lo and hi along it (clear of doorways,
+-- pilasters and corner columns when lo >= 11 and hi <= 31)
+local function wallSpot(C, s, depth, y, lo, hi)
+	local o = R(lo, hi) * (rng:NextNumber() < 0.5 and -1 or 1)
+	return C + DIRS[s] * (HALF - depth / 2) + tangentOf(s) * o + up(y), o
+end
+
+-- Writing on a wall (painted on an invisible part so only the letters show)
+local function wallText(m, pos, s, text, w, h, color, font)
+	local p = deco(m, "Writing", Vector3.new(w, h, 0.05), CFrame.lookAt(pos, pos - DIRS[s]), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1 })
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 30
+	gui.LightInfluence = 1
+	gui.Parent = p
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Text = text
+	label.TextColor3 = color
+	label.Font = font
+	label.TextScaled = true
+	label.Rotation = R(-4, 4)
+	label.Parent = gui
+end
+
+local function flagstones(m, C)
+	local tile = HALF * 2 / 14
+	for k = 1, 13 do
+		local o = -HALF + k * tile
+		deco(m, "Grout", Vector3.new(HALF * 2, 0.04, 0.16), CFrame.new(C + Vector3.new(0, 0.02, o)), MORTAR, Enum.Material.Slate)
+		deco(m, "Grout", Vector3.new(0.16, 0.04, HALF * 2), CFrame.new(C + Vector3.new(o, 0.02, 0)), MORTAR, Enum.Material.Slate)
+	end
+	-- some slabs a shade lighter or darker than the rest
+	for _ = 1, 12 do
+		local g = rng:NextInteger(-16, 10)
+		local x = -HALF + (rng:NextInteger(0, 13) + 0.5) * tile
+		local z = -HALF + (rng:NextInteger(0, 13) + 0.5) * tile
+		deco(m, "Flagstone", Vector3.new(tile - 0.2, 0.03, tile - 0.2), CFrame.new(C + Vector3.new(x, 0.015, z)), Color3.fromRGB(96 + g, 88 + g, 76 + g), Enum.Material.Slate)
+	end
+end
+
+-- Mortar lines between the courses of stone, and odd blocks of a different shade
+local function masonry(m, C, entrance, exit, sides)
+	for _, s in ipairs(sides) do
+		local d, t = DIRS[s], tangentOf(s)
+		local isDoor = (s == entrance or s == exit)
+		local face = C + d * (HALF - 0.03)
+		for row = 1, 9 do
+			local y = row * 2.4
+			if isDoor and y < DH then
+				local len = HALF - DW / 2
+				for _, sg in ipairs({ -1, 1 }) do
+					deco(m, "Mortar", orient(s, len, 0.14, 0.06), CFrame.new(face + t * (sg * (DW / 2 + len / 2)) + up(y)), MORTAR, Enum.Material.Slate)
+				end
+			else
+				deco(m, "Mortar", orient(s, HALF * 2, 0.14, 0.06), CFrame.new(face + up(y)), MORTAR, Enum.Material.Slate)
+			end
+		end
+	end
+	for _ = 1, 16 do
+		local s = sides[rng:NextInteger(1, #sides)]
+		local isDoor = (s == entrance or s == exit)
+		local y = rng:NextInteger(1, 8) * 2.4 + 1.2
+		local o = R(-HALF + 3, HALF - 3)
+		if not (isDoor and y < DH + 1 and math.abs(o) < DW / 2 + 3) then
+			local g = rng:NextInteger(-22, 14)
+			deco(m, "Block", orient(s, R(2.5, 5), 2.26, 0.07), CFrame.new(C + DIRS[s] * (HALF - 0.035) + tangentOf(s) * o + up(y)), Color3.fromRGB(150 + g, 138 + g, 114 + g), WALL_MATERIAL)
+		end
+	end
+end
+
+local function ceilingGrowth(m, C)
+	for _ = 1, 8 do
+		local p = C + Vector3.new(R(-HALF + 3, HALF - 3), 0, R(-HALF + 3, HALF - 3))
+		local yaw = CFrame.Angles(0, R(0, 6.28), 0)
+		local s = R(0.7, 1.3)
+		deco(m, "Stalactite", Vector3.new(s, 1.6 * s, s), CFrame.new(p + up(H - 0.8 * s)) * yaw, STONE, WALL_MATERIAL)
+		deco(m, "Stalactite", Vector3.new(0.5 * s, 1.4 * s, 0.5 * s), CFrame.new(p + up(H - 2.2 * s)) * yaw, STONE, WALL_MATERIAL)
+		deco(m, "Stalactite", Vector3.new(0.22 * s, 0.9 * s, 0.22 * s), CFrame.new(p + up(H - 3.25 * s)) * yaw, STONE, WALL_MATERIAL)
+	end
+	-- roots that have pushed through the ceiling
+	for _ = 1, 5 do
+		local p = C + Vector3.new(R(-HALF + 3, HALF - 3), 0, R(-HALF + 3, HALF - 3))
+		local len = R(2, 6)
+		deco(m, "Root", Vector3.new(len, 0.18, 0.18), CFrame.new(p + up(H - len / 2)) * CFrame.Angles(R(-0.2, 0.2), 0, math.rad(90) + R(-0.25, 0.25)), Color3.fromRGB(58, 42, 28), Enum.Material.Wood, { Shape = Enum.PartType.Cylinder })
+	end
+end
+
+local function wallRubble(m, C, sides)
+	for _ = 1, 10 do
+		local s = sides[rng:NextInteger(1, #sides)]
+		local o = R(10, 34) * (rng:NextNumber() < 0.5 and -1 or 1)
+		local sz = R(0.5, 1.6)
+		local g = rng:NextInteger(65, 100)
+		deco(m, "Rubble", Vector3.new(sz * R(1, 1.6), sz * 0.7, sz), CFrame.new(C + DIRS[s] * (HALF - 2.4 - R(0, 1.2)) + tangentOf(s) * o + up(sz * 0.3)) * CFrame.Angles(R(0, 3), R(0, 6), R(0, 3)), Color3.fromRGB(g, g - 4, g - 8), Enum.Material.Slate)
+	end
+end
+
+local function litter(m, C)
+	for _ = 1, 4 do
+		local g = rng:NextInteger(-20, 10)
+		deco(m, "Paper", Vector3.new(0.8, 0.02, 1.1), CFrame.new(C + Vector3.new(R(-35, 35), 0.03, R(-35, 35))) * CFrame.Angles(0, R(0, 6.28), 0), Color3.fromRGB(200 + g, 188 + g, 150 + g), Enum.Material.SmoothPlastic)
+	end
+end
+
+-- Groups of five scratched into the wall: someone counting the days
+local function tally(m, C, s)
+	local d, t = DIRS[s], tangentOf(s)
+	local base, o = wallSpot(C, s, 0.06, R(12, 17), 18, 30)
+	local step = (o > 0) and -1.6 or 1.6 -- groups run towards the middle of the wall
+	local scratch = Color3.fromRGB(20, 18, 16)
+	for g = 0, rng:NextInteger(1, 5) - 1 do
+		local start = base + t * (g * step)
+		for i = 0, 3 do
+			deco(m, "Tally", orient(s, 0.08, 1.1, 0.06), CFrame.new(start + t * (i * 0.28)), scratch, Enum.Material.SmoothPlastic)
+		end
+		deco(m, "Tally", orient(s, 0.08, 1.35, 0.06), CFrame.new(start + t * 0.42) * CFrame.fromAxisAngle(d, 1.0), scratch, Enum.Material.SmoothPlastic)
+	end
+end
+
+local function handprint(m, pos, s, ang)
+	local d, t = DIRS[s], tangentOf(s)
+	local rot = CFrame.fromAxisAngle(d, ang)
+	local function piece(along, upSize, x, y)
+		deco(m, "Handprint", orient(s, along, upSize, 0.05), CFrame.new(pos + rot:VectorToWorldSpace(t * x + up(y))) * rot, DRIED_BLOOD, Enum.Material.SmoothPlastic)
+	end
+	piece(0.55, 0.6, 0, 0)
+	for i, x in ipairs({ -0.21, -0.07, 0.07, 0.21 }) do
+		piece(0.11, (i == 1 or i == 4) and 0.36 or 0.46, x, 0.5)
+	end
+	piece(0.12, 0.34, 0.36, 0.05)
+end
+
+-- A hand dragged down the wall, leaving prints as it slid
+local function handTrail(m, C, s)
+	local start = wallSpot(C, s, 0.05, R(9, 13), 13, 28)
+	local dir = tangentOf(s) * (rng:NextNumber() < 0.5 and -1 or 1)
+	for i = 0, rng:NextInteger(2, 4) - 1 do
+		handprint(m, start + dir * (i * 0.9) - up(i * 0.8), s, R(-0.4, 0.4))
+	end
+end
+
+-- The remains of someone who came down before you
+local function remains(m, spot)
+	local cf = CFrame.new(spot) * CFrame.Angles(0, R(0, 6.28), 0)
+	local function at(x, y, z)
+		return cf * CFrame.new(x, y, z)
+	end
+	local side = CFrame.Angles(0, math.rad(90), 0) -- turns a femur (along X) to lie along the body
+	skull(m, at(R(-0.3, 0.3), 0.55, -3.4).Position, (Vector3.new(0, 1, 0) - cf.LookVector * 0.6 + cf.RightVector * R(-0.6, 0.6)).Unit, 1.0, true, rng:NextNumber() < 0.5)
+	deco(m, "Spine", Vector3.new(3.2, 0.22, 0.22), at(0, 0.2, -1.2) * side, boneColor(), Enum.Material.Slate, { Shape = Enum.PartType.Cylinder })
+	for i = 0, 4 do
+		local w = 0.95 - i * 0.07
+		for _, sg in ipairs({ -1, 1 }) do
+			deco(m, "Rib", Vector3.new(w, 0.12, 0.13), at(sg * w * 0.45, 0.32, -2.5 + i * 0.38) * CFrame.Angles(0, 0, sg * 0.55), boneColor(), Enum.Material.Slate)
+		end
+	end
+	deco(m, "Pelvis", Vector3.new(1.4, 0.35, 0.7), at(0, 0.25, 0.7), boneColor(), Enum.Material.Slate)
+	for _, sg in ipairs({ -1, 1 }) do
+		femur(m, at(sg * 0.45, 0.2, 1.9) * side * CFrame.Angles(0, sg * R(0, 0.2), 0), 2.2, 0.3)
+		femur(m, at(sg * R(0.5, 0.9), 0.2, 4.0) * side * CFrame.Angles(0, sg * R(0, 0.25), 0), 2.0, 0.26)
+		femur(m, at(sg * 1.1, 0.2, -2.0) * side * CFrame.Angles(0, sg * R(0.1, 0.5), 0), 1.5, 0.22)
+		femur(m, at(sg * R(1.3, 1.9), 0.2, -0.5) * side * CFrame.Angles(0, sg * R(-0.4, 0.4), 0), 1.3, 0.2)
+	end
+	-- what they carried: an old oil lantern (sometimes knocked over), a helmet, a pack
+	local lantern = rng:NextNumber() < 0.5 and at(2.4, 0, -0.5) or at(2.4, 0.45, -0.5) * CFrame.Angles(0, 0, math.rad(90)) * CFrame.new(0, -0.85, 0)
+	deco(m, "LanternBase", Vector3.new(0.9, 0.15, 0.9), lantern * CFrame.new(0, 0.08, 0), IRON, Enum.Material.Metal)
+	deco(m, "LanternGlass", Vector3.new(0.7, 0.9, 0.7), lantern * CFrame.new(0, 0.6, 0), Color3.fromRGB(120, 100, 60), Enum.Material.Glass, { Transparency = 0.4 })
+	deco(m, "LanternCap", Vector3.new(0.9, 0.2, 0.9), lantern * CFrame.new(0, 1.15, 0), IRON, Enum.Material.Metal)
+	deco(m, "LanternHandle", Vector3.new(0.12, 0.5, 0.12), lantern * CFrame.new(0, 1.5, 0), IRON, Enum.Material.Metal)
+	if rng:NextNumber() < 0.5 then
+		local hp = at(-1.9, 0.15, -3.6).Position
+		deco(m, "Helmet", Vector3.new(1.3, 1.3, 1.3), CFrame.new(hp), Color3.fromRGB(70, 62, 40), Enum.Material.Metal, { Shape = Enum.PartType.Ball })
+		deco(m, "HelmetBrim", Vector3.new(0.08, 1.8, 1.8), CFrame.new(hp + up(0.05)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(60, 54, 36), Enum.Material.Metal, { Shape = Enum.PartType.Cylinder })
+	end
+	if rng:NextNumber() < 0.5 then
+		deco(m, "Pack", Vector3.new(1.3, 0.6, 1.6), at(-2.3, 0.3, 1.2) * CFrame.Angles(0, R(-0.6, 0.6), 0), Color3.fromRGB(62, 50, 34), Enum.Material.Fabric)
+		deco(m, "PackFlap", Vector3.new(1.32, 0.15, 0.7), at(-2.3, 0.62, 0.8) * CFrame.Angles(0, R(-0.6, 0.6), 0), Color3.fromRGB(52, 42, 28), Enum.Material.Fabric)
+	end
+end
+
+-- An iron drain grate over a black hole in the floor
+local function grate(m, p)
+	deco(m, "DrainHole", Vector3.new(3.2, 0.03, 3.2), CFrame.new(p + up(0.015)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
+	deco(m, "RustStain", Vector3.new(0.02, 5, 5), CFrame.new(p + up(0.01)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(70, 40, 22), Enum.Material.SmoothPlastic, { Shape = Enum.PartType.Cylinder, Transparency = 0.4 })
+	for _, o in ipairs({ -1.6, 1.6 }) do
+		deco(m, "GrateFrame", Vector3.new(3.45, 0.12, 0.25), CFrame.new(p + Vector3.new(0, 0.06, o)), IRON, Enum.Material.Metal)
+		deco(m, "GrateFrame", Vector3.new(0.25, 0.12, 3.45), CFrame.new(p + Vector3.new(o, 0.06, 0)), IRON, Enum.Material.Metal)
+	end
+	for i = -2, 2 do
+		deco(m, "GrateBar", Vector3.new(0.15, 0.1, 3.2), CFrame.new(p + Vector3.new(i * 0.6, 0.05, 0)), IRON, Enum.Material.Metal)
+	end
+end
+
+local function extraDetail(m, C, entrance, exit, open)
+	local sides = solidSides(open)
+	flagstones(m, C)
+	ceilingGrowth(m, C)
+	litter(m, C)
+	if #sides > 0 then
+		masonry(m, C, entrance, exit, sides)
+		wallRubble(m, C, sides)
+		if rng:NextNumber() < TALLY_CHANCE then
+			tally(m, C, sides[rng:NextInteger(1, #sides)])
+		end
+		if rng:NextNumber() < HANDPRINT_CHANCE then
+			handTrail(m, C, sides[rng:NextInteger(1, #sides)])
+		end
+		if rng:NextNumber() < SCRAWL_CHANCE then
+			local s = sides[rng:NextInteger(1, #sides)]
+			wallText(m, wallSpot(C, s, 0.1, R(13, 17), 15, 26), s, SCRAWLS[rng:NextInteger(1, #SCRAWLS)], 10, 2.5, WET_BLOOD, Enum.Font.Creepster)
+		end
+	end
+	if rng:NextNumber() < REMAINS_CHANCE then
+		remains(m, randSpot(C))
+	end
+	if rng:NextNumber() < GRATE_CHANCE then
+		grate(m, randSpot(C))
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 	end
 end
 
@@ -1805,7 +2153,11 @@ local function detailRoom(model, C, entrance, exit, typeIdx, open)
 	ceilingAndAir(det, C)
 	floorDressing(det, C)
 	wallDressing(det, C)
+<<<<<<< HEAD
 	propDressing(det, C, open)
+=======
+	extraDetail(det, C, entrance, exit, open)
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 	det.Parent = model
 end
 
@@ -1885,10 +2237,17 @@ local function buildPassage(m, C, entrance, exit, W)
 			cell.cz + R(-cell.l / 2 + 0.9, cell.l / 2 - 0.9)
 		)
 	end
+<<<<<<< HEAD
 	for _ = 1, bones(10) do
 		femur(m, CFrame.new(laneSpot() + up(0.2)) * CFrame.Angles(0, R(0, 6.28), 0), R(1.6, 2.6), 0.34)
 	end
 	for _ = 1, bones(4) do
+=======
+	for _ = 1, 10 do
+		femur(m, CFrame.new(laneSpot() + up(0.2)) * CFrame.Angles(0, R(0, 6.28), 0), R(1.6, 2.6), 0.34)
+	end
+	for _ = 1, 4 do
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 		skull(m, laneSpot() + up(0.55), Vector3.new(R(-1, 1), R(-0.3, 0.3), R(-1, 1)).Unit, 1.0, true, true)
 	end
 	for _ = 1, 3 do
@@ -1945,6 +2304,182 @@ local function ossuaryMound(m, center)
 		local a = k / 4 * math.pi * 2 + 0.4
 		candle(m, center + Vector3.new(math.cos(a) * 13.5, 0, math.sin(a) * 13.5), 1.4, 0.7)
 	end
+<<<<<<< HEAD
+=======
+end
+
+--// THE CULTIST CHAMBER -----------------------------------------
+-- A boarded-up ritual room behind the spawn room. The monster starts the game in the
+-- middle of its summoning circle (MonsterAI reads the "MonsterStart" attribute on
+-- Room_1) and has to tear through the planks to get out. It is part of Room_1, so it
+-- is deleted along with it.
+local CULT_RED = Color3.fromRGB(70, 6, 8)
+local ROBE = Color3.fromRGB(38, 10, 12)
+local SKIN = Color3.fromRGB(170, 150, 130)
+
+-- A hooded cultist kneeling towards `faceTo`; collapsed ones lie face-down in their blood
+local function cultist(m, pos, faceTo, collapsed)
+	local cf = CFrame.lookAt(pos, Vector3.new(faceTo.X, pos.Y, faceTo.Z))
+	if collapsed then
+		deco(m, "Blood", Vector3.new(0.04, 4, 4), CFrame.new((cf * CFrame.new(0, 0.03, -3)).Position) * CFrame.Angles(0, 0, math.rad(90)), WET_BLOOD, Enum.Material.Glass, { Shape = Enum.PartType.Cylinder, Reflectance = 0.2 })
+		cf = cf * CFrame.new(0, 0.9, 0) * CFrame.Angles(math.rad(-72), 0, 0)
+	end
+	local function part(name, size, x, y, z, color, mat, extra)
+		deco(m, name, size, cf * CFrame.new(x, y, z), color, mat or Enum.Material.Fabric, extra)
+	end
+	part("Robe", Vector3.new(3, 1.1, 3.4), 0, 0.55, 0.3, ROBE)
+	part("Robe", Vector3.new(2.3, 2.6, 1.5), 0, 2.3, 0, ROBE)
+	part("Belt", Vector3.new(2.35, 0.25, 1.55), 0, 1.6, 0, Color3.fromRGB(110, 90, 55))
+	part("Hood", Vector3.new(1.9, 1.9, 1.9), 0, 4.1, 0.1, ROBE, nil, { Shape = Enum.PartType.Ball })
+	deco(m, "HoodPeak", Vector3.new(0.9, 0.9, 0.9), cf * CFrame.new(0, 4.75, 0.45) * CFrame.Angles(math.rad(45), 0, 0), ROBE, Enum.Material.Fabric)
+	part("HoodShadow", Vector3.new(1, 1.1, 0.3), 0, 4, -0.82, Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
+	part("Chin", Vector3.new(0.6, 0.3, 0.2), 0, 3.55, -0.88, SKIN, Enum.Material.SmoothPlastic)
+	part("Pendant", Vector3.new(0.4, 0.4, 0.1), 0, 2.9, -0.8, GOLD, Enum.Material.Metal)
+	for _, sg in ipairs({ -1, 1 }) do
+		deco(m, "Sleeve", Vector3.new(0.7, 0.7, 1.8), cf * CFrame.new(sg * 0.8, 2.7, -1) * CFrame.Angles(math.rad(-20), sg * 0.2, 0), ROBE, Enum.Material.Fabric)
+	end
+	part("Hands", Vector3.new(0.6, 0.5, 0.5), 0, 2.5, -1.9, SKIN, Enum.Material.SmoothPlastic)
+end
+
+local function ritualCircle(m, CC, toDoor)
+	local function disc(name, dia, y, color, mat)
+		deco(m, name, Vector3.new(0.04, dia, dia), CFrame.new(CC + up(y)) * CFrame.Angles(0, 0, math.rad(90)), color, mat, { Shape = Enum.PartType.Cylinder })
+	end
+	disc("CircleOuter", 32, 0.05, CULT_RED, Enum.Material.Neon)
+	disc("CircleFill", 30.8, 0.07, FLOOR, Enum.Material.Cobblestone)
+	disc("CircleInner", 22, 0.09, CULT_RED, Enum.Material.Neon)
+	disc("CircleFill", 20.8, 0.11, FLOOR, Enum.Material.Cobblestone)
+
+	-- a five-pointed star inside the inner ring, one point aimed at the door
+	local base = math.atan2(toDoor.Z, toDoor.X)
+	local pts = {}
+	for k = 0, 4 do
+		local a = base + k * math.rad(72)
+		pts[k] = CC + Vector3.new(math.cos(a) * 10.4, 0.13, math.sin(a) * 10.4)
+	end
+	for k = 0, 4 do
+		local a, b = pts[k], pts[(k + 2) % 5]
+		deco(m, "StarLine", Vector3.new(0.35, 0.04, (b - a).Magnitude), CFrame.lookAt((a + b) / 2, b), CULT_RED, Enum.Material.Neon)
+	end
+
+	-- runes between the two rings
+	for k = 0, 15 do
+		local a = k / 16 * math.pi * 2
+		local p = CC + Vector3.new(math.cos(a) * 13.2, 0.13, math.sin(a) * 13.2)
+		local cf = CFrame.lookAt(p, CC + up(0.13))
+		deco(m, "Rune", Vector3.new(0.25, 0.04, 1.6), cf * CFrame.Angles(0, R(-0.6, 0.6), 0), CULT_RED, Enum.Material.Neon)
+		deco(m, "Rune", Vector3.new(0.9, 0.04, 0.25), cf * CFrame.new(0, 0, R(-0.5, 0.5)), CULT_RED, Enum.Material.Neon)
+	end
+
+	-- a low red glow from the circle
+	local glow = deco(m, "CircleGlow", Vector3.new(0.5, 0.5, 0.5), CFrame.new(CC + up(1)), CULT_RED, Enum.Material.SmoothPlastic, { Transparency = 1 })
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(255, 30, 20)
+	light.Range = 30
+	light.Brightness = 0.9
+	light.Shadows = false
+	light:SetAttribute("Base", light.Brightness)
+	light.Parent = glow
+	CollectionService:AddTag(light, "TombFlicker")
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
+end
+
+-- The sacrificial altar against the back wall, with braziers, chains and offerings
+local function cultAltar(m, CC, back)
+	local d, t = DIRS[back], tangentOf(back)
+	local at = CC + d * (HALF - 4)
+	mk(m, "AltarBase", orient(back, 16, 3.6, 6), CFrame.new(at + up(1.8)), DARK_STONE, Enum.Material.Slate)
+	mk(m, "AltarTop", orient(back, 17, 0.8, 7), CFrame.new(at + up(4)), STONE, Enum.Material.Slate)
+	deco(m, "AltarCloth", orient(back, 6, 0.05, 7.2), CFrame.new(at + up(4.43)), CULT_RED, Enum.Material.Fabric)
+	deco(m, "AltarCloth", orient(back, 6, 3, 0.05), CFrame.new(at - d * 3.62 + up(2.95)), CULT_RED, Enum.Material.Fabric)
+	skull(m, at + up(5.6), -d, 2.0, true, true)
+	-- a stone bowl of blood and a ritual dagger
+	local bowl = at - t * 4.5 + up(4.4)
+	deco(m, "Bowl", Vector3.new(0.7, 2.2, 2.2), CFrame.new(bowl + up(0.35)) * CFrame.Angles(0, 0, math.rad(90)), DARK_STONE, Enum.Material.Slate, { Shape = Enum.PartType.Cylinder })
+	deco(m, "BowlBlood", Vector3.new(0.05, 1.8, 1.8), CFrame.new(bowl + up(0.72)) * CFrame.Angles(0, 0, math.rad(90)), WET_BLOOD, Enum.Material.Glass, { Shape = Enum.PartType.Cylinder, Reflectance = 0.2 })
+	local knife = CFrame.new(at + t * 4 + up(4.45)) * CFrame.Angles(0, R(0, 6.28), 0)
+	deco(m, "DaggerBlade", Vector3.new(0.3, 0.06, 1.8), knife * CFrame.new(0, 0, -0.9), Color3.fromRGB(150, 150, 160), Enum.Material.Metal, { Reflectance = 0.2 })
+	deco(m, "DaggerGuard", Vector3.new(0.9, 0.15, 0.18), knife, GOLD, Enum.Material.Metal)
+	deco(m, "DaggerHilt", Vector3.new(0.25, 0.22, 0.9), knife * CFrame.new(0, 0, 0.5), Color3.fromRGB(40, 20, 14), Enum.Material.Wood)
+	for _, sg in ipairs({ -1, 1 }) do
+		candle(m, at + t * (sg * 7) + up(4.4), 1.8, 0.5)
+		-- shackles hanging on the wall behind
+		local wall = CC + d * (HALF - 0.4) + t * (sg * 4.5)
+		deco(m, "Chain", Vector3.new(4, 0.22, 0.22), CFrame.new(wall + up(9.5)) * CFrame.Angles(0, 0, math.rad(90)), IRON, Enum.Material.Metal, { Shape = Enum.PartType.Cylinder })
+		deco(m, "Shackle", orient(back, 1, 1, 0.25), CFrame.new(wall - d * 0.2 + up(7.3)), IRON, Enum.Material.Metal)
+		-- braziers
+		local b = CC + d * (HALF - 10) + t * (sg * 12)
+		mk(m, "BrazierStand", Vector3.new(1, 3.5, 1), CFrame.new(b + up(1.75)), IRON, Enum.Material.Metal)
+		mk(m, "BrazierBowl", Vector3.new(1, 3, 3), CFrame.new(b + up(4)) * CFrame.Angles(0, 0, math.rad(90)), IRON, Enum.Material.Metal, { Shape = Enum.PartType.Cylinder })
+		deco(m, "Coals", Vector3.new(0.3, 2.6, 2.6), CFrame.new(b + up(4.4)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(120, 30, 5), Enum.Material.Neon, { Shape = Enum.PartType.Cylinder })
+		flame(m, b + up(5), 1.3)
+		-- skulls heaped beside the altar
+		for k = 1, 7 do
+			skull(m, CC + d * (HALF - 2.6) + t * (sg * (10.5 + R(-0.9, 0.9))) + up(0.55 + math.floor((k - 1) / 3) * 0.9), -d + t * R(-0.3, 0.3), 1.05, true, rng:NextNumber() < 0.5)
+		end
+	end
+	wallText(m, CC + d * (HALF - 0.1) + up(16), back, "IL S'EVEILLE", 12, 4, WET_BLOOD, Enum.Font.Creepster) -- "he awakens"
+
+	-- a trail of blood dragged from the circle to the altar
+	for k = 0, 9 do
+		local dia = R(1, 2.4)
+		local p = CC + d * (17 + k * 1.6) + t * R(-1.2, 1.2)
+		deco(m, "BloodTrail", Vector3.new(0.04, dia, dia), CFrame.new(p + up(0.06)) * CFrame.Angles(0, 0, math.rad(90)), DRIED_BLOOD, Enum.Material.SmoothPlastic, { Shape = Enum.PartType.Cylinder })
+	end
+end
+
+-- Banners on the side walls, each painted with an open eye
+local function cultBanners(m, CC, back)
+	for _, s in ipairs({ (back + 1) % 4, (back + 3) % 4 }) do
+		local d, t = DIRS[s], tangentOf(s)
+		for _, sg in ipairs({ -1, 1 }) do
+			local p = CC + d * (HALF - 1.9) + t * (sg * 15) + up(13.5)
+			deco(m, "BannerRod", orient(s, 6, 0.3, 0.3), CFrame.new(p + up(5.7)), IRON, Enum.Material.Metal)
+			deco(m, "Banner", orient(s, 5, 11, 0.12), CFrame.new(p), CULT_RED, Enum.Material.Fabric)
+			deco(m, "BannerFringe", orient(s, 5, 0.4, 0.14), CFrame.new(p - up(5.5)), GOLD, Enum.Material.Fabric)
+			deco(m, "BannerEye", orient(s, 2.8, 1.3, 0.16), CFrame.new(p + up(1)), Color3.fromRGB(160, 120, 40), Enum.Material.SmoothPlastic)
+			deco(m, "BannerPupil", orient(s, 0.8, 0.8, 0.2), CFrame.new(p + up(1)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
+		end
+	end
+end
+
+-- Builds the chamber on side `s` of the spawn room (room 1, centre C1)
+local function buildCultistChamber(room1, C1, s)
+	local CC = C1 + DIRS[s] * CELL
+	local door = (s + 2) % 4 -- the chamber's doorway faces back into room 1
+	local m = Instance.new("Model")
+	m.Name = "CultistChamber"
+
+	buildShell(m, CC, nil, door)
+	wallStructure(m, CC, nil, door, false, nil)
+	ceilingAndAir(m, CC)
+	wallDressing(m, CC)
+	local sides = solidSides(nil)
+	flagstones(m, CC)
+	masonry(m, CC, nil, door, sides)
+	ceilingGrowth(m, CC)
+	wallRubble(m, CC, sides)
+
+	ritualCircle(m, CC, DIRS[door])
+	cultAltar(m, CC, s)
+	cultBanners(m, CC, s)
+
+	-- cultists kneeling around the circle (none in the way of the door)
+	for k = 0, 7 do
+		local a = k / 8 * math.pi * 2
+		local dir = Vector3.new(math.cos(a), 0, math.sin(a))
+		if dir:Dot(DIRS[door]) < 0.9 then
+			cultist(m, CC + dir * 18, CC, rng:NextNumber() < 0.35)
+		end
+	end
+	for _ = 1, 6 do
+		femur(m, CFrame.new(randSpot(CC) + up(0.2)) * CFrame.Angles(0, R(0, 6.28), 0), R(1.6, 2.7), 0.34)
+	end
+
+	buildPlanks(m, CC, door)
+	m.Parent = room1
+	room1:SetAttribute("MonsterStart", CC)
+	return CC
 end
 
 --// GENERATION --------------------------------------------------
@@ -1958,6 +2493,7 @@ local lastIndex = 0
 
 -- Keeps exactly one axe per player in the world (held, dropped or lying in the spawn room).
 -- Extra axes appear in the spawn room when more players join.
+<<<<<<< HEAD
 
 -- Heading can only be north / east / west, so the path never overlaps itself.
 --// DEPTH: THE DEEPER YOU GO, THE WORSE IT GETS ------------------
@@ -2322,6 +2858,33 @@ table.insert(ROOM_TYPES, { name = "Flooded Crypt", build = floodedCrypt, minDeca
 table.insert(ROOM_TYPES, { name = "Root Cellar", build = rootCellar, minDecay = 0.35 })
 table.insert(ROOM_TYPES, { name = "Bone Chapel", build = boneChapel, minDecay = 0.05 })
 
+=======
+local function countAxes()
+	local n = 0
+	for _, item in ipairs(CollectionService:GetTagged(ITEM_TAG)) do
+		if item.Name == "Axe" and item:IsDescendantOf(game) then
+			n += 1
+		end
+	end
+	return n
+end
+
+local function ensureAxes()
+	local room = rooms[firstAlive]
+	if not room then
+		return
+	end
+	local need = #Players:GetPlayers() - countAxes()
+	local slot = room.axeSlots or 0
+	for _ = 1, need do
+		slot += 1
+		spawnAxe(room, slot)
+	end
+	room.axeSlots = slot
+end
+
+-- Heading can only be north / east / west, so the path never overlaps itself.
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 local function nextHeading(h)
 	local r = rng:NextNumber()
 	if h == 0 then
@@ -2377,12 +2940,19 @@ end
 
 local function generateNext()
 	local prev = rooms[lastIndex]
+<<<<<<< HEAD
 	local deep = isTunnel(lastIndex + 1)
 	if prev and #plan == 0 and not deep then
 		planStructure(prev)
 	end
 	local spec = table.remove(plan, 1) or (deep and { kind = "tunnel", straight = rng:NextNumber() < 0.5 } or { kind = "normal" })
 	local decay = decayAt(lastIndex + 1)
+=======
+	if prev and #plan == 0 then
+		planStructure(prev)
+	end
+	local spec = table.remove(plan, 1) or { kind = "normal" }
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 
 	local C, entrance, exit
 	if not prev then
@@ -2412,6 +2982,7 @@ local function generateNext()
 		open[spec.extraOpen] = true
 	end
 
+<<<<<<< HEAD
 	lastIndex += 1
 	local typeIdx = -1
 	local typeName = spec.kind == "tunnel" and "Dirt Tunnel" or "Narrow Passage"
@@ -2422,6 +2993,18 @@ local function generateNext()
 		until (not prev or typeIdx ~= prev.typeIdx)
 			and not (spec.kind == "big" and (typeIdx == 3 or typeIdx == 7 or typeIdx > 10))
 			and decay >= (ROOM_TYPES[typeIdx].minDecay or 0)
+=======
+	-- Room 1 also has a doorway in its back wall, into the cultist chamber
+	local doorIn = entrance or (exit + 2) % 4
+
+	lastIndex += 1
+	local typeIdx = -1
+	local typeName = "Narrow Passage"
+	if spec.kind ~= "passage" then
+		repeat
+			typeIdx = rng:NextInteger(1, #ROOM_TYPES)
+		until (not prev or typeIdx ~= prev.typeIdx) and not (spec.kind == "big" and (typeIdx == 3 or typeIdx == 7))
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 		typeName = ROOM_TYPES[typeIdx].name
 		if spec.kind == "big" then
 			typeName = spec.name .. " - " .. typeName
@@ -2431,6 +3014,7 @@ local function generateNext()
 	local model = Instance.new("Model")
 	model.Name = "Room_" .. lastIndex
 	model:SetAttribute("RoomType", typeName)
+<<<<<<< HEAD
 	-- Used by the brute script to find a clear spot to appear in
 	local safeSide = entrance or ((exit + 2) % 4)
 	model:SetAttribute("Center", C)
@@ -2455,15 +3039,38 @@ local function generateNext()
 		addTorches(model, C)
 		addSconce(model, C, entrance, exit, open)
 		detailRoom(model, C, entrance, exit, typeIdx, open)
+=======
+	-- Used by the monster script to find a clear spot to appear in
+	local safeSide = entrance or ((exit + 2) % 4)
+	model:SetAttribute("Center", C)
+	model:SetAttribute("SafeSpot", C + DIRS[safeSide] * (HALF * 0.5))
+
+	buildShell(model, C, doorIn, exit, open)
+	if spec.kind == "passage" then
+		buildPassage(model, C, entrance, exit, R(PASSAGE_MIN_WIDTH, PASSAGE_MAX_WIDTH))
+	else
+		ROOM_TYPES[typeIdx].build(model, C, { entranceSide = doorIn, exitSide = exit })
+		addTorches(model, C)
+		addSconce(model, C, doorIn, exit, open)
+		detailRoom(model, C, doorIn, exit, typeIdx, open)
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 		if spec.moundDir then
 			-- middle of the 2x2 block (this cell is its north-west/north-east corner)
 			ossuaryMound(model, C + DIRS[2] * (CELL / 2) + DIRS[spec.moundDir] * (CELL / 2))
 		end
+<<<<<<< HEAD
 		decayRoom(model, C, decay, open)
 	end
 	if not spec.openExit and spec.kind ~= "passage" and spec.kind ~= "tunnel" then -- (no barricades in the tight passages or the caves)
 		buildPlanks(model, C, exit)
 	end
+=======
+	end
+	if not spec.openExit then
+		buildPlanks(model, C, exit)
+	end
+	local annex = not prev and buildCultistChamber(model, C, doorIn) or nil
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 	model.Parent = container
 
 	rooms[lastIndex] = {
@@ -2476,7 +3083,11 @@ local function generateNext()
 		openEntrance = spec.openEntrance and true or false,
 		open = open,
 		passage = spec.kind == "passage",
+<<<<<<< HEAD
 		tunnel = spec.kind == "tunnel",
+=======
+		annex = annex, -- centre of the cultist chamber (room 1 only); players in it count as in room 1
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 	}
 
 	-- Stamina syringes turn up at random (not inside the tight passages)
@@ -2518,9 +3129,18 @@ local function clearItemsIn(room)
 	for _, item in ipairs(CollectionService:GetTagged(ITEM_TAG)) do
 		local handle = item:FindFirstChild("Handle")
 		if handle and handle:IsDescendantOf(workspace) and not isHeld(item) then
+<<<<<<< HEAD
 			local off = handle.Position - room.C
 			if math.abs(off.X) <= CELL / 2 and math.abs(off.Z) <= CELL / 2 and off.Y > -20 and off.Y < H + 20 then
 				item:Destroy()
+=======
+			for _, c in ipairs({ room.C, room.annex }) do
+				local off = handle.Position - c
+				if math.abs(off.X) <= CELL / 2 and math.abs(off.Z) <= CELL / 2 and off.Y > -20 and off.Y < H + 20 then
+					item:Destroy()
+					break
+				end
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 			end
 		end
 	end
@@ -2641,9 +3261,17 @@ local function roomIndexAt(pos)
 	for i = firstAlive, lastIndex do
 		local r = rooms[i]
 		if r then
+<<<<<<< HEAD
 			local off = pos - r.C
 			if math.abs(off.X) <= CELL / 2 and math.abs(off.Z) <= CELL / 2 and off.Y > -8 and off.Y < H + 8 then
 				return i
+=======
+			for _, c in ipairs({ r.C, r.annex }) do
+				local off = pos - c
+				if math.abs(off.X) <= CELL / 2 and math.abs(off.Z) <= CELL / 2 and off.Y > -8 and off.Y < H + 8 then
+					return i
+				end
+>>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90
 			end
 		end
 	end
