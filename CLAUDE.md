@@ -1,5 +1,9 @@
 # Spine Tingler
 
+**Start of every session: remind the owner, in your first reply, to run `git pull` in their
+local copy before they ever connect Rojo themselves** (otherwise Rojo pushes their older local
+scripts into Studio and undoes the work done since).
+
 Roblox multiplayer horror game: players descend an endless procedurally generated Paris
 catacomb, chopping through plank barricades while a monster hunts them. Owner: Rufus.
 
