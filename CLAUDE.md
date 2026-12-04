@@ -54,6 +54,13 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   attributes on the model (`Clip`/`ClipT0`, or `State`/`T0`, `Event`, `Look`, `Root`, `Victim`).
 - Build order: rig/animation first, then AI, then jumpscares. Don't change all three at once.
 
+## Workflow (owner's standing instruction: always do this yourself, every change)
+1. Edit the files in this repo.
+2. Mirror the same code into Studio (ScriptEditorService:UpdateSourceAsync), after a
+   compile check, and confirm the Studio source matches the repo file byte for byte.
+3. Playtest, then commit and push to `main`, and save the place (Team Create).
+Never leave a test-only tweak (marked `TEMP TEST`) in Studio.
+
 ## Rules
 - Server is authoritative. Validate every RemoteEvent argument (type, range, NaN) and
   rate-limit on the server; never trust client cooldowns.
