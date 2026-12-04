@@ -30,7 +30,9 @@ running**. Delete the old one in Studio by hand if you rename. (That is why
   Model > `body` MeshPart. Cave ones: `CaveRootMass`, `CaveRootSide`, `CaveRock`,
   `TimberFrame` (modelled side-on, width along Z), `CaveShovel`. Ossuary kit: `BoneWallEnds`,
   `BoneWallCross`, `CarvedArcade` (wall tiles, front = +Z), `DoorArch`, `MemorialFrame`,
-  `PillarKit` (base/shaft/capital). Missing ones fall back to parts.
+  `PillarKit` (base/shaft/capital). Room centrepieces: `TombChest` (long along X), `SepulchralLamp`,
+  `BoneBarrel`, `FountainBasin`, `StoneUrn`, `StoneCross`, `CandleStand`, `ExpeditionTable`.
+  Missing ones fall back to parts. Old room builders reach these through the `Kit` table.
 - `MaterialService`: PBR variants `CatacombLimestone` (Limestone) and `CatacombFloor` (Cobblestone).
 - Mesh generation refuses prompts about human remains; "carved stone skull ornaments" and
   "bone ends stacked like logs" get through.

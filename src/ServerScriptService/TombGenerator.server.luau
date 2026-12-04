@@ -940,6 +940,9 @@ end
 
 -- 1. Pillar Hall
 local kitPillar -- (the stone pillar kit, defined with the other kit pieces further down)
+-- The mesh kit's helpers, filled in further down (the room builders here are older than them):
+-- prop, floorProp, skull, femur, piece (a PillarKit piece), memorial, flame
+local Kit = {}
 
 -- The Grand Ossuary: a forest of heavy stone pillars, the four around the middle packed
 -- with bones under a ring of skulls, a few broken off with their capitals lying in the dust
@@ -969,6 +972,12 @@ end
 -- 2. Sarcophagus Chamber
 local function sarc(m, pos, quarter, scale)
 	local cf = CFrame.new(pos) * CFrame.Angles(0, math.rad(quarter * 90), 0)
+	-- a carved tomb chest (the TombChest mesh lies along X: turned to lie along Z like the old one),
+	-- with an invisible block keeping people out of it
+	if Kit.prop(m, "TombChest", cf * CFrame.new(0, 2.5 * scale, 0) * CFrame.Angles(0, math.pi / 2, 0), Vector3.new(11, 5, 5.5) * scale) then
+		mk(m, "SarcophagusBase", Vector3.new(5.5, 5, 11) * scale, cf * CFrame.new(0, 2.5 * scale, 0), STONE, Enum.Material.Slate, { Transparency = 1 })
+		return cf
+	end
 	mk(m, "SarcophagusBase", Vector3.new(7, 3, 14) * scale, cf * CFrame.new(0, 1.5 * scale, 0), STONE, Enum.Material.Slate)
 	mk(
 		m,
@@ -981,18 +990,28 @@ local function sarc(m, pos, quarter, scale)
 	return cf
 end
 
+-- (the Tomb of Gilbert: one great tomb under a stone cross, iron candle stands at its corners)
 local function sarcophagusChamber(m, C)
 	local cf = sarc(m, C, rng:NextInteger(0, 1), 1.4)
 	for _, off in ipairs({ Vector3.new(-8, 0, -11.5), Vector3.new(8, 0, 11.5) }) do
-		candle(m, (cf * CFrame.new(off)).Position, 1.6, 0.6)
+		local pos = (cf * CFrame.new(off)).Position
+		local stand = Kit.floorProp(m, "CandleStand", pos, CFrame.Angles(0, rnd(0, 6.28), 0), 6, true)
+		if stand then
+			flame(m, pos + up(stand.Size.Y - 0.2), 0.45)
+		else
+			candle(m, pos, 1.6, 0.6)
+		end
 	end
+	Kit.floorProp(m, "StoneCross", (cf * CFrame.new(0, 0, -11)).Position, cf.Rotation, 7, true)
 	for _, c in ipairs(CORNERS) do
 		sarc(m, C + Vector3.new(c.X * A, 0, c.Z * A), rng:NextInteger(0, 1), 1)
 	end
 end
 
 -- 3. Catacomb Niches (coffin slots stacked along the walls)
+local memorialUrns -- (below)
 local function catacomb(m, C)
+	memorialUrns(m, C)
 	local offs = {}
 	local o = DW / 2 + 4.5
 	while o <= HALF - 2.2 do
@@ -1007,23 +1026,22 @@ local function catacomb(m, C)
 				local pos = C + d * (HALF - 1) + t * off + up(1.5 + row * 3.6)
 				mk(m, "Niche", orient(s, 4, 2.8, 2), CFrame.new(pos), Color3.fromRGB(28, 23, 20), Enum.Material.Wood)
 				if rng:NextNumber() < 0.5 then
-					mk(
-						m,
-						"Bone",
-						orient(s, rng:NextNumber(1.5, 2.6), 0.4, 0.4),
-						CFrame.new(pos - d * 1.2 + t * rng:NextNumber(-1.2, 1.2) + up(rng:NextNumber(-0.8, 0.8))) * CFrame.Angles(0, rng:NextNumber(-0.5, 0.5), 0),
-						BONE,
-						Enum.Material.Slate,
-						{ CanCollide = false }
-					)
+					local along = (s % 2 == 0) and CFrame.new() or CFrame.Angles(0, math.rad(90), 0)
+					Kit.femur(m, CFrame.new(pos - d * 1.2 + t * rng:NextNumber(-1.2, 1.2) + up(rng:NextNumber(-0.8, 0.8))) * along * CFrame.Angles(0, rng:NextNumber(-0.5, 0.5), 0), rng:NextNumber(1.5, 2.6), 0.4)
 				end
 				if row == 2 and rng:NextNumber() < 0.35 then
-					mk(m, "Skull", Vector3.new(1.1, 1.1, 1.1), CFrame.new(pos + up(1.95) - d * 0.2), BONE, Enum.Material.Slate, {
-						Shape = Enum.PartType.Ball,
-						CanCollide = false,
-					})
+					Kit.skull(m, pos + up(1.95) - d * 0.2, -d, 1, true, rng:NextNumber() < 0.5)
 				end
 			end
+		end
+	end
+end
+
+-- (the forgotten memorial room: funerary urns stand about the floor)
+memorialUrns = function(m, C)
+	for _, p in ipairs(shuffled(RING)) do
+		if rng:NextNumber() < 0.45 then
+			Kit.floorProp(m, "StoneUrn", C + p, CFrame.Angles(0, rnd(0, 6.28), 0), rnd(4, 5), true)
 		end
 	end
 end
@@ -1069,10 +1087,12 @@ local function statue(m, pos, C)
 	end
 end
 
+-- (with the Barrel of Passion in the middle: a great drum of stacked bones banded with skulls)
 local function statueHall(m, C)
 	for _, p in ipairs(RING) do
 		statue(m, C + p, C)
 	end
+	Kit.floorProp(m, "BoneBarrel", C, CFrame.Angles(0, rnd(0, 6.28), 0), 9, true)
 end
 
 -- 6. Treasure Vault
@@ -1147,6 +1167,12 @@ local function altar(m, C, info)
 		end
 	end
 
+	-- the Sepulchral Lamp: a stone monument in the middle of the crypt with a fire burning in its bowl
+	local lamp = Kit.floorProp(m, "SepulchralLamp", C, CFrame.Angles(0, rnd(0, 6.28), 0), 8, true)
+	if lamp then
+		flame(m, C + up(lamp.Size.Y + 0.3), 1) -- (just above the rim, so the bowl doesn't shade the room)
+	end
+
 	-- glowing eye on the wall
 	local eyeBase = C + d * (HALF - 0.2) + up(14)
 	local rot = (s % 2 == 0) and CFrame.Angles(0, math.rad(90), 0) or CFrame.new()
@@ -1177,22 +1203,52 @@ local function rubble(m, C)
 			local x = math.clamp(c.X * A + rng:NextNumber(-8, 8), -33, 33)
 			local z = math.clamp(c.Z * A + rng:NextNumber(-8, 8), -33, 33)
 			local g = rng:NextInteger(65, 100)
-			mk(
-				m,
-				"Rock",
-				sz,
-				CFrame.new(C + Vector3.new(x, sz.Y * 0.35, z)) * CFrame.Angles(rng:NextNumber(0, 6), rng:NextNumber(0, 6), rng:NextNumber(0, 6)),
-				Color3.fromRGB(g, g - 4, g - 8),
-				Enum.Material.Slate
-			)
+			local cf = CFrame.new(C + Vector3.new(x, sz.Y * 0.35, z)) * CFrame.Angles(rng:NextNumber(0, 6), rng:NextNumber(0, 6), rng:NextNumber(0, 6))
+			if not Kit.prop(m, "CaveRock", cf, math.max(sz.X, sz.Y, sz.Z), true) then
+				mk(m, "Rock", sz, cf, Color3.fromRGB(g, g - 4, g - 8), Enum.Material.Slate)
+			end
 		end
 	end
 	local c = corners[4]
-	mk(m, "FallenPillar", Vector3.new(3, 18, 3), CFrame.new(C + Vector3.new(c.X * A, 1.5, c.Z * A)) * CFrame.Angles(0, 0, math.rad(90)) * CFrame.Angles(0, rng:NextNumber(-0.3, 0.3), 0), STONE, Enum.Material.Slate)
+	local fallen = CFrame.new(C + Vector3.new(c.X * A, 1.5, c.Z * A)) * CFrame.Angles(0, 0, math.rad(90)) * CFrame.Angles(0, rng:NextNumber(-0.3, 0.3), 0)
+	if Kit.piece(m, "shaft", fallen, Vector3.new(3.4, 18, 3.4)) then
+		mk(m, "FallenPillar", Vector3.new(3, 18, 3), fallen, STONE, Enum.Material.Slate, { Transparency = 1 })
+	else
+		mk(m, "FallenPillar", Vector3.new(3, 18, 3), fallen, STONE, Enum.Material.Slate)
+	end
+
+	-- someone was here before: a table of papers and a map, a lantern still guttering, crates
+	local spot = C + Vector3.new(-c.X * 12, 0, c.Z * 26)
+	local tbl = Kit.floorProp(m, "ExpeditionTable", spot, CFrame.lookAt(spot, C).Rotation, 5, true)
+	if tbl then
+		flame(m, spot + up(tbl.Size.Y + 0.4), 0.25)
+	end
+	for i = 1, 2 do
+		Kit.floorProp(m, "Crate", spot + Vector3.new(rnd(-4, 4), 0, -c.Z * (4 + i * 3.5)), CFrame.Angles(0, rnd(0, 6.28), 0), rnd(2.6, 3.2), true)
+	end
 end
 
--- 9. Well Room
-local function wellRoom(m, C)
+-- 9. Well Room (and against a free wall, an old fountain basin: the Samaritan Fountain)
+local function wellRoom(m, C, info)
+	local free = {}
+	for s = 0, 3 do
+		if s ~= info.entranceSide and s ~= info.exitSide then
+			table.insert(free, s)
+		end
+	end
+	local fs = free[rng:NextInteger(1, #free)]
+	local fd = DIRS[fs]
+	local fpos = C + fd * (HALF - 6.5)
+	local basin = Kit.floorProp(m, "FountainBasin", fpos, CFrame.lookAt(fpos, fpos - fd).Rotation, 12, true)
+	if basin then
+		mk(m, "FountainWater", Vector3.new(basin.Size.X * 0.7, 0.1, basin.Size.Z * 0.6), CFrame.lookAt(fpos, fpos - fd) + up(basin.Size.Y * 0.62), Color3.fromRGB(10, 22, 30), Enum.Material.Glass, {
+			Transparency = 0.25,
+			Reflectance = 0.2,
+			CanCollide = false,
+		})
+		Kit.memorial(m, C, fs, 0, 11, "FONTAINE DE LA SAMARITAINE")
+	end
+
 	local n, R = 14, 6
 	for i = 0, n - 1 do
 		local a = i * (math.pi * 2 / n)
@@ -1568,6 +1624,41 @@ end
 
 local MESH_PANELS = { meshPanelStack, meshPanelStack, meshPanelCrown, meshPanelCross, meshPanelArcade }
 
+-- letters cut into the front face of `part`
+local function engrave(part, text, color)
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 40
+	gui.LightInfluence = 1
+	gui.Parent = part
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Text = text
+	label.TextColor3 = color
+	label.Font = Enum.Font.Antique
+	label.TextScaled = true
+	label.Parent = gui
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0.04, 0)
+	pad.PaddingRight = UDim.new(0.04, 0)
+	pad.PaddingTop = UDim.new(0.12, 0)
+	pad.PaddingBottom = UDim.new(0.12, 0)
+	pad.Parent = label
+end
+
+-- a carved memorial frame on wall `s` with `text` cut into it, centred at height y
+local function memorial(m, C, s, along, y, text)
+	local d = DIRS[s]
+	local at = C + d * (HALF - 0.4) + tangentOf(s) * along + up(y)
+	if prop(m, "MemorialFrame", CFrame.lookAt(at, at + d), Vector3.new(7.4, 5.55, 0.8)) then
+		engrave(deco(m, "Plaque", Vector3.new(5.3, 3.1, 0.05), CFrame.lookAt(at - d * 0.42, at - d), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1 }), text, Color3.fromRGB(38, 32, 26))
+	end
+end
+
+Kit.prop, Kit.floorProp, Kit.skull, Kit.femur, Kit.memorial = prop, floorProp, skull, femur, memorial
+
 -- one piece of PillarKit ("base", "shaft" or "capital"), or nil if it is missing
 local function kitPiece(m, piece, cf, size)
 	local kit = PROP_FOLDER and PROP_FOLDER:FindFirstChild("PillarKit")
@@ -1590,6 +1681,10 @@ end
 -- a stone pillar from the kit standing at `pos`, `height` tall (just base and a stump if
 -- `broken`, its capital lying on the floor beside it; `clad`: bones packed round its foot
 -- under a ring of skulls). Looks only: the caller adds the collider. false if the kit is missing.
+Kit.piece = function(m, piece, cf, size)
+	return kitPiece(m, piece, cf, size)
+end
+
 kitPillar = function(m, pos, height, width, broken, clad)
 	local turn = function()
 		return CFrame.Angles(0, rng:NextInteger(0, 3) * math.pi / 2, 0)
@@ -1706,27 +1801,8 @@ local function wallStructure(m, C, entrance, exit, noPanels, open, first)
 			else
 				plaque = deco(m, "Plaque", Vector3.new(11, 3.4, 0.5), CFrame.lookAt(at, at - d), Color3.fromRGB(34, 31, 27), Enum.Material.Slate)
 			end
-			local gui = Instance.new("SurfaceGui")
-			gui.Face = Enum.NormalId.Front
-			gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-			gui.PixelsPerStud = 40
-			gui.LightInfluence = 1
-			gui.Parent = plaque
-			local label = Instance.new("TextLabel")
-			label.Size = UDim2.fromScale(1, 1)
-			label.BackgroundTransparency = 1
-			label.Text = text
 			-- (cut into pale stone the letters read dark; on the old dark slab, pale)
-			label.TextColor3 = framed and Color3.fromRGB(38, 32, 26) or Color3.fromRGB(205, 195, 170)
-			label.Font = Enum.Font.Antique
-			label.TextScaled = true
-			label.Parent = gui
-			local pad = Instance.new("UIPadding")
-			pad.PaddingLeft = UDim.new(0.04, 0)
-			pad.PaddingRight = UDim.new(0.04, 0)
-			pad.PaddingTop = UDim.new(0.12, 0)
-			pad.PaddingBottom = UDim.new(0.12, 0)
-			pad.Parent = label
+			engrave(plaque, text, framed and Color3.fromRGB(38, 32, 26) or Color3.fromRGB(205, 195, 170))
 		end
 	end
 
