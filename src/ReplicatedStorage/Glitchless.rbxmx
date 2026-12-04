@@ -1,4 +1,19 @@
-<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4"><Item class="ModuleScript" referent="RBX00000010"><Properties><string name="Name">Glitchless</string><ProtectedString name="Source"><![CDATA[--!strict
+<roblox version="4">
+  <Item class="ModuleScript" referent="0">
+    <Properties>
+      <string name="Name">Glitchless</string>
+      <BinaryString name="AttributesSerialize"></BinaryString>
+      <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+      <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+      <ContentId name="LinkedSource">
+        <null>
+        </null>
+      </ContentId>
+      <bool name="DefinesCapabilities">false</bool>
+      <string name="ScriptGuid">{EEEEF8AA-4103-4530-A282-9DF2942B4121}</string>
+      <BinaryString name="SerializedOverrides">
+      </BinaryString>
+      <string name="Source"><![CDATA[--!strict
 -- Glitchless for Roblox: game observability for coding agents (https://glitchless.gg).
 --
 -- Put this module in ReplicatedStorage (by Rojo, Wally or the Creator Store model) and start it from one server Script:
@@ -627,7 +642,26 @@ function Glitchless.flush()
 end
 
 return Glitchless
-]]></ProtectedString></Properties><Item class="ModuleScript" referent="RBX00000001"><Properties><string name="Name">Client</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+      <int64 name="SourceAssetId">-1</int64>
+      <BinaryString name="Tags"></BinaryString>
+      <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cf4</UniqueId>
+    </Properties>
+    <Item class="ModuleScript" referent="1">
+      <Properties>
+        <string name="Name">Client</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{ECB219F6-CB14-4ABD-A10E-CBCD46790DA8}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless on a player's Roblox client (SPEC §5e): it measures what only the device can see and hands it to the
 -- server, which sends it (a client can't make HTTP requests on Roblox).
 --   - frames: each frame's time from one PreRender to the next, with what the Stats service says the frame cost
@@ -1169,7 +1203,27 @@ function Client.isEnabled(self: Client): boolean
 end
 
 return Client
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000002"><Properties><string name="Name">Errors</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cf5</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="2">
+      <Properties>
+        <string name="Name">Errors</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{5882435F-455E-40AC-8355-24450DD7CCA0}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: what an error report is made of (SPEC §2 error): the message and stack Roblox gives, read into the
 -- fields every Glitchless SDK sends (`source`, `line`, `fn`), and the fingerprint that groups occurrences into one
 -- issue, the same as packages/sdk/src/fingerprint.js computes it (roblox/test/errors.test.luau checks the two agree).
@@ -1349,7 +1403,27 @@ function Errors.read(message: string, stack: string?): Report
 end
 
 return Errors
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000003"><Properties><string name="Name">Frames</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cf6</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="3">
+      <Properties>
+        <string name="Name">Frames</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{13962A92-6806-46E5-BB3C-8EFCF3B96BB8}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: a player's frames, measured on their device (SPEC §2 frame_window, hitch; §5e).
 --
 -- The client calls `frame` once a frame with the frame's time and what Roblox's Stats service said about it, and
@@ -1735,7 +1809,29 @@ function Frames.close(self: Frames, extra: { [string]: any }?): (any, { any })
 end
 
 return Frames
-]]></ProtectedString></Properties></Item><Item class="LocalScript" referent="RBX00000004"><Properties><string name="Name">GlitchlessClient</string><bool name="Disabled">false</bool><ProtectedString name="Source"><![CDATA[-- Glitchless: starts measuring on each player's device. Glitchless.init on the server puts a copy of this LocalScript
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cf7</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="LocalScript" referent="4">
+      <Properties>
+        <string name="Name">GlitchlessClient</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <bool name="Disabled">false</bool>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <token name="RunContext">0</token>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{569368B6-D532-412A-9B37-23E3F0672304}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[-- Glitchless: starts measuring on each player's device. Glitchless.init on the server puts a copy of this LocalScript
 -- in StarterPlayerScripts, with a "Module" ObjectValue that points back at the Glitchless module; here, inside the
 -- module, it doesn't run (LocalScripts don't run in ReplicatedStorage). With `client = false` in init's options, a
 -- game starts the client itself instead: require(ReplicatedStorage.Glitchless).init() from a LocalScript.
@@ -1747,7 +1843,27 @@ while not ref.Value do
 	ref.Changed:Wait()
 end
 require(ref.Value).init()
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000005"><Properties><string name="Name">Inbox</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cf8</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="5">
+      <Properties>
+        <string name="Name">Inbox</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{75414137-00C4-4DE3-B0FF-289EE90571F2}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: what the server takes from a player's client (SPEC §5e).
 --
 -- A client can't make HTTP requests on Roblox, so it sends what it measured (frame windows, hitches, its errors, the
@@ -2074,7 +2190,27 @@ function Inbox.device(d: any): { [string]: any }
 end
 
 return Inbox
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000006"><Properties><string name="Name">Jpeg</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cf9</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="6">
+      <Properties>
+        <string name="Name">Jpeg</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{E84439B1-7068-47D7-8D28-4643B162032C}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: a baseline JPEG encoder in plain Luau, for the map a Roblox server draws of its place (Map.luau,
 -- SPEC §5e `map`). Roblox gives scripts no way to save an image, so the pixels the server worked out become a JPEG
 -- data URL here, the format every Glitchless SDK sends a map in (§2 `map`: at most 60 KB).
@@ -2466,7 +2602,27 @@ function Jpeg.dataUrl(jpeg: string): string
 end
 
 return Jpeg
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000007"><Properties><string name="Name">Json</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cfa</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="7">
+      <Properties>
+        <string name="Name">Json</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{FD39CE85-3955-4150-93E3-2CD81FF4D41E}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: the JSON every batch is written in.
 --
 -- HttpService:JSONEncode writes an empty table as [] and lets NaN and inf through, and a batch needs {} for an empty
@@ -2705,7 +2861,27 @@ function Json.decode(text: string): any
 end
 
 return Json
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000008"><Properties><string name="Name">Map</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cfb</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="8">
+      <Properties>
+        <string name="Name">Map</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{1C598E01-0314-4783-89A7-D49F54BF4691}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: a top-down picture of a Roblox place, drawn by the server, for the background of a heatmap
 -- (SPEC §2 `map`, §5e). The browser SDKs render one with an orthographic camera; a Roblox script can't render or read
 -- the screen (CaptureService takes a screenshot only on a player's device, when the player chooses, and reading its
@@ -3038,7 +3214,27 @@ function Map.capture(options: Options): (any, string?)
 end
 
 return Map
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000009"><Properties><string name="Name">Sender</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cfc</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="9">
+      <Properties>
+        <string name="Name">Sender</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{79DD7117-A10D-417B-A7A2-F699586331F9}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: sending batches from a Roblox server (SPEC §2 intake, batch_id; §5e).
 --
 -- Intake takes one session's batch a request, and a Roblox server may make 500 HTTP requests a minute for everything
@@ -3332,7 +3528,27 @@ function Sender.clear(self: Sender, filter: ((envelope: any) -> boolean)?)
 end
 
 return Sender
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000A"><Properties><string name="Name">Server</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cfd</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="10">
+      <Properties>
+        <string name="Name">Server</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{BC0181E3-089A-43D2-BEA5-4B7EB985EBF6}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless on a Roblox game server (SPEC §5e): it keeps every session in the experience and sends them all.
 --
 -- Only server scripts can make HTTP requests on Roblox, so the server does what an engine SDK does on a device, for
@@ -4420,7 +4636,27 @@ function Server.endGroup(self: Server, s: any, kind: string)
 end
 
 return Server
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000B"><Properties><string name="Name">Session</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cfe</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="11">
+      <Properties>
+        <string name="Name">Session</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{9A190B2C-1868-4480-A2D8-B9A2CF47B963}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: one session as the Roblox server keeps it, a player's or the server's own (SPEC §2, §5e).
 --
 -- On Roblox only the server can send, so the server holds every session in the experience: one per player, from
@@ -5095,7 +5331,27 @@ function Session.drop(self: Session)
 end
 
 return Session
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000C"><Properties><string name="Name">Sha1</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011cff</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="12">
+      <Properties>
+        <string name="Name">Sha1</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{644C22AD-8F77-4718-89C2-233B9A4C45EC}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: SHA-1 of a string, for match and party IDs (SPEC §1 groups). Every Glitchless SDK sends a match's ID as
 -- "h_" and the first 24 hex characters of SHA-1("<service, lower case>:<id>"), so a Roblox server, its players and a
 -- game's other clients in one match send one ID. Roblox has no hash function scripts can call, so it is written out
@@ -5154,7 +5410,27 @@ local function sha1(text: string): string
 end
 
 return sha1
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000D"><Properties><string name="Name">Sketch</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011d00</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="13">
+      <Properties>
+        <string name="Name">Sketch</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{68664E8F-8751-43A0-B5E6-4442A48E31C3}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: a small DDSketch-style quantile sketch, a port of packages/sdk/src/sketch.js.
 --
 -- Frame times have long tails, so an average of each session's p95 means nothing. Each frame window sends this
@@ -5295,7 +5571,27 @@ function Sketch.json(self: Sketch): { [string]: any }
 end
 
 return Sketch
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000E"><Properties><string name="Name">Ticks</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011d01</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="14">
+      <Properties>
+        <string name="Name">Ticks</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{A17E6761-5B42-4736-9BE5-77072DADF5FB}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: the Roblox server's own frames, as server_window events (SPEC §2 server_window, §5e).
 --
 -- A Roblox game server runs its world at 60 frames a second and gives scripts no tick time of their own to read, so
@@ -5419,7 +5715,27 @@ function Ticks.close(self: Ticks, now: { players: number?, mem_mb: number?, in_k
 end
 
 return Ticks
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000F"><Properties><string name="Name">Words</string><ProtectedString name="Source"><![CDATA[--!strict
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011d02</UniqueId>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="15">
+      <Properties>
+        <string name="Name">Words</string>
+        <BinaryString name="AttributesSerialize"></BinaryString>
+        <SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+        <UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+        <ContentId name="LinkedSource">
+          <null>
+          </null>
+        </ContentId>
+        <bool name="DefinesCapabilities">false</bool>
+        <string name="ScriptGuid">{55D5427A-6175-4870-BB61-8486825F2FCE}</string>
+        <BinaryString name="SerializedOverrides">
+        </BinaryString>
+        <string name="Source"><![CDATA[--!strict
 -- Glitchless: the game's words, checked before they leave (SPEC §1 setProperties, §2 custom, props, group). A port of
 -- packages/sdk/src/props.js and groups.js, with the same rules as every other Glitchless SDK:
 --   - session properties: what holds for the session in the game's words (a mode, a rank tier, a car class), never who
@@ -5715,4 +6031,11 @@ function Words.scrubTree(v: any, names: Names): any
 end
 
 return Words
-]]></ProtectedString></Properties></Item></Item></roblox>
+]]></string>
+        <int64 name="SourceAssetId">-1</int64>
+        <BinaryString name="Tags"></BinaryString>
+        <UniqueId name="UniqueId">0d4b3059bfdb91f90b21755a00011d03</UniqueId>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>

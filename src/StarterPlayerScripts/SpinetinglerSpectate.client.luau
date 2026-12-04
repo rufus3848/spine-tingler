@@ -508,3 +508,12 @@ player.CharacterAdded:Connect(onCharacter)
 if player.Character then
 	task.spawn(onCharacter, player.Character)
 end
+
+-- your own revive marker is for your teammates, not for you
+workspace.ChildAdded:Connect(function(c)
+	if c.Name == "Revive_" .. player.Name then
+		task.defer(function()
+			c:Destroy()
+		end)
+	end
+end)

@@ -1,29 +1,26 @@
 --[[
-	SPINETINGLER - Monster (model + chase AI + flashlight blinding)
+	SPINETINGLER - Brute (model + chase AI + flashlight blinding)
 	------------------------------------------------------------
 	SETUP:
 	1. Insert a normal SCRIPT (NOT a LocalScript) into ServerScriptService
 	   and paste this in. Replace the old contents completely.
-	2. Add MonsterAnimation (LocalScript in StarterPlayerScripts) so it moves.
+	2. Add BruteAnimator (LocalScript in StarterPlayerScripts) so it moves.
 	3. Use the updated menu script (it tells this script when Play is pressed).
 
-	THE MONSTER:
-	- Uses ServerStorage.MonsterRig (the skinned mesh creature) when it exists,
-	  otherwise the old block-built black creature below.
-	- The first one appears in the boarded-up Cultist room next to the start and
-	  has to tear through its planks to get out (START_IN_CULTIST_ROOM).
-	- Later ones appear out of sight behind you, stand still for the GRACE PERIOD,
-	  then stares at you, then hunts the nearest player.
-	- It re-appears every few rooms (random). See the config below.
+	THE BRUTE:
+	- Huge, starved, completely black, with a hinged jaw full of teeth,
+	  glowing white eyes, trailing tendrils and claws that reach the floor.
+	- It appears out of sight behind you, stands still for the GRACE PERIOD
+	  (12 seconds for the first one of the game, 4 after that), then hunts the nearest player.
+	- It re-appears every 2-3 rooms (random). See the config below.
 	- Sometimes it waits for you in the NEXT room, behind the planks.
 	- It tears planks off one at a time (1 per second) to reach you,
 	  and it hunts from a very long way away.
 
 	BLINDING:
-	- Pressing F (the flashlight flash) while aiming at the monster is one "flash".
-	- FLASHES_TO_BLIND flashes within FLASH_WINDOW seconds blind it: it freezes for
-	  BLIND_TIME seconds, then chases again. For BLIND_IMMUNITY seconds after
-	  that, flashes do nothing (so it can't be kept blind forever).
+	- Pressing F (the flashlight flash) while aiming at the brute is one "flash".
+	- 3 flashes within FLASH_WINDOW seconds blinds it: it freezes for
+	  BLIND_TIME seconds (2), then chases again with the counter reset.
 	- It must be in range, inside the beam, and in line of sight.
 
 	Everything is printed to the Output window while DEBUG is true, so you
@@ -36,19 +33,22 @@ local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Debris = game:GetService("Debris")
+local PhysicsService = game:GetService("PhysicsService")
 
 if not RunService:IsServer() then
-	warn("[Monster] This must be a normal Script in ServerScriptService, not a LocalScript.")
+	warn("[Brute] This must be a normal Script in ServerScriptService, not a LocalScript.")
 	return
 end
 
 --// CONFIG ------------------------------------------------------
 local CHASE_SPEED = 26
 
--- The monster stands still for this long after appearing.
--- Set GRACE_PERIOD_ENABLED = false to make it hunt instantly.
+-- TESTING HELPER: the brute stands still for this long after appearing.
+-- Set GRACE_PERIOD_ENABLED = false for the real game (it chases instantly).
 local GRACE_PERIOD_ENABLED = true
-local GRACE_PERIOD = 5 -- seconds
+local FIRST_GRACE_PERIOD = 12 -- seconds, the first brute of the game only
+local GRACE_PERIOD = 4 -- seconds, every brute after that
+local firstSpawned = false
 
 -- When it notices a player it stops and stares at them before the chase begins.
 -- (The player's camera slowly zooms in on its face while this happens.)
@@ -56,10 +56,9 @@ local STARE_ENABLED = true
 local STARE_TIME = 3 -- seconds
 
 -- When it appears
-local FIRST_SPAWN_ROOM = 1 -- first appearance when you reach this room (1 = right as the game starts)
-local START_IN_CULTIST_ROOM = true -- the first one appears in the boarded-up Cultist room next to the start
-local SPAWN_EVERY_MIN = 2 -- after that it appears again every MIN-MAX rooms (random)
-local SPAWN_EVERY_MAX = 4
+local FIRST_SPAWN_ROOM = 1 -- first appearance when you reach this room (1 = right as the game starts; use 2-3 for the real game)
+local SPAWN_EVERY_MIN = 1 -- after that it appears again every 2-3 rooms (random)
+local SPAWN_EVERY_MAX = 8
 local REPLACE_EXISTING = false -- if one is still alive when the next is due, it is replaced by a fresh one behind you
 local RESPAWN_DELAY = 1 -- seconds before a new one if it falls out of the tomb or is left far behind
 local MIN_SPAWN_DISTANCE = 18 -- it never appears closer than this to a player
@@ -86,42 +85,84 @@ local STUCK_MOVE_THRESHOLD = 1.5 -- studs it must move per check to count as pro
 local STUCK_TIME = 1 -- this long without progress counts as stuck
 local STUCK_REROUTE_TIME = 1.5 -- after a reroute, the stuck check pauses this long
 
--- Timers only start once the player has pressed Play on the main menu
--- (or, if the menu doesn't tell us, once they start walking).
+-- Timers only start once EVERY player in the server has loaded in and pressed Play.
 local WAIT_FOR_PLAYER_START = true
 
-local FLASHES_TO_BLIND = 3 -- F flashes (into its face, within FLASH_WINDOW seconds) to blind it
-local FLASH_WINDOW = 5 -- seconds; the flash counter resets if you wait longer
+local FLASHES_TO_BLIND = 1 -- F flashes (into its face, within FLASH_WINDOW seconds) to blind it
+local FLASH_WINDOW = 10 -- seconds; the flash counter resets if you wait longer
 local BLIND_TIME = 2
-local BLIND_IMMUNITY = 4 -- seconds after it recovers when flashes do nothing
 local FLASH_RANGE = 60 -- studs (the flashlight beam reaches 60)
 local FLASH_CONE = 35 -- degrees either side of where you are looking
-local FLASH_SERVER_COOLDOWN = 1.0 -- matches the flashlight's own recharge (1.1 s), with a little slack for lag
 
 local ATTACK_DAMAGE = 34
 local ATTACK_RANGE = 6
-local ATTACK_COOLDOWN = 1.1
+local ATTACK_COOLDOWN = 1.25
+local ATTACK_WINDUP = 0.34 -- seconds from the start of the swing to the hit (BruteAnimation matches this)
+local ATTACK_REACH = 8.5 -- the hit lands if you are still this close when the blow comes down
+local STOP_DISTANCE = 4.5 -- it stops walking this close, so it never climbs onto you
+local KNOCKBACK = 52 -- how hard a hit throws you (studs/s)
 
 
-local SIZE = 1 -- overall scale of the block model (1 = about 12.7 studs tall)
+local SIZE = 1 -- overall scale of the model (1 = about 12.7 studs tall)
 
-local DEBUG = false -- prints what the monster is doing to the Output window
+local DEBUG = true -- prints what the brute is doing to the Output window
 
 -- Optional sounds: paste "rbxassetid://..." ids between the quotes
 local SOUNDS = {
-	breath = "rbxassetid://76863516153951", -- looping breathing / growling while it exists
-	spawn = "rbxassetid://107306703417453", -- plays when it appears
-	flinch = "rbxassetid://102804208988891", -- plays on every flash
-	blinded = "", -- plays when it gets blinded
+	breath = "rbxassetid://76863516153951", -- looping breathing / growling while it exists 
+	spawn = "rbxassetid://107306703417453", -- plays when it appears 
+	flinch = "rbxassetid://102804208988891", -- plays on every flash 
+	blinded = "", -- plays when it gets blinded 
 	attack = "rbxassetid://107399916760036", -- plays when it swings
 }
 --// END CONFIG --------------------------------------------------
 
 local rng = Random.new()
 
+-- Collision groups: the Brute never collides with players (so it can't end up
+-- standing on your head) or with the bone walls in the passages (TombGenerator
+-- puts those in "BoneWall"; players still bump into them).
+for _, g in ipairs({ "Brute", "Players", "BoneWall" }) do
+	if not PhysicsService:IsCollisionGroupRegistered(g) then
+		PhysicsService:RegisterCollisionGroup(g)
+	end
+end
+PhysicsService:CollisionGroupSetCollidable("Brute", "Players", false)
+PhysicsService:CollisionGroupSetCollidable("Brute", "BoneWall", false)
+
+local function intoGroup(model, group)
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.CollisionGroup = group
+		end
+	end
+	model.DescendantAdded:Connect(function(d)
+		if d:IsA("BasePart") then
+			d.CollisionGroup = group
+		end
+	end)
+end
+local function onPlayerForGroups(plr)
+	if plr.Character then
+		intoGroup(plr.Character, "Players")
+	end
+	plr.CharacterAdded:Connect(function(char)
+		intoGroup(char, "Players")
+	end)
+end
+Players.PlayerAdded:Connect(onPlayerForGroups)
+for _, plr in ipairs(Players:GetPlayers()) do
+	onPlayerForGroups(plr)
+end
+
+-- tells the player who got hit, so their screen can take the blow
+local hitRemote = Instance.new("RemoteEvent")
+hitRemote.Name = "BruteHit"
+hitRemote.Parent = ReplicatedStorage
+
 local function dprint(...)
 	if DEBUG then
-		print("[Monster]", ...)
+		print("[Brute]", ...)
 	end
 end
 
@@ -137,10 +178,10 @@ local BLACK = Color3.fromRGB(8, 8, 10)
 local CRAWL_HIP_HEIGHT = 1.6 * S -- how low it drops when it crawls through tight passages
 local ROOT_HALF = 1 -- half the height of its HumanoidRootPart
 
--- THE REALISTIC MODEL: if ServerStorage has a "MonsterRig" (the skinned mesh
--- creature), that is used. Otherwise the old block-built monster below is used.
+-- THE REALISTIC MODEL: if ServerStorage has a "BruteRig" (the skinned mesh
+-- creature), that is used. Otherwise the old block-built brute below is used.
 local USE_MESH_RIG = true
-local RIG_TEMPLATE = game:GetService("ServerStorage"):FindFirstChild("MonsterRig")
+local RIG_TEMPLATE = game:GetService("ServerStorage"):FindFirstChild("BruteRig")
 local MESH_RIG = USE_MESH_RIG and RIG_TEMPLATE ~= nil
 if MESH_RIG then
 	RIG_TEMPLATE.PrimaryPart = RIG_TEMPLATE:FindFirstChild("HumanoidRootPart")
@@ -153,10 +194,10 @@ end
 -- Very tall, starved, all black. Long spine with vertebrae and ribs,
 -- a hinged jaw full of teeth, white slanted eyes, arms that hang down to
 -- the knees and end in three long claws each with two joints.
--- (Joint names are used by MonsterAnimation, so don't rename them.)
-local function buildMonster()
+-- (Joint names are used by BruteAnimator, so don't rename them.)
+local function buildBrute()
 	local model = Instance.new("Model")
-	model.Name = "Monster"
+	model.Name = "Brute"
 
 	local function mkPart(name, size)
 		local p = Instance.new("Part")
@@ -198,10 +239,10 @@ local function buildMonster()
 	model.PrimaryPart = root
 
 	-- Pelvis, abdomen, chest (two spine joints so it can twist and hunch)
-	local pelvis = mkPart("MonsterPelvis", sz(1.1, 0.8, 0.6))
+	local pelvis = mkPart("BrutePelvis", sz(1.1, 0.8, 0.6))
 	joint("RootJoint", root, pelvis, CFrame.new())
 
-	local abdomen = mkPart("MonsterAbdomen", sz(0.85, 1.8, 0.5))
+	local abdomen = mkPart("BruteAbdomen", sz(0.85, 1.8, 0.5))
 	joint("Waist", pelvis, abdomen, cfp(0, 0.4, 0), cfp(0, -0.9, 0))
 
 	for i, y in ipairs({ 0.6, 0, -0.6 }) do
@@ -209,7 +250,7 @@ local function buildMonster()
 		joint("VertebraJoint" .. i, abdomen, v, cfp(0, y, 0.3))
 	end
 
-	local chest = mkPart("MonsterChest", sz(1.5, 2.1, 0.75))
+	local chest = mkPart("BruteChest", sz(1.5, 2.1, 0.75))
 	joint("Spine", abdomen, chest, cfp(0, 0.9, 0), cfp(0, -1.05, 0))
 
 	-- Ribs on the front, spikes down the back (leaning backwards)
@@ -224,14 +265,14 @@ local function buildMonster()
 	end
 
 	-- Long thin neck, leaning forward
-	local neck = mkPart("MonsterNeck", sz(0.38, 1.5, 0.38))
+	local neck = mkPart("BruteNeck", sz(0.38, 1.5, 0.38))
 	joint("Neck", chest, neck, cfp(0, 1.05, 0) * CFrame.Angles(-0.2, 0, 0), cfp(0, -0.75, 0))
 
-	local head = mkPart("MonsterSkull", sz(1.0, 1.9, 1.1))
+	local head = mkPart("BruteSkull", sz(1.0, 1.9, 1.1))
 	joint("HeadJoint", neck, head, cfp(0, 0.75, 0), cfp(0, -0.95, 0))
 
 	-- Hinged jaw (rotating it about X opens the mouth)
-	local jaw = mkPart("MonsterJaw", sz(0.8, 0.3, 1.0))
+	local jaw = mkPart("BruteJaw", sz(0.8, 0.3, 1.0))
 	joint("Jaw", head, jaw, cfp(0, -0.95, 0.3), cfp(0, 0.1, 0.5))
 
 	local TOOTH = Color3.fromRGB(26, 26, 28)
@@ -380,10 +421,10 @@ local function buildMonster()
 	return model, hum, root, chest
 end
 
--- Clones the realistic mesh creature from ServerStorage.MonsterRig
-local function buildMeshMonster()
+-- Clones the realistic mesh creature from ServerStorage.BruteRig
+local function buildMeshBrute()
 	local model = RIG_TEMPLATE:Clone()
-	model.Name = "Monster"
+	model.Name = "Brute"
 	local root = model:FindFirstChild("HumanoidRootPart")
 	model.PrimaryPart = root
 	root.PivotOffset = CFrame.new()
@@ -412,7 +453,27 @@ end
 
 --// PLAYERS: WHO COUNTS AS "IN THE GAME" ------------------------
 local ready = {} -- players who pressed Play (or started walking)
-local startPos = {} -- where a waiting player first stood inside the tomb
+local gameRunning = false
+
+-- The game starts once every player in the server has pressed Play (the menu only
+-- lets them after their loading screen, so pressed Play = loaded in).
+-- Clients read ReadyCount / PlayerCount / GameRunning for the waiting screen.
+local function checkAllReady()
+	local total, count = 0, 0
+	for _, plr in ipairs(Players:GetPlayers()) do
+		total += 1
+		if ready[plr] then
+			count += 1
+		end
+	end
+	ReplicatedStorage:SetAttribute("ReadyCount", count)
+	ReplicatedStorage:SetAttribute("PlayerCount", total)
+	if not gameRunning and total > 0 and count == total then
+		gameRunning = true
+		ReplicatedStorage:SetAttribute("GameRunning", true)
+		dprint("all", total, "player(s) pressed Play: the game starts")
+	end
+end
 
 local readyRemote = Instance.new("RemoteEvent")
 readyRemote.Name = "GameStarted"
@@ -422,16 +483,19 @@ readyRemote.OnServerEvent:Connect(function(plr)
 		ready[plr] = true
 		dprint(plr.Name, "pressed Play")
 	end
+	checkAllReady()
 end)
 
+Players.PlayerAdded:Connect(checkAllReady)
 Players.PlayerRemoving:Connect(function(plr)
 	ready[plr] = nil
-	startPos[plr] = nil
+	task.defer(checkAllReady) -- (the leaving player is still in the list right now)
 end)
+checkAllReady()
 
 -- Returns character, humanoid, root for a player who is alive and in the game
 local function activeCharacter(plr)
-	if WAIT_FOR_PLAYER_START and not ready[plr] then
+	if WAIT_FOR_PLAYER_START and not (gameRunning and ready[plr]) then
 		return nil
 	end
 	local char = plr.Character
@@ -452,17 +516,14 @@ local function getRooms()
 	local list = {}
 	for _, room in ipairs(folder:GetChildren()) do
 		local idx = tonumber(string.match(room.Name, "^Room_(%d+)$"))
-		-- set by the tomb generator: the middle of the floor and how far the piece reaches
-		local center, half = room:GetAttribute("Center"), room:GetAttribute("Half")
-		if idx and typeof(center) == "Vector3" and typeof(half) == "Vector3" then
-			-- clear spots on the floor (halfway from the middle to each doorway)
-			local spots = {}
-			for _, s in ipairs(room:GetChildren()) do
-				if s.Name == "SpawnSpot" and s:IsA("BasePart") then
-					table.insert(spots, s.Position - Vector3.new(0, s.Size.Y / 2, 0))
-				end
-			end
-			table.insert(list, { idx = idx, center = center, half = half, spots = spots })
+		local floor = room:FindFirstChild("Floor")
+		if idx and floor and floor:IsA("BasePart") then
+			table.insert(list, {
+				idx = idx,
+				-- the floor is 2 studs thick and centred 1 below the walking surface
+				center = floor.Position + Vector3.new(0, 1, 0),
+				half = floor.Size.X / 2,
+			})
 		end
 	end
 	return list
@@ -471,35 +532,11 @@ end
 local function roomIndexAt(rooms, pos)
 	for _, r in ipairs(rooms) do
 		local off = pos - r.center
-		if math.abs(off.X) <= r.half.X and math.abs(off.Z) <= r.half.Z and off.Y > -8 and off.Y < r.half.Y * 2 + 8 then
+		if math.abs(off.X) <= r.half and math.abs(off.Z) <= r.half and off.Y > -8 and off.Y < 40 then
 			return r.idx
 		end
 	end
 	return nil
-end
-
--- If the menu never says "Play", treat a player as started once they walk away from where they spawned
-local function updateReadiness(rooms)
-	if not WAIT_FOR_PLAYER_START then
-		return
-	end
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if not ready[plr] then
-			local char = plr.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			if hum and hrp and hum.Health > 0 and roomIndexAt(rooms, hrp.Position) then
-				local p = hrp.Position
-				local start = startPos[plr]
-				if not start then
-					startPos[plr] = p
-				elseif Vector3.new(p.X - start.X, 0, p.Z - start.Z).Magnitude > 4 then
-					ready[plr] = true
-					dprint(plr.Name, "started moving")
-				end
-			end
-		end
-	end
 end
 
 local function furthestActiveRoom(rooms)
@@ -516,8 +553,8 @@ local function furthestActiveRoom(rooms)
 	return furthest
 end
 
---// MONSTER STATE -----------------------------------------------
-local M = nil -- the active monster
+--// BRUTE STATE -----------------------------------------------
+local M = nil -- the active brute
 local beginAggro -- defined further down (starts the stare, then the chase)
 
 local function setState(m, state)
@@ -545,7 +582,7 @@ local function addSound(parent, id, volume, looped)
 	return s
 end
 
-local function removeMonster()
+local function removeBrute()
 	if M then
 		M.model:Destroy()
 		M = nil
@@ -570,8 +607,7 @@ local function blind(m)
 			m.flashCount = 0
 			m.hum.WalkSpeed = CHASE_SPEED
 			setState(m, "Chase")
-			m.immuneUntil = os.clock() + BLIND_IMMUNITY
-			dprint("can see again: chasing (immune to flashes for", BLIND_IMMUNITY, "seconds)")
+			dprint("can see again: chasing")
 		end
 	end)
 end
@@ -591,12 +627,12 @@ local function registerFlash(m)
 	end
 end
 
-local function spawnMonster(spot, roomIdx)
+local function spawnBrute(spot, roomIdx)
 	local model, hum, root, torso
 	if MESH_RIG then
-		model, hum, root, torso = buildMeshMonster()
+		model, hum, root, torso = buildMeshBrute()
 	else
-		model, hum, root, torso = buildMonster()
+		model, hum, root, torso = buildBrute()
 	end
 	model:PivotTo(CFrame.new(spot + Vector3.new(0, LEG_TOTAL + 0.5, 0)))
 	model.Parent = workspace
@@ -604,7 +640,8 @@ local function spawnMonster(spot, roomIdx)
 		root:SetNetworkOwner(nil) -- the server simulates it, so it never lags
 	end)
 	model:SetAttribute("Crawl", false)
-	CollectionService:AddTag(model, "Monster")
+	intoGroup(model, "Brute")
+	CollectionService:AddTag(model, "Brute")
 
 	local m = {
 		model = model,
@@ -613,7 +650,6 @@ local function spawnMonster(spot, roomIdx)
 		torso = torso,
 		state = "Chase",
 		graceUntil = 0,
-		immuneUntil = 0,
 		flashCount = 0,
 		lastFlash = 0,
 		nextAttack = 0,
@@ -644,11 +680,13 @@ local function spawnMonster(spot, roomIdx)
 	model:SetAttribute("AttackCount", 0)
 	model:SetAttribute("BreakCount", 0)
 
-	if GRACE_PERIOD_ENABLED and GRACE_PERIOD > 0 then
-		m.graceUntil = os.clock() + GRACE_PERIOD
+	local grace = firstSpawned and GRACE_PERIOD or FIRST_GRACE_PERIOD
+	firstSpawned = true
+	if GRACE_PERIOD_ENABLED and grace > 0 then
+		m.graceUntil = os.clock() + grace
 		hum.WalkSpeed = 0
 		setState(m, "Grace")
-		dprint("appeared in room", roomIdx, "- it starts chasing in", GRACE_PERIOD, "seconds")
+		dprint("appeared in room", roomIdx, "- it starts chasing in", grace, "seconds")
 	else
 		dprint("appeared in room", roomIdx)
 		beginAggro(m)
@@ -664,8 +702,15 @@ local function spawnMonster(spot, roomIdx)
 end
 
 --// SPAWN LOCATION ----------------------------------------------
--- Each room has a clear spot halfway between its middle and each of its doorways
--- (the "SpawnSpot" parts the tomb generator leaves), so it never appears inside a prop.
+-- Four clear spots per room, on the lines running through the doorways.
+-- (Room props never sit on those lines, so the brute can't spawn inside one.)
+local SPOT_OFFSETS = {}
+for _, d in ipairs({ 18, 28 }) do
+	table.insert(SPOT_OFFSETS, Vector3.new(d, 0, 0))
+	table.insert(SPOT_OFFSETS, Vector3.new(-d, 0, 0))
+	table.insert(SPOT_OFFSETS, Vector3.new(0, 0, d))
+	table.insert(SPOT_OFFSETS, Vector3.new(0, 0, -d))
+end
 
 -- Picks a spot in the current room or any room behind the furthest player,
 -- at least MIN_SPAWN_DISTANCE from everyone, preferring spots nobody can see.
@@ -690,6 +735,25 @@ local function pickSpawnSpot(rooms, furthest)
 	params.FilterDescendantsInstances = ignore
 	params.RespectCanCollide = true
 
+	-- a spot inside solid ground (the dirt tunnels) or inside a solid part (passage stone, props) is no good
+	local overlap = OverlapParams.new()
+	overlap.RespectCanCollide = true
+	local function blocked(spot)
+		local p = spot + Vector3.new(0, 4, 0)
+		local region = Region3.new(p - Vector3.new(2, 2, 2), p + Vector3.new(2, 2, 2)):ExpandToGrid(4)
+		local _, occ = workspace.Terrain:ReadVoxels(region, 4)
+		for _, plane in ipairs(occ) do
+			for _, row in ipairs(plane) do
+				for _, o in ipairs(row) do
+					if o > 0.5 then
+						return true
+					end
+				end
+			end
+		end
+		return #workspace:GetPartBoundsInRadius(p, 2, overlap) > 0
+	end
+
 	-- Rolls whether it appears BEHIND the planks in the next room (ahead of the
 	-- player) or in a room the player has already been through.
 	local function collect(wantAhead)
@@ -702,7 +766,8 @@ local function pickSpawnSpot(rooms, furthest)
 				roomOk = r.idx <= furthest
 			end
 			if roomOk then
-				for _, spot in ipairs(r.spots) do
+				for _, off in ipairs(SPOT_OFFSETS) do
+					local spot = r.center + off
 					local nearest, seen = math.huge, false
 					for _, p in ipairs(positions) do
 						nearest = math.min(nearest, (p - spot).Magnitude)
@@ -713,7 +778,7 @@ local function pickSpawnSpot(rooms, furthest)
 							end
 						end
 					end
-					if nearest >= MIN_SPAWN_DISTANCE then
+					if nearest >= MIN_SPAWN_DISTANCE and not blocked(spot) then
 						table.insert(out, { spot = spot, dist = nearest, seen = seen, room = r.idx })
 					end
 				end
@@ -774,7 +839,7 @@ beginAggro = function(m)
 	end
 end
 
--- Slowly turns the monster to face the player it is staring at
+-- Slowly turns the brute to face the player it is staring at
 local function faceTarget(m)
 	local hrp
 	if m.stareTarget then
@@ -860,7 +925,7 @@ local function intactPlanks(hb)
 end
 
 -- Rips ONE random plank off the barrier. Returns how many are left.
-local function breakOnePlank(hb)
+local function breakOnePlank(hb, fromPos)
 	local list = intactPlanks(hb)
 	if #list == 0 then
 		hb:Destroy()
@@ -869,14 +934,16 @@ local function breakOnePlank(hb)
 	local p = list[rng:NextInteger(1, #list)]
 	p.Anchored = false
 	p.CanCollide = false
-	p.AssemblyLinearVelocity = Vector3.new(rng:NextNumber(-25, 25), rng:NextNumber(10, 28), rng:NextNumber(-25, 25))
-	p.AssemblyAngularVelocity = Vector3.new(rng:NextNumber(-12, 12), rng:NextNumber(-12, 12), rng:NextNumber(-12, 12))
-	Debris:AddItem(p, 3)
 	local left = #list - 1
-	-- same crack / splinters / crash as when a player chops (made by the tomb generator)
+	-- the tomb generator snaps the plank in two and throws it, with the same
+	-- crack / splinters / crash as when a player chops
 	local soundEvent = game:GetService("ServerStorage"):FindFirstChild("PlankBreakSound")
 	if soundEvent then
-		soundEvent:Fire(p.Position, left <= 0)
+		p.Anchored = true -- held in place until it is broken apart
+		p.Name = "BrokenPlank" -- (no longer counted as intact)
+		soundEvent:Fire(p.Position, left <= 0, p, fromPos)
+	else
+		Debris:AddItem(p, 3)
 	end
 	if left <= 0 then
 		hb:Destroy()
@@ -884,7 +951,7 @@ local function breakOnePlank(hb)
 	return left
 end
 
--- The plank barrier the monster is standing at, if it is heading through it
+-- The plank barrier the brute is standing at, if it is heading through it
 local function nearestBarrier(m, aimPos)
 	local pos = m.root.Position
 	local look = Vector3.new(aimPos.X - pos.X, 0, aimPos.Z - pos.Z)
@@ -1008,7 +1075,7 @@ local function chaseStep(m, now)
 			faceAt(m, hb.Position)
 			if now >= m.nextBreak then
 				m.nextBreak = now + BREAK_INTERVAL
-				local left = breakOnePlank(hb)
+				local left = breakOnePlank(hb, m.root.Position)
 				m.model:SetAttribute("BreakCount", (m.model:GetAttribute("BreakCount") or 0) + 1)
 				dprint("broke a plank,", left, "left")
 			end
@@ -1019,18 +1086,49 @@ local function chaseStep(m, now)
 		end
 	end
 
-	m.hum:MoveTo(moveTo)
-
-	-- Attack
+	-- right on top of you (or mid-swing): plant its feet and face you instead of walking into you
 	local flat = Vector3.new(targetPos.X - m.root.Position.X, 0, targetPos.Z - m.root.Position.Z).Magnitude
+	if flat <= STOP_DISTANCE or now < (m.swingUntil or 0) then
+		m.hum:MoveTo(m.root.Position)
+		faceAt(m, targetPos)
+	else
+		m.hum:MoveTo(moveTo)
+	end
+
+	-- Attack: wind up, then the blow lands ATTACK_WINDUP later if you are still in reach
 	if flat <= ATTACK_RANGE and math.abs(targetPos.Y - m.root.Position.Y) < 8 and now >= m.nextAttack then
 		m.nextAttack = now + ATTACK_COOLDOWN
-		local hum = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
-		if hum then
-			hum:TakeDamage(ATTACK_DAMAGE)
-		end
+		m.swingUntil = now + ATTACK_WINDUP + 0.15
+		-- 1 = right overhead smash, 2 = left backhand, 3 = both claws slammed down
+		local kind = rng:NextInteger(1, 3)
+		m.model:SetAttribute("AttackKind", kind)
 		m.model:SetAttribute("AttackCount", (m.model:GetAttribute("AttackCount") or 0) + 1)
 		play(m, "attack")
+		local model, root = m.model, m.root
+		task.delay(ATTACK_WINDUP, function()
+			if not model.Parent or m.state == "Blinded" then
+				return
+			end
+			local char = target.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			if not (hum and hrp and hum.Health > 0) then
+				return
+			end
+			local off = hrp.Position - root.Position
+			if Vector3.new(off.X, 0, off.Z).Magnitude > ATTACK_REACH or math.abs(off.Y) > 9 then
+				return -- dodged
+			end
+			-- ("DamageTaken" is lowered by perks such as Iron Will)
+			hum:TakeDamage(ATTACK_DAMAGE * (kind == 3 and 1.15 or 1) * (target:GetAttribute("DamageTaken") or 1))
+			local dir = Vector3.new(off.X, 0, off.Z)
+			dir = dir.Magnitude > 0.1 and dir.Unit or root.CFrame.LookVector
+			-- sideways for the backhand, straight back for the others
+			if kind == 2 then
+				dir = (dir + root.CFrame.RightVector * -0.9).Unit
+			end
+			hitRemote:FireClient(target, dir, kind, KNOCKBACK)
+		end)
 	end
 end
 
@@ -1041,17 +1139,11 @@ flashRemote.Parent = ReplicatedStorage
 
 local lastFlash = {}
 flashRemote.OnServerEvent:Connect(function(plr, look, chargeTime)
-	-- the client sends its camera's LookVector, which is always length 1.
-	-- Anything else (NaN, infinite, huge) is an exploit attempt.
-	if typeof(look) ~= "Vector3" then
-		return
-	end
-	local mag = look.Magnitude
-	if mag ~= mag or mag < 0.5 or mag > 1.5 then
+	if typeof(look) ~= "Vector3" or look.Magnitude ~= look.Magnitude or look.Magnitude < 0.1 then
 		return
 	end
 	local now = os.clock()
-	if now - (lastFlash[plr] or 0) < FLASH_SERVER_COOLDOWN then
+	if now - (lastFlash[plr] or 0) < 9.5 then -- the flash recharges for 10 s (a little slack for lag)
 		return
 	end
 	lastFlash[plr] = now
@@ -1073,28 +1165,25 @@ flashRemote.OnServerEvent:Connect(function(plr, look, chargeTime)
 	if not (m and head and m.model.Parent) or m.state == "Blinded" or m.state == "Grace" then
 		return
 	end
-	if now < m.immuneUntil then
-		return -- it has only just recovered from being blinded
-	end
 
 	local origin = head.Position
-	local toMonster = m.torso.Position - origin
-	local dist = toMonster.Magnitude
+	local toBrute = m.torso.Position - origin
+	local dist = toBrute.Magnitude
 	if dist > FLASH_RANGE or dist < 0.5 then
 		return
 	end
 
-	local angle = math.deg(math.acos(math.clamp(look.Unit:Dot(toMonster.Unit), -1, 1)))
+	local angle = math.deg(math.acos(math.clamp(look.Unit:Dot(toBrute.Unit), -1, 1)))
 	if angle > FLASH_CONE then
 		return
 	end
 
-	-- walls between the player and the monster block the light
+	-- walls between the player and the brute block the light
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = { char, m.model }
 	params.RespectCanCollide = true
-	if workspace:Raycast(origin, toMonster, params) then
+	if workspace:Raycast(origin, toBrute, params) then
 		return
 	end
 
@@ -1107,7 +1196,7 @@ end)
 
 --// CRAWLING UNDER LOW CEILINGS --------------------------------
 -- In the tight passages the ceiling is low, so it drops onto all fours and crawls.
--- (MonsterAnimation reads the "Crawl" attribute and poses it.)
+-- (BruteAnimation reads the "Crawl" attribute and poses it.)
 local STAND_HIP_HEIGHT = LEG_TOTAL - ROOT_HALF
 task.spawn(function()
 	local params = RaycastParams.new()
@@ -1115,7 +1204,7 @@ task.spawn(function()
 	params.RespectCanCollide = true
 	while true do
 		task.wait(0.15)
-		for _, model in ipairs(CollectionService:GetTagged("Monster")) do
+		for _, model in ipairs(CollectionService:GetTagged("Brute")) do
 			local root = model:FindFirstChild("HumanoidRootPart")
 			local hum = model:FindFirstChildOfClass("Humanoid")
 			if root and hum and model.Parent then
@@ -1155,20 +1244,7 @@ local function rollInterval()
 end
 
 local nextSpawnRoom = FIRST_SPAWN_ROOM -- the room that triggers the next appearance
-local cultistRoomUsed = not START_IN_CULTIST_ROOM
-
--- Inside the boarded-up Cultist room (the tomb generator marks it with "MonsterStart")
-local function cultistSpot()
-	local folder = workspace:FindFirstChild("TombRooms")
-	for _, room in ipairs(folder and folder:GetChildren() or {}) do
-		local spot = room:GetAttribute("MonsterStart")
-		if typeof(spot) == "Vector3" then
-			return spot
-		end
-	end
-	return nil
-end
-local respawnAt = nil -- set when the monster got lost and needs replacing
+local respawnAt = nil -- set when the brute got lost and needs replacing
 local nextSpawnCheck = 0
 local startTime = os.clock()
 local warnedRooms = false
@@ -1183,13 +1259,12 @@ task.spawn(function()
 		if not rooms then
 			if not warnedRooms and now - startTime > 15 then
 				warnedRooms = true
-				warn("[Monster] workspace.TombRooms was not found. Is the tomb generator a normal Script in ServerScriptService?")
+				warn("[Brute] workspace.TombRooms was not found. Is the tomb generator a normal Script in ServerScriptService?")
 			end
 		else
-			updateReadiness(rooms)
 			local furthest = furthestActiveRoom(rooms)
 
-			-- Keep an existing monster running
+			-- Keep an existing brute running
 			if M then
 				if not M.model.Parent then
 					M = nil
@@ -1200,7 +1275,7 @@ task.spawn(function()
 					local tooFar = nearestDist ~= math.huge and nearestDist > MAX_DISTANCE
 					if fell or tooFar then
 						dprint("it got lost, removing it. A new one will appear soon")
-						removeMonster()
+						removeBrute()
 						respawnAt = now + RESPAWN_DELAY
 					elseif M.state == "Grace" then
 						if now >= M.graceUntil then
@@ -1221,7 +1296,7 @@ task.spawn(function()
 				end
 			end
 
-			-- Decide whether a monster should appear
+			-- Decide whether a brute should appear
 			if furthest > 0 and now >= nextSpawnCheck then
 				local due = furthest >= nextSpawnRoom
 				local respawnDue = M == nil and respawnAt ~= nil and now >= respawnAt
@@ -1231,20 +1306,13 @@ task.spawn(function()
 					nextSpawnRoom = furthest + rollInterval()
 				elseif due or respawnDue then
 					nextSpawnCheck = now + 1
-					local spot, roomIdx
-					if not cultistRoomUsed then
-						cultistRoomUsed = true
-						spot, roomIdx = cultistSpot(), 1
-					end
-					if not spot then
-						spot, roomIdx = pickSpawnSpot(rooms, furthest)
-					end
+					local spot, roomIdx = pickSpawnSpot(rooms, furthest)
 					if spot then
 						if M then
-							dprint("replacing the old monster")
-							removeMonster()
+							dprint("replacing the old brute")
+							removeBrute()
 						end
-						spawnMonster(spot, roomIdx)
+						spawnBrute(spot, roomIdx)
 						nextSpawnRoom = furthest + rollInterval()
 						respawnAt = nil
 						dprint("next one is due in room", nextSpawnRoom)
@@ -1255,7 +1323,7 @@ task.spawn(function()
 				end
 			elseif furthest == 0 and WAIT_FOR_PLAYER_START and now - lastWaitMessage > 10 and now - startTime > 10 then
 				lastWaitMessage = now
-				dprint("waiting for a player to press Play on the menu (or start walking)")
+				dprint("waiting for every player to press Play:", ReplicatedStorage:GetAttribute("ReadyCount"), "/", ReplicatedStorage:GetAttribute("PlayerCount"))
 			end
 		end
 	end

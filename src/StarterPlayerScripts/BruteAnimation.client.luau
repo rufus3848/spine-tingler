@@ -1,13 +1,13 @@
 --[[
-	SPINETINGLER - Monster animation + camera effects
+	SPINETINGLER - Brute animation + camera effects
 	------------------------------------------------------------
 	SETUP:
 	Insert a LocalScript into StarterPlayer > StarterPlayerScripts and paste
 	this in. Replace the old contents completely.
 
-	This animates the monster's joints on each player's own screen, so it is
-	perfectly smooth. It reads the monster's "State", "FlashCount",
-	"AttackCount" and "BreakCount" attributes set by the MonsterAI script.
+	This animates the brute's joints on each player's own screen, so it is
+	perfectly smooth. It reads the brute's "State", "FlashCount",
+	"AttackCount" and "BreakCount" attributes set by the BruteAI script.
 
 	Poses:
 	- Idle:    uneven stance, slow breathing, jaw hanging open, head slowly
@@ -22,23 +22,24 @@
 	- Random twitches: head snaps, finger flicks, jaw snaps, eye flickers.
 
 	CAMERA:
-	Whenever the monster is in your view the camera slowly pulls and zooms
+	Whenever the brute is in your view the camera slowly pulls and zooms
 	towards its face, with a creeping tremble and a heartbeat. It is strongest
 	when it stares at you, is close, or is in the middle of your screen.
 ]]
 
 local RunService = game:GetService("RunService")
 if not RunService:IsClient() then
-	warn("[MonsterAnimator] This must be a LocalScript in StarterPlayerScripts.")
+	warn("[BruteAnimator] This must be a LocalScript in StarterPlayerScripts.")
 	return
 end
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 --// CONFIG ------------------------------------------------------
-local TAG = "Monster"
+local TAG = "Brute"
 local STRIDE = 10 -- studs travelled per full stride cycle
 local CRAWL_STRIDE = 6 -- studs per full cycle when crawling (quick, scuttling steps)
 local STOP_MOTION = true -- standing / staring it moves in jerky snaps instead of smoothly
@@ -71,7 +72,15 @@ local TWO_PI = math.pi * 2
 local player = Players.LocalPlayer
 local rng = Random.new()
 
-local monsters = {}
+local brutes = {}
+
+local ATTACK_WINDUP = 0.34 -- must match BruteAI: the blow lands this long after the swing starts
+local ATTACK_TIME = 0.9 -- whole swing including the follow-through and recovery
+
+local function smooth(a, b, x)
+	local k = math.clamp((x - a) / (b - a), 0, 1)
+	return k * k * (3 - 2 * k)
+end
 
 local function damp(current, target, rate, dt)
 	return current + (target - current) * (1 - math.exp(-rate * dt))
@@ -99,8 +108,8 @@ local BASE_JOINTS = {
 	"RMiniShoulder", "RMiniElbow", "LMiniShoulder", "LMiniElbow",
 }
 
--- The realistic mesh creature (ServerStorage.MonsterRig) has the standard R15
--- joints (AnimationConstraints) instead of the block monster's joints.
+-- The realistic mesh creature (ServerStorage.BruteRig) has the standard R15
+-- joints (AnimationConstraints) instead of the block brute's joints.
 -- Each of its joints is driven by one or more of the poses' joints, scaled.
 local MESH_RIG_JOINTS = {
 	Root = { { "RootJoint", 1 } },
@@ -134,12 +143,12 @@ local function lerpScalars(a, b, k)
 	return out
 end
 
---// REGISTER MONSTERS -------------------------------------------
+--// REGISTER BRUTES -------------------------------------------
 local function register(model)
-	if monsters[model] ~= nil then
+	if brutes[model] ~= nil then
 		return
 	end
-	monsters[model] = false -- reserve while we wait for the model to arrive
+	brutes[model] = false -- reserve while we wait for the model to arrive
 
 	task.spawn(function()
 		local root = model:WaitForChild("HumanoidRootPart", 10)
@@ -168,7 +177,7 @@ local function register(model)
 				task.wait(0.1)
 			end
 			if not root or not rigJoints.Root then
-				monsters[model] = nil
+				brutes[model] = nil
 				return
 			end
 			-- every pose joint gets computed even though the rig has none of them
@@ -197,7 +206,7 @@ local function register(model)
 			task.wait(0.1)
 		end
 		if not rigJoints and (not root or not joints.RHip or not joints.HeadJoint) then
-			monsters[model] = nil
+			brutes[model] = nil
 			return
 		end
 
@@ -245,7 +254,7 @@ local function register(model)
 				table.insert(extraEyes, { part = d, pupil = pupil, next = rng:NextNumber(0.5, 3), closed = false })
 			end
 		end
-		local heart = model:FindFirstChild("MonsterHeart", true)
+		local heart = model:FindFirstChild("BruteHeart", true)
 
 		-- eyes (one entry per side): iris/pupil/lid joints found by name
 		local eyes = {}
@@ -276,7 +285,7 @@ local function register(model)
 			root = root,
 			joints = joints,
 			names = names,
-			head = model:FindFirstChild("MonsterSkull") or model:FindFirstChild("Head"),
+			head = model:FindFirstChild("BruteSkull") or model:FindFirstChild("Head"),
 			rigJoints = rigJoints,
 			fingerBones = fingerBones,
 			thigh = thigh,
@@ -320,7 +329,7 @@ local function register(model)
 			-- camera effect bookkeeping
 			vis = false, visDist = 0, visAngle = 0, nextVis = 0,
 		}
-		monsters[model] = m
+		brutes[model] = m
 
 		model:GetAttributeChangedSignal("FlashCount"):Connect(function()
 			if (model:GetAttribute("FlashCount") or 0) > 0 then
@@ -367,20 +376,24 @@ end
 
 -- Hunched, swaying, head hanging to one side at a broken angle
 local function idlePose(t)
-	local br = math.sin(t * 1.1)
+	-- ragged, wet breathing: sharp heaves instead of a smooth sine
+	local br = math.abs(math.sin(t * 1.7)) ^ 3
 	local p = merge({
-		RootJoint = J(0, 0, 0, br * 0.03),
-		Waist = J(-0.32 + br * 0.03, math.sin(t * 0.37) * 0.1, math.sin(t * 0.5) * 0.06),
-		Spine = J(-0.28 + br * 0.03, -math.sin(t * 0.37) * 0.06, 0.08),
-		Neck = J(0.5 + math.sin(t * 0.9) * 0.04, 0, 0),
-		HeadJoint = J(0.1, math.sin(t * 0.4) * 0.25, 0.55 + math.sin(t * 0.7) * 0.1),
-		RShoulder = J(0.12, 0, 0.18 + br * 0.02),
-		LShoulder = J(0.3 + math.sin(t * 0.6) * 0.06, 0, -0.12),
+		RootJoint = J(0, 0, 0, br * 0.05),
+		-- standing up to its full height, only the shoulders stooped
+		Waist = J(-0.12 - br * 0.1, math.sin(t * 0.37) * 0.1, math.sin(t * 0.5) * 0.06),
+		Spine = J(-0.2 - br * 0.08, -math.sin(t * 0.37) * 0.06, 0.08),
+		Neck = J(0.5 + br * 0.05, 0, 0),
+		-- head lolls over at a broken angle and slowly turns like an owl's
+		HeadJoint = J(0.1, math.sin(t * 0.21) * 0.55, 0.95 + math.sin(t * 0.23) * 0.25),
+		-- one arm dead and hanging, the other shoulder hunched up
+		RShoulder = J(0.05, 0, -0.04 + br * 0.03),
+		LShoulder = J(0.3 + math.sin(t * 0.6) * 0.06, 0, -0.32),
 		RElbow = J(0.25),
 		LElbow = J(0.5 + math.sin(t * 0.8) * 0.08),
 		RWrist = J(0.2 + math.sin(t * 1.6) * 0.08, 0, 0.1),
 		LWrist = J(0.35, 0, -0.15),
-	}, legs({ 0.5, 0.42 }, { -1.2, -1.1 }, { 0.9, 0.82 }))
+	}, legs({ 0.2, 0.16 }, { -0.45, -0.4 }, { 0.3, 0.28 }))
 	local s = { jaw = 0.35 + math.sin(t * 0.8) * 0.08, curl = 0.35, spread = 0.25, flow = 0, whip = 0.1, eyeW = 0, track = 0.6 }
 	return p, s
 end
@@ -393,17 +406,20 @@ local function runPose(t, ph)
 		Waist = J(-0.62, s * 0.25, c * 0.1),
 		Spine = J(-0.38, -s * 0.3, -c * 0.06),
 		Neck = J(0.95),
-		HeadJoint = J(math.sin(t * 19) * 0.06, math.sin(t * 13) * 0.12, 0.35 + math.sin(t * 7) * 0.12),
-		RShoulder = J(1.15 + s * 0.85, 0, 0.45 + math.abs(s) * 0.3),
-		LShoulder = J(1.15 - s * 0.85, 0, -0.45 - math.abs(s) * 0.3),
+		-- head flops loose with every stride
+		HeadJoint = J(math.sin(t * 19) * 0.06 + c * 0.15, math.sin(t * 13) * 0.12, 0.45 + s * 0.4),
+		-- arms flail out of time with the legs
+		RShoulder = J(1.15 + s * 0.85, 0, 0.45 + math.abs(s) * 0.3 + math.sin(ph * 2 + 1) * 0.35),
+		LShoulder = J(1.3 - s * 1.0, 0, -0.45 - math.abs(s) * 0.3 - math.sin(ph * 2) * 0.3),
 		RElbow = J(0.2 + math.max(0, -s) * 0.7),
 		LElbow = J(0.2 + math.max(0, s) * 0.7),
 		RWrist = J(-0.3, 0, 0.2),
 		LWrist = J(-0.3, 0, -0.2),
 	}, legs(
-		{ 0.55 + s * 0.95, 0.55 - s * 0.95 },
-		{ -1.25 - math.max(0, c) * 0.9, -1.25 - math.max(0, -c) * 0.9 },
-		{ 0.95 + math.max(0, c) * 0.45, 0.95 + math.max(0, -c) * 0.45 }
+		-- a limp: the left leg takes a shorter, stiffer stride
+		{ 0.55 + s * 0.95, 0.5 - s * 0.6 },
+		{ -1.25 - math.max(0, c) * 0.9, -1.0 - math.max(0, -c) * 0.5 },
+		{ 0.95 + math.max(0, c) * 0.45, 0.8 + math.max(0, -c) * 0.3 }
 	))
 	local sc = { jaw = 0.55 + math.abs(math.sin(t * 17)) * 0.35, curl = 0.2, spread = 1.1, flow = 1, whip = 0.7, eyeW = 0.2, track = 0.45 }
 	return p, sc
@@ -412,13 +428,13 @@ end
 -- Frozen in a crouch, head slowly tipping sideways, jaw unhinging, claws spread
 local function stancePose(t, stareTime)
 	local tremor = math.sin(t * 33) * 0.012
-	local tilt = math.min(1.25, stareTime * 0.45) -- the head keeps tipping the longer it stares
+	local tilt = math.min(1.7, stareTime * 0.6) -- the head keeps tipping the longer it stares, until it is almost sideways
 	local p = merge({
 		RootJoint = J(0, 0, 0, -0.45),
 		Waist = J(-0.35, math.sin(t * 0.5) * 0.03, 0),
 		Spine = J(-0.25, 0, 0.12),
 		Neck = J(0.55),
-		HeadJoint = J(0.15 + math.sin(t * 31) * 0.01, 0, 0.25 + tilt),
+		HeadJoint = J(0.15 + math.sin(t * 31) * 0.01, math.sin(stareTime * 0.7) * 0.3, 0.25 + tilt),
 		RShoulder = J(0.55, 0, 0.75 + tremor),
 		LShoulder = J(0.55, 0, -0.75 - tremor),
 		RElbow = J(0.75),
@@ -574,9 +590,12 @@ local function animate(m, dt)
 			ls = sw
 		end
 	end
-	local swing = 0
-	if m.attackT < 0.4 then
-		swing = math.sin(m.attackT / 0.4 * math.pi)
+	-- attack: rear back (w), then the blow (s) that lands at ATTACK_WINDUP, then recover
+	local w, s = 0, 0
+	local at = m.attackT
+	if at < ATTACK_TIME then
+		w = smooth(0, ATTACK_WINDUP * 0.8, at) * (1 - smooth(ATTACK_WINDUP * 0.8, ATTACK_WINDUP + 0.03, at))
+		s = smooth(ATTACK_WINDUP - 0.09, ATTACK_WINDUP, at) * (1 - smooth(ATTACK_WINDUP + 0.14, ATTACK_TIME, at))
 	end
 
 	-- build and blend the poses
@@ -617,35 +636,100 @@ local function animate(m, dt)
 		sc.jaw += 0.4 * fl
 	end
 
-	-- attack: a lunge with both claws (additive)
-	if swing > 0 then
-		pose.RShoulder[1] += 2.2 * swing
-		pose.LShoulder[1] += 1.6 * swing
-		pose.RElbow[1] += -0.3 * swing
-		pose.Waist[1] += -0.35 * swing
-		pose.Waist[2] += -0.4 * swing
-		pose.HeadJoint[1] += 0.3 * swing
-		sc.jaw += 0.6 * swing
+	-- attack (additive), three kinds picked by BruteAI's "AttackKind"
+	if w > 0.001 or s > 0.001 then
+		local kind = model:GetAttribute("AttackKind") or 1
+		if kind == 1 then
+			-- right arm hauled up behind its head, body coiled back... then brought down like an axe
+			pose.RShoulder[1] += 3.0 * w + 1.1 * s
+			pose.RShoulder[3] += 0.45 * w
+			pose.RElbow[1] += 1.9 * w - 0.15 * s
+			pose.RWrist[1] += -0.6 * w + 0.55 * s
+			pose.LShoulder[1] += 0.6 * w + 0.35 * s
+			pose.LShoulder[3] += -0.35 * w
+			pose.Waist[1] += 0.45 * w - 0.85 * s
+			pose.Waist[2] += 0.55 * w - 0.45 * s
+			pose.Spine[1] += 0.2 * w - 0.45 * s
+			pose.HeadJoint[1] += -0.3 * w + 0.45 * s
+			pose.RootJoint[4] += -0.45 * s
+		elseif kind == 2 then
+			-- left arm wound across its chest, then a backhand that rips outwards, whole torso unwinding
+			pose.LShoulder[1] += 1.3 * w + 1.45 * s
+			pose.LShoulder[3] += 1.05 * w - 1.45 * s
+			pose.LElbow[1] += 1.6 * w + 0.15 * s
+			pose.LWrist[1] += 0.5 * w - 0.4 * s
+			pose.RShoulder[3] += 0.4 * s
+			pose.Waist[2] += 0.85 * w - 0.95 * s
+			pose.Spine[2] += 0.4 * w - 0.5 * s
+			pose.Waist[1] += 0.1 * w - 0.25 * s
+			pose.HeadJoint[2] += -0.45 * w + 0.55 * s
+			pose.HeadJoint[3] += 0.3 * s
+		else
+			-- both arms thrown up high, then slammed down together, its whole weight behind it
+			for _, side in ipairs({ "R", "L" }) do
+				local out = side == "R" and 1 or -1
+				pose[side .. "Shoulder"][1] += 3.1 * w + 1.0 * s
+				pose[side .. "Shoulder"][3] += 0.3 * out * w
+				pose[side .. "Elbow"][1] += 1.5 * w - 0.1 * s
+				pose[side .. "Wrist"][1] += -0.5 * w + 0.5 * s
+			end
+			pose.Waist[1] += 0.6 * w - 1.05 * s
+			pose.Spine[1] += 0.25 * w - 0.5 * s
+			pose.HeadJoint[1] += -0.4 * w + 0.6 * s
+			pose.RootJoint[4] += 0.25 * w - 0.8 * s
+		end
+		-- claws splay as it winds up and clench as they hit; jaw gapes into the blow
+		sc.spread += 0.8 * w
+		sc.curl += 0.7 * s
+		sc.jaw += 0.3 * w + 1.0 * s
+	end
+
+	-- death-screen punch (HorrorDeathScreen sets "ScarePunch": 1 = wind up, 2 = strike)
+	local punch = model:GetAttribute("ScarePunch") or 0
+	m.punchW = damp(m.punchW or 0, punch == 1 and 1 or 0, 12, dt)
+	m.punchS = damp(m.punchS or 0, punch == 2 and 1 or 0, 32, dt)
+	if m.punchW > 0.01 or m.punchS > 0.01 then
+		local w, s = m.punchW, m.punchS
+		pose.RShoulder[1] += -1.1 * w + 1.75 * s -- drawn back, then thrown straight at you
+		pose.RShoulder[3] += 1.0 * w - 0.45 * s
+		pose.RElbow[1] += 2.1 * w - 0.4 * s
+		pose.Waist[2] += 0.8 * w - 0.9 * s -- whole body twists into it
+		pose.Waist[1] += 0.15 * w - 0.45 * s
+		pose.Spine[2] += 0.4 * w - 0.5 * s
+		pose.HeadJoint[1] += -0.2 * w + 0.25 * s
+		pose.HeadJoint[3] += 0.4 * w
+		sc.jaw += 0.5 * s
 	end
 
 	-- random twitches: a head snapping round at a broken angle, a full-body shudder,
 	-- finger flicks, jaw snaps
 	m.nextTw -= dt
 	if m.nextTw <= 0 and bl < 0.3 and js < 0.3 then
-		local kind = rng:NextInteger(1, 5)
+		local kind = rng:NextInteger(1, 6)
 		if kind <= 2 then
 			m.tw = 1
-			m.twYaw = (rng:NextInteger(0, 1) == 0 and -1 or 1) * rng:NextNumber(0.4, 0.9)
-			m.twPitch = rng:NextNumber(-0.25, 0.3)
-			m.twRoll = (rng:NextInteger(0, 1) == 0 and -1 or 1) * rng:NextNumber(0.3, 1.3)
+			m.twYaw = (rng:NextInteger(0, 1) == 0 and -1 or 1) * rng:NextNumber(0.5, 1.1)
+			m.twPitch = rng:NextNumber(-0.3, 0.4)
+			m.twRoll = (rng:NextInteger(0, 1) == 0 and -1 or 1) * rng:NextNumber(0.6, 1.8)
 		elseif kind == 3 then
 			m.ff = 1
 		elseif kind == 4 then
 			m.jsnap = 1
-		else
+		elseif kind == 5 then
 			m.shudder = 1
+		else
+			-- an arm jerks up on its own, like something pulled the string
+			m.spasm = 1
+			m.spasmSide = rng:NextInteger(0, 1) == 0 and "R" or "L"
 		end
-		m.nextTw = rng:NextNumber(0.5, st > 0.5 and 1.4 or 2.8)
+		m.nextTw = rng:NextNumber(0.35, st > 0.5 and 1.0 or 2.2)
+	end
+	m.spasm = damp(m.spasm or 0, 0, 5, dt)
+	if m.spasm > 0.02 then
+		local side = m.spasmSide or "R"
+		pose[side .. "Shoulder"][1] += 1.6 * m.spasm
+		pose[side .. "Shoulder"][3] += (side == "R" and 0.5 or -0.5) * m.spasm
+		pose[side .. "Elbow"][1] += 1.2 * m.spasm
 	end
 	m.tw = damp(m.tw, 0, 3.5, dt)
 	m.ff = damp(m.ff, 0, 6, dt)
@@ -724,7 +808,7 @@ local function animate(m, dt)
 		m.holdT -= dt
 		if m.holdT <= 0 or not m.held then
 			m.held = copyPose(pose)
-			m.holdT = rng:NextNumber(0.05, st > 0.5 and 0.22 or 0.14)
+			m.holdT = rng:NextNumber(0.05, st > 0.5 and 0.32 or 0.16)
 		end
 		pose = m.held
 		smoothing = 55
@@ -902,7 +986,7 @@ end
 
 --// CAMERA EFFECT -----------------------------------------------
 local fx = Instance.new("ColorCorrectionEffect")
-fx.Name = "MonsterStareFx"
+fx.Name = "BruteStareFx"
 fx.Enabled = false
 fx.Parent = Lighting
 
@@ -914,8 +998,8 @@ local visParams = RaycastParams.new()
 visParams.FilterType = Enum.RaycastFilterType.Exclude
 visParams.RespectCanCollide = true
 
--- Strength 0..1 of the effect for one monster, or 0 if it can't be seen
-local function monsterStrength(m, cam, now)
+-- Strength 0..1 of the effect for one brute, or 0 if it can't be seen
+local function bruteStrength(m, cam, now)
 	if not (m.head and m.head.Parent) then
 		return 0
 	end
@@ -969,9 +1053,9 @@ end
 
 -- Runs just BEFORE the camera: take off last frame's pull so it can't build up
 pcall(function()
-	RunService:UnbindFromRenderStep("MonsterStarePre")
+	RunService:UnbindFromRenderStep("BruteStarePre")
 end)
-RunService:BindToRenderStep("MonsterStarePre", Enum.RenderPriority.Camera.Value - 2, function()
+RunService:BindToRenderStep("BruteStarePre", Enum.RenderPriority.Camera.Value - 2, function()
 	if deltaApplied then
 		deltaApplied = false
 		local cam = workspace.CurrentCamera
@@ -981,9 +1065,9 @@ end)
 
 -- Runs AFTER the camera and the sprint effects
 pcall(function()
-	RunService:UnbindFromRenderStep("MonsterStare")
+	RunService:UnbindFromRenderStep("BruteStare")
 end)
-RunService:BindToRenderStep("MonsterStare", Enum.RenderPriority.Camera.Value + 3, function(dt)
+RunService:BindToRenderStep("BruteStare", Enum.RenderPriority.Camera.Value + 3, function(dt)
 	dt = math.min(dt, 0.05)
 	local cam = workspace.CurrentCamera
 	local menuOpen = player:FindFirstChildOfClass("PlayerGui") and player.PlayerGui:FindFirstChild("SpinetinglerMenu") ~= nil
@@ -994,9 +1078,9 @@ RunService:BindToRenderStep("MonsterStare", Enum.RenderPriority.Camera.Value + 3
 
 	local now = os.clock()
 	local best, bestStrength = nil, 0
-	for _, m in pairs(monsters) do
+	for _, m in pairs(brutes) do
 		if m and m.model.Parent then
-			local s = monsterStrength(m, cam, now)
+			local s = bruteStrength(m, cam, now)
 			if s > bestStrength then
 				best, bestStrength = m, s
 			end
@@ -1043,13 +1127,104 @@ end)
 --// MAIN LOOP ---------------------------------------------------
 RunService.RenderStepped:Connect(function(dt)
 	dt = math.min(dt, 0.05)
-	for model, m in pairs(monsters) do
+	for model, m in pairs(brutes) do
 		if m then
 			if model.Parent then
 				animate(m, dt)
 			else
-				monsters[model] = nil
+				brutes[model] = nil
 			end
 		end
 	end
 end)
+--// GETTING HIT ---------------------------------------------------
+-- BruteAI fires "BruteHit" when a blow lands on you: the view is knocked the
+-- way the blow went, the screen flashes red and blurs, you hear the impact,
+-- and you are thrown back.
+local hitRemote = ReplicatedStorage:WaitForChild("BruteHit", 30)
+if hitRemote then
+	local TweenService = game:GetService("TweenService")
+	local hitGui = Instance.new("ScreenGui")
+	hitGui.Name = "BruteHitFx"
+	hitGui.IgnoreGuiInset = true
+	hitGui.ResetOnSpawn = false
+	hitGui.DisplayOrder = 850
+	hitGui.Parent = player:WaitForChild("PlayerGui")
+	local red = Instance.new("Frame")
+	red.Size = UDim2.fromScale(1, 1)
+	red.BorderSizePixel = 0
+	red.BackgroundColor3 = Color3.fromRGB(150, 0, 0)
+	red.BackgroundTransparency = 1
+	red.Parent = hitGui
+	local blur = Instance.new("BlurEffect")
+	blur.Name = "BruteHitBlur"
+	blur.Size = 0
+	blur.Parent = Lighting
+
+	local kick = { pitch = 0, yaw = 0, roll = 0, t = 9 }
+	local applied = CFrame.new()
+	-- the knock is removed before the camera updates and put back after, so it never builds up
+	pcall(function()
+		RunService:UnbindFromRenderStep("BruteHitPre")
+		RunService:UnbindFromRenderStep("BruteHitPost")
+	end)
+	RunService:BindToRenderStep("BruteHitPre", Enum.RenderPriority.Camera.Value - 3, function()
+		local cam = workspace.CurrentCamera
+		cam.CFrame = cam.CFrame * applied:Inverse()
+		applied = CFrame.new()
+	end)
+	RunService:BindToRenderStep("BruteHitPost", Enum.RenderPriority.Camera.Value + 3, function(dt)
+		kick.t += dt
+		if kick.t > 1.2 then
+			return
+		end
+		-- a hard snap, then a wobbling, damped return
+		local e = kick.t
+		local env = math.exp(-e * 5.5)
+		local snap = math.min(1, e / 0.04)
+		local wob = math.cos(e * 22) * env
+		local n = e * 30
+		local shake = 0.05 * math.exp(-e * 7)
+		applied = CFrame.Angles(
+			kick.pitch * snap * wob + math.noise(n, 1.1) * shake,
+			kick.yaw * snap * wob + math.noise(n, 4.4) * shake,
+			kick.roll * snap * wob + math.noise(n, 7.7) * shake
+		)
+		local cam = workspace.CurrentCamera
+		cam.CFrame = cam.CFrame * applied
+	end)
+
+	hitRemote.OnClientEvent:Connect(function(dir, kind, power)
+		local char = player.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local cam = workspace.CurrentCamera
+		if typeof(dir) ~= "Vector3" or not hrp then
+			return
+		end
+		-- the view is knocked the way the blow travelled
+		local side = cam.CFrame.RightVector:Dot(dir)
+		local back = cam.CFrame.LookVector:Dot(dir)
+		kick.t = 0
+		kick.yaw = -side * (kind == 2 and 0.55 or 0.3)
+		kick.roll = -side * 0.35 + (rng:NextNumber() - 0.5) * 0.2
+		kick.pitch = kind == 2 and 0.12 or (kind == 3 and -0.5 or (0.35 - back * 0.2))
+
+		-- thrown back (your client owns your character, so the shove is applied here)
+		local p = typeof(power) == "number" and math.clamp(power, 0, 80) or 50
+		hrp.AssemblyLinearVelocity = Vector3.new(dir.X, 0, dir.Z) * p + Vector3.new(0, kind == 3 and 10 or 22, 0)
+
+		-- red flash, blur, impact sounds
+		red.BackgroundTransparency = 0.35
+		TweenService:Create(red, TweenInfo.new(0.7, Enum.EasingStyle.Quad), { BackgroundTransparency = 1 }):Play()
+		blur.Size = kind == 3 and 26 or 18
+		TweenService:Create(blur, TweenInfo.new(0.55, Enum.EasingStyle.Quad), { Size = 0 }):Play()
+		local sfx = player:FindFirstChild("PlayerScripts") and player.PlayerScripts:FindFirstChild("SpinetinglerSFX")
+		local play = sfx and sfx:FindFirstChild("Play")
+		if play then
+			play:Fire("chop")
+			if kind == 3 then
+				play:Fire("crash")
+			end
+		end
+	end)
+end

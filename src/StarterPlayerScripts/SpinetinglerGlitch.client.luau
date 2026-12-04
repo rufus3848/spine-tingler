@@ -1,12 +1,12 @@
 --[[
-	SPINETINGLER - TV static when the monster is close
+	SPINETINGLER - TV static when the brute is close
 	------------------------------------------------------------
 	SETUP:
 	Insert a LocalScript into StarterPlayer > StarterPlayerScripts, name it
 	SpinetinglerGlitch, and paste this whole file in (replace the old one).
 
 	WHAT IT DOES:
-	Like an old analogue TV losing its signal. As the monster gets closer:
+	Like an old analogue TV losing its signal. As the brute gets closer:
 	- grainy black-and-white snow fades in and gets thicker,
 	- scanlines and a dark vignette creep in,
 	- a bright rolling bar drifts down the screen,
@@ -207,7 +207,7 @@ if STATIC_SOUND_ID ~= "" then
 end
 
 -- ---------------------------------------------------------------- logic
-local function monsterDistance()
+local function bruteDistance()
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -215,11 +215,11 @@ local function monsterDistance()
 		return nil
 	end
 	local best
-	for _, model in ipairs(CollectionService:GetTagged("Monster")) do
+	for _, model in ipairs(CollectionService:GetTagged("Brute")) do
 		if model.Parent then
 			local state = model:GetAttribute("State")
 			local counts = not REQUIRE_CHASE or state == "Chase" or state == "Stare" or state == "Break"
-			local p = model:FindFirstChild("MonsterSkull") or model:FindFirstChild("Head") or model.PrimaryPart
+			local p = model:FindFirstChild("BruteSkull") or model.PrimaryPart
 			if counts and p then
 				local d = (p.Position - hrp.Position).Magnitude
 				if not best or d < best then
@@ -250,7 +250,7 @@ end
 RunService.RenderStepped:Connect(function(dt)
 	dt = math.min(dt, 0.1)
 	local menuOpen = playerGui:FindFirstChild("SpinetinglerMenu") ~= nil
-	local d = (not menuOpen and not player:GetAttribute("Spectating")) and monsterDistance() or nil
+	local d = (not menuOpen and not player:GetAttribute("Spectating")) and bruteDistance() or nil
 
 	local target = 0
 	if d and d < START_DISTANCE then

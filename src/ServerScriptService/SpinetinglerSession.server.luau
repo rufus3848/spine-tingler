@@ -36,7 +36,7 @@ local MENU_PLACE_ID = 133133689833350 -- <-- paste the place id of your main men
 local ALL_DEAD_DELAY = 8 -- seconds after the last player dies before everyone is sent to the menu
 local RESPAWN_WHEN_NO_MENU = true -- Studio / no place id set: respawn everyone instead of teleporting
 local TELEPORT_RETRIES = 3
-local DEBUG = false
+local DEBUG = true
 --// END CONFIG --------------------------------------------------
 
 local function dprint(...)
@@ -51,6 +51,17 @@ Players.CharacterAutoLoads = false
 local returnRemote = Instance.new("RemoteEvent")
 returnRemote.Name = "ReturnToMenu"
 returnRemote.Parent = ReplicatedStorage
+
+-- Crouching: each player tells the server when they crouch, and it is copied onto
+-- their character so every other player can pose it (SpinetinglerSprint)
+local crouchRemote = Instance.new("RemoteEvent")
+crouchRemote.Name = "SetCrouch"
+crouchRemote.Parent = ReplicatedStorage
+crouchRemote.OnServerEvent:Connect(function(plr, crouching)
+	if typeof(crouching) == "boolean" and plr.Character then
+		plr.Character:SetAttribute("Crouching", crouching or nil)
+	end
+end)
 
 local dead = {} -- players whose character has died
 local leaving = {}

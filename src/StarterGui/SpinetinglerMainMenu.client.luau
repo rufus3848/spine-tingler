@@ -42,7 +42,7 @@ local MUSIC_ID = "rbxassetid://9038335294"
 
 -- Runs when the player presses Play (after the fade to black).
 local function onGameStart()
-	-- Tells the server the game has started (the monster's timers wait for this)
+	-- Tells the server the game has started (the brute's timers wait for this)
 	task.spawn(function()
 		local remote = game:GetService("ReplicatedStorage"):WaitForChild("GameStarted", 10)
 		if remote then
@@ -624,6 +624,15 @@ playBtn.MouseButton1Click:Connect(function()
 	backdrop.Visible = false
 	runLoadingScreen()
 
+	-- Tell the server we're in, then wait (still frozen) until every player has pressed Play
+	onGameStart()
+	local RS = game:GetService("ReplicatedStorage")
+	while not RS:GetAttribute("GameRunning") do
+		loadStatus.Text = ("waiting for the others  %d / %d"):format(RS:GetAttribute("ReadyCount") or 0, RS:GetAttribute("PlayerCount") or 1)
+		task.wait(0.2)
+	end
+	loadStatus.Text = ""
+
 	-- Hand control back to the player
 	running = false
 	swayConn:Disconnect()
@@ -638,8 +647,6 @@ playBtn.MouseButton1Click:Connect(function()
 	if controls then
 		controls:Enable()
 	end
-
-	onGameStart()
 
 	fade.BackgroundTransparency = 1
 	tween(loading, 1.2, { GroupTransparency = 1 }).Completed:Wait()

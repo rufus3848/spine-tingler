@@ -1,21 +1,21 @@
 --[[
-	SPINETINGLER - Heartbeat while chased + sting when the monster stares
+	SPINETINGLER - Heartbeat while chased + sting when the brute stares
 	------------------------------------------------------------
 	SETUP:
 	Insert a LocalScript into StarterPlayer > StarterPlayerScripts, name it
-	SpinetinglerMonsterSounds, and paste this whole file in.
+	SpinetinglerBruteSounds, and paste this whole file in.
 
 	WHAT IT DOES:
-	- HEARTBEAT: starts when the monster is chasing you. It beats faster and
+	- HEARTBEAT: starts when the brute is chasing you. It beats faster and
 	  louder the closer it gets, and slows down and fades once you lose it.
 	- STARE SOUND: a low hit plus a shriek every time you get a clear line of sight
-	  to the monster (barricades don't block it; walls do).
+	  to the brute (barricades don't block it; walls do).
 
 	SOUNDS:
-	With the ids left empty it uses your footstep / scream sounds, slowed down
+	With the ids left empty it uses Roblox's built-in bass sound, slowed down
 	and layered, so it works straight away. For a much better result, upload
-	heartbeat.wav and stare_sting.wav at create.roblox.com > Creator Hub > Audio,
-	and paste YOUR ids below.
+	heartbeat.wav and stare_sting.wav (included with this script) at
+	create.roblox.com > Creator Hub > Audio, and paste YOUR ids below.
 	(Roblox only plays audio uploaded by you / your group, or Roblox's own.)
 ]]
 
@@ -32,7 +32,7 @@ local HEARTBEAT_ID = "rbxassetid://87137334865541"
 -- stare_sting.wav (about 3 s). Leave "" for the built-in fallback.
 local STARE_ID = "rbxassetid://134660032285228"
 
-local HEARTBEAT_RANGE = 160 -- the monster must be this close (studs) for you to hear your heart
+local HEARTBEAT_RANGE = 160 -- the brute must be this close (studs) for you to hear your heart
 local BPM_FAR = 80 -- beats per minute when it is far away
 local BPM_NEAR = 170 -- beats per minute when it is right behind you
 local VOLUME_FAR = 0.8
@@ -53,12 +53,6 @@ local BUILTIN_THUMP = "rbxassetid://84939363835764"
 local GROWL_ID = "rbxassetid://85438846694496"
 local DEBUG = false -- prints what happens to the Output window
 
-local function dprint(...)
-	if DEBUG then
-		warn("[MonsterSounds]", ...)
-	end
-end
-
 local function newSound(id, volume, speed)
 	local s = Instance.new("Sound")
 	s.SoundId = id
@@ -70,10 +64,10 @@ local function newSound(id, volume, speed)
 end
 
 -- ---------------------------------------------------------------- helpers
-local function monsterPos(model)
-	local head = model:FindFirstChild("MonsterSkull") or model:FindFirstChild("Head")
-	if head then
-		return head.Position
+local function brutePos(model)
+	local skull = model:FindFirstChild("BruteSkull")
+	if skull then
+		return skull.Position
 	end
 	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
 	return root and root.Position
@@ -92,7 +86,7 @@ end
 local beatLoud = newSound(HEARTBEAT_ID ~= "" and HEARTBEAT_ID or BUILTIN_THUMP, 1, HEARTBEAT_ID ~= "" and 1 or 0.3)
 local beatSoft = newSound(BUILTIN_THUMP, 0.7, 0.4) -- the "dub" of the built-in version
 
-local intensity = 0 -- 0 calm .. 1 monster on top of you
+local intensity = 0 -- 0 calm .. 1 brute on top of you
 local active = 0 -- fades 1 -> 0 after the chase ends
 local nextBeat = 0
 local lastBeatMsg = 0
@@ -103,9 +97,9 @@ local function chaseIntensity()
 		return nil
 	end
 	local best = nil
-	for _, model in ipairs(CollectionService:GetTagged("Monster")) do
+	for _, model in ipairs(CollectionService:GetTagged("Brute")) do
 		if model.Parent and model:GetAttribute("State") == "Chase" then
-			local p = monsterPos(model)
+			local p = brutePos(model)
 			if p then
 				local d = (p - root.Position).Magnitude
 				if d < HEARTBEAT_RANGE then
@@ -119,7 +113,7 @@ local function chaseIntensity()
 end
 
 local function playBeat(vol)
-	if DEBUG and os.clock() - lastBeatMsg > 3 then
+	if DEBUG and os.clock() - (lastBeatMsg or 0) > 3 then
 		lastBeatMsg = os.clock()
 		dprint("heartbeat, volume", math.floor(vol * 100) / 100)
 	end
@@ -185,12 +179,17 @@ for _, s in ipairs({ fallbackLow, fallbackMid, fallbackRise }) do
 end
 
 local lastStare = 0
+local function dprint(...)
+	if DEBUG then
+		warn("[BruteSounds]", ...)
+	end
+end
 
 local function playStare()
+	dprint("playing the stare sound")
 	if os.clock() - lastStare < STARE_COOLDOWN then
 		return
 	end
-	dprint("playing the stare sound")
 	lastStare = os.clock()
 	if stareMain then
 		stareMain.TimePosition = 0
@@ -221,7 +220,7 @@ local function playStare()
 	end
 end
 
--- Plays whenever you get a clear look at the monster. Barricades (planks) do NOT
+-- Plays whenever you get a clear look at the brute. Barricades (planks) do NOT
 -- block the view, but walls, doors and everything else do.
 local seen = false
 local lostAt = 0
@@ -238,7 +237,7 @@ end
 local function canSee(model)
 	local cam = workspace.CurrentCamera
 	local root = localRoot()
-	local target = model:FindFirstChild("MonsterSkull") or model:FindFirstChild("Head") or model.PrimaryPart
+	local target = model:FindFirstChild("BruteSkull") or model.PrimaryPart
 	if not cam or not root or not target then
 		return false
 	end
@@ -253,7 +252,7 @@ local function canSee(model)
 	end
 
 	local ignore = { player.Character, model }
-	for _, inst in ipairs(CollectionService:GetTagged("Monster")) do
+	for _, inst in ipairs(CollectionService:GetTagged("Brute")) do
 		table.insert(ignore, inst)
 	end
 	for _, inst in ipairs(barrierParts()) do
@@ -290,7 +289,7 @@ RunService.Heartbeat:Connect(function(dt)
 	accum = 0
 
 	local visible = false
-	for _, model in ipairs(CollectionService:GetTagged("Monster")) do
+	for _, model in ipairs(CollectionService:GetTagged("Brute")) do
 		if model.Parent and canSee(model) then
 			visible = true
 			break
@@ -322,7 +321,7 @@ task.spawn(function()
 		if s.IsLoaded then
 			dprint("loaded OK:", s.SoundId)
 		else
-			warn("[MonsterSounds] COULD NOT LOAD " .. s.SoundId .. " - use an id you uploaded yourself")
+			warn("[BruteSounds] COULD NOT LOAD " .. s.SoundId .. " - use an id you uploaded yourself")
 		end
 	end
 	dprint("ready")

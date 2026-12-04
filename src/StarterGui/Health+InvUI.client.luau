@@ -26,7 +26,7 @@ local FADE_IN_TIME = 0.2
 local FADE_OUT_TIME = 1
 local PAD = 6 -- room so the outlines aren't clipped by the fade group
 
-local DEBUG = false -- prints to Output every time something makes the HUD appear
+local DEBUG = true -- prints to Output every time something makes the HUD appear
 
 local COLORS = {
 	slot = Color3.fromRGB(14, 12, 12),

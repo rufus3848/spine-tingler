@@ -1,30 +1,33 @@
 --[[
 	SPINETINGLER - Custom footsteps (replaces ALL of Roblox's character sounds)
 	------------------------------------------------------------
-	NOTE: this file is named "SpingtinglerFootsteps" (misspelled) on purpose, to
-	match the script that already exists in the place. Rojo updates scripts by
-	name, so renaming it here would leave the old copy running as well.
-
 	SETUP:
 	1. Insert a LocalScript into StarterPlayer > StarterPlayerScripts.
-	2. Name it anything EXCEPT RbxCharacterSounds - a script with that exact
-	   name did not run at all in testing. This script removes Roblox's own
-	   walking / jumping sounds from every character itself.
+	2. Name it:  SpinetinglerFootsteps
+	   (Do NOT name it RbxCharacterSounds - a script with that exact name
+	   did not run at all in testing. This script removes Roblox's own
+	   walking / jumping sounds from every character itself.)
+	   If you already made one called RbxCharacterSounds, DELETE it.
 	3. Paste this whole file into it, replacing everything.
 	4. Put your footstep sound ids in FOOTSTEP_IDS below.
+	5. Press Play and look at the OUTPUT window. This script tells you exactly
+	   what happened to every sound:
+	      [Footsteps] ready: 2 of 2 footstep sound(s) loaded   <- all good
+	      [Footsteps] COULD NOT LOAD ...                        <- see below
 
 	IF YOU HEAR NOTHING, THE ID IS THE PROBLEM, NOT THE SCRIPT.
 	Roblox only lets an experience play audio that is (a) uploaded by you or
 	your group, or (b) public/free from Roblox. Audio found in the Toolbox that
 	belongs to someone else usually fails silently. The Output window will say
 	"COULD NOT LOAD" for it. Fix: upload the sound yourself on the Creator
-	Hub (Audio), then paste YOUR id.
+	Hub (Audio), then paste YOUR id. While nothing loads, a built-in Roblox step
+	sound is used so you can see the footstep system itself is working.
 
 	WHAT YOU GET:
 	- Footsteps are tied to how far you actually move, so walking is slower
 	  and sprinting is faster and louder, and they stop the moment you stop.
 	- Other players' footsteps are heard too (positional).
-	- Optional heavy, deep footsteps for the monster.
+	- Optional heavy, deep footsteps for the brute.
 	- Roblox's own sounds (Running, Jumping, Landing, ...) are removed from
 	  every character, and your death sound replaces the default one.
 ]]
@@ -61,12 +64,12 @@ local MAX_HEARING_DISTANCE = 70
 
 local OTHER_PLAYERS_FOOTSTEPS = true -- hear other players walking
 
--- Heavy footsteps for the monster
-local MONSTER_FOOTSTEPS = true
-local MONSTER_STEP_DISTANCE = 9
-local MONSTER_VOLUME = 2.6
-local MONSTER_PITCH = 0.62 -- below 1 = deeper
-local MONSTER_HEARING_DISTANCE = 140
+-- Heavy footsteps for the brute
+local BRUTE_FOOTSTEPS = true
+local BRUTE_STEP_DISTANCE = 9
+local BRUTE_VOLUME = 2.6
+local BRUTE_PITCH = 0.62 -- below 1 = deeper
+local BRUTE_HEARING_DISTANCE = 140
 
 -- If NONE of your ids can be loaded, play this built-in Roblox step instead
 local USE_FALLBACK_IF_FAILED = false -- (the built-in sound IS Roblox's normal footstep, so it is off to avoid confusion)
@@ -380,8 +383,8 @@ local function stepTracker(tr, dt)
 
 	-- how far apart the steps are, how loud they are
 	local stepDist, volume
-	if tr.kind == "monster" then
-		stepDist, volume = MONSTER_STEP_DISTANCE, MONSTER_VOLUME
+	if tr.kind == "brute" then
+		stepDist, volume = BRUTE_STEP_DISTANCE, BRUTE_VOLUME
 	else
 		local t = math.clamp((tr.speed - WALK_SPEED_REF) / (SPRINT_SPEED_REF - WALK_SPEED_REF), 0, 1)
 		stepDist = STEP_DISTANCE_WALK + (STEP_DISTANCE_SPRINT - STEP_DISTANCE_WALK) * t
@@ -440,8 +443,8 @@ local function addTracker(char, kind)
 			idle = 0,
 			pool = nil,
 			lastSound = nil,
-			pitch = kind == "monster" and MONSTER_PITCH or 1,
-			hearing = kind == "monster" and MONSTER_HEARING_DISTANCE or MAX_HEARING_DISTANCE,
+			pitch = kind == "brute" and BRUTE_PITCH or 1,
+			hearing = kind == "brute" and BRUTE_HEARING_DISTANCE or MAX_HEARING_DISTANCE,
 		}
 	end)
 end
@@ -483,12 +486,12 @@ for _, plr in ipairs(Players:GetPlayers()) do
 	hookPlayer(plr)
 end
 
-if MONSTER_FOOTSTEPS then
-	CollectionService:GetInstanceAddedSignal("Monster"):Connect(function(model)
-		addTracker(model, "monster")
+if BRUTE_FOOTSTEPS then
+	CollectionService:GetInstanceAddedSignal("Brute"):Connect(function(model)
+		addTracker(model, "brute")
 	end)
-	for _, model in ipairs(CollectionService:GetTagged("Monster")) do
-		addTracker(model, "monster")
+	for _, model in ipairs(CollectionService:GetTagged("Brute")) do
+		addTracker(model, "brute")
 	end
 end
 

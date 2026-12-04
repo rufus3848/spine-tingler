@@ -7,7 +7,7 @@
 	2. Paste this entire file into it.
 	3. Press Play. The flashlight is always on while you're alive.
 	   Press F to FLASH it: a blinding burst (with a sound) that recharges.
-	   3 flashes into the monster's face within 5 seconds blind it.
+	   3 flashes into the brute's face within 5 seconds blind it.
 	   The flash sound comes from SpinetinglerSFX (put your flash id there).
 
 	The beam follows exactly where the player is looking.
@@ -22,8 +22,9 @@ local START_ON = true -- the light is always on while alive
 local FLASH_CHARGE_TIME = 0.32 -- seconds of charge-up in your flash sound before the bang (measured: it hits at ~0.32 s, peaks at ~0.4 s).
 -- The light goes off exactly this long after pressing F. If the flash looks early,
 -- raise it; if it looks late, lower it.
-local FLASH_COOLDOWN = 1.1 -- seconds from one press until the next is allowed
-local FLASH_BRIGHTNESS = 40 -- beam brightness at the peak of the flash
+local FLASH_COOLDOWN = 10 -- seconds to recharge after a flash (one flash blinds the brute)
+local BEAM_RECOVER = 1.2 -- seconds for the normal beam to come back to full after a flash
+local FLASH_BRIGHTNESS = 60 -- beam brightness at the peak of the flash
 local FLASH_ANGLE = 95 -- the beam widens this much during the flash
 local FLASH_HOLD = 0.06 -- seconds at full power
 local FLASH_FADE = 0.35 -- seconds to fade back to normal
@@ -31,17 +32,29 @@ local FLASH_SCREEN = 0.5 -- how white the screen goes (0 = none, 1 = fully white
 local FLASH_ROOM_LIGHT = 7 -- a burst of light all around you, not only in the beam
 local RECHARGE_DIM = 0.45 -- right after a flash the beam drops to this fraction and recovers
 
-local BRIGHTNESS = 6 -- the wide beam (was 1.4)
+local BRIGHTNESS = 10 -- the main beam
 local RANGE = 60 -- how far the beam reaches (studs). 60 is the most Roblox allows for a light.
-local ANGLE = 60 -- cone width in degrees (max 180)
+local ANGLE = 48 -- cone width in degrees (max 180)
 
--- A second, tighter and brighter beam in the middle of the first one (a hot spot)
-local CORE_BRIGHTNESS = 8
-local CORE_ANGLE = 24
-local COLOR = Color3.fromRGB(255, 238, 205)
+-- A tight, very bright hot spot in the middle of the beam (like a real torch's reflector)
+local CORE_BRIGHTNESS = 18
+local CORE_ANGLE = 16
+-- A wide, dim halo around the beam (the spill light a real torch leaks)
+local SPILL_BRIGHTNESS = 1.4
+local SPILL_ANGLE = 120
+local COLOR = Color3.fromRGB(255, 246, 228) -- neutral white, slightly warm
 
--- In first person the camera sits inside the player's head; the beam part is
--- outside the character, so shadows are fine here.
+-- Light bouncing off whatever the beam hits, softly lighting the area around it
+-- (this is what makes it look real instead of a cut-out circle)
+local BOUNCE_BRIGHTNESS = 1.1
+local BOUNCE_RANGE = 16
+
+-- The torch is held in your right hand, below the camera, and aims at your crosshair.
+-- Because it isn't at your eyes, shadows stretch and move as you walk around things.
+local HAND_OFFSET = Vector3.new(0.75, -0.65, -0.4)
+local SWAY = 0.012 -- hand shake / walking sway (radians)
+local FLICKER = true -- every so often the bulb stutters for a moment
+
 local SHADOWS = true -- the beam casts real shadows
 
 -- Locks the camera to first person (only once the main menu is closed)
@@ -61,7 +74,7 @@ local RunService = game:GetService("RunService")
 
 local player = Players.LocalPlayer
 
--- Tells the server when the light is flashed (this is what blinds the monster)
+-- Tells the server when the light is switched on (this is what blinds the brute)
 local flashRemote
 task.spawn(function()
 	flashRemote = game:GetService("ReplicatedStorage"):WaitForChild("FlashlightFlash", 15)
@@ -107,10 +120,39 @@ core.Color = COLOR
 core.Shadows = false
 core.Enabled = START_ON
 core.Parent = part
--- the hot spot always follows the main beam's on/off state
+local spill = Instance.new("SpotLight")
+spill.Face = Enum.NormalId.Front
+spill.Angle = SPILL_ANGLE
+spill.Range = 30
+spill.Brightness = SPILL_BRIGHTNESS
+spill.Color = COLOR
+spill.Shadows = false
+spill.Enabled = START_ON
+spill.Parent = part
+
+-- the bounce light sits where the beam lands
+local bouncePart = part:Clone()
+bouncePart.Name = "FlashlightBounce"
+bouncePart.Parent = camera
+local bounce = Instance.new("PointLight")
+bounce.Range = BOUNCE_RANGE
+bounce.Brightness = 0
+bounce.Color = COLOR
+bounce.Shadows = false
+bounce.Parent = bouncePart
+
+-- everything else always follows the main beam's on/off state
 spot:GetPropertyChangedSignal("Enabled"):Connect(function()
 	core.Enabled = spot.Enabled
+	spill.Enabled = spot.Enabled
+	bounce.Enabled = spot.Enabled
 end)
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.RespectCanCollide = false
+local bounceAmt = 0 -- 0..1, how strongly the beam is landing on something close
+local swayT = 0
 
 local clickSound
 if CLICK_SOUND_ID ~= "" then
@@ -121,7 +163,7 @@ if CLICK_SOUND_ID ~= "" then
 end
 
 -- Keep the light on the camera, even if the camera object gets replaced
--- Runs after the camera, the sprint effects and the monster-stare zoom, so the beam follows the final view
+-- Runs after the camera, the sprint effects and the brute-stare zoom, so the beam follows the final view
 pcall(function()
 	RunService:UnbindFromRenderStep("SpinetinglerFlashlight")
 end)
@@ -130,14 +172,49 @@ RunService:BindToRenderStep("SpinetinglerFlashlight", Enum.RenderPriority.Camera
 	if part.Parent ~= cam then
 		part.Parent = cam
 	end
-	local target = cam.CFrame
+	if bouncePart.Parent ~= cam then
+		bouncePart.Parent = cam
+	end
+	dt = math.min(dt, 0.05)
+	local camCF = cam.CFrame
+	local char = player.Character
+	rayParams.FilterDescendantsInstances = char and { char, cam } or { cam }
+
+	-- aim from the hand at whatever is under the crosshair, so the beam centre stays on it
+	local aimHit = workspace:Raycast(camCF.Position, camCF.LookVector * 200, rayParams)
+	local aimPoint = aimHit and aimHit.Position or (camCF.Position + camCF.LookVector * 200)
+	local handPos = (camCF * CFrame.new(HAND_OFFSET)).Position
+	if (aimPoint - handPos).Magnitude < 2 then
+		aimPoint = handPos + camCF.LookVector * 2
+	end
+
+	-- the hand sways more while walking
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local speed = hrp and Vector3.new(hrp.AssemblyLinearVelocity.X, 0, hrp.AssemblyLinearVelocity.Z).Magnitude or 0
+	swayT += dt * (1 + speed * 0.35)
+	local s = SWAY * (1 + speed * 0.08)
+	local sway = CFrame.Angles(math.noise(swayT * 0.8, 1.7) * s, math.noise(swayT * 0.8, 9.2) * s, 0)
+	local target = CFrame.lookAt(handPos, aimPoint) * sway
+
 	if BEAM_LAG > 0 then
-		-- position follows the camera exactly, only the aim trails slightly
-		local alpha = 1 - math.exp(-BEAM_LAG * math.min(dt, 0.05))
+		-- position follows the hand exactly, only the aim trails slightly
+		local alpha = 1 - math.exp(-BEAM_LAG * dt)
 		part.CFrame = CFrame.new(target.Position) * part.CFrame.Rotation:Lerp(target.Rotation, alpha)
 	else
 		part.CFrame = target
 	end
+
+	-- bounce light: just in front of where the beam lands, brighter the closer the surface
+	local hit = workspace:Raycast(part.Position, part.CFrame.LookVector * RANGE, rayParams)
+	local want = 0
+	if hit then
+		local d = (hit.Position - part.Position).Magnitude
+		want = (1 - d / RANGE) ^ 1.5
+		bouncePart.Position = hit.Position + hit.Normal * 1.6
+		local c = hit.Instance:IsA("BasePart") and hit.Instance.Color or COLOR
+		bounce.Color = COLOR:Lerp(c, 0.45)
+	end
+	bounceAmt += (want - bounceAmt) * (1 - math.exp(-12 * dt))
 end)
 
 local function isAlive()
@@ -181,6 +258,9 @@ end
 local flashAmt, recharge, lastFlash = 0, 1, -99
 local lastPress = -99
 local charging = false
+local updateMeter -- (defined below, with the charge meter)
+local rng = Random.new()
+local flickerIn, flickerFor = rng:NextNumber(10, 25), 0
 RunService.RenderStepped:Connect(function(dt)
 	local since = os.clock() - lastFlash
 	if since < FLASH_HOLD then
@@ -188,14 +268,135 @@ RunService.RenderStepped:Connect(function(dt)
 	else
 		flashAmt = math.max(0, 1 - (since - FLASH_HOLD) / FLASH_FADE)
 	end
-	recharge = math.min(1, RECHARGE_DIM + (1 - RECHARGE_DIM) * math.clamp((since - FLASH_HOLD) / FLASH_COOLDOWN, 0, 1))
+	recharge = math.min(1, RECHARGE_DIM + (1 - RECHARGE_DIM) * math.clamp((since - FLASH_HOLD) / BEAM_RECOVER, 0, 1))
+	if updateMeter then
+		updateMeter(dt)
+	end
 	local k = flashAmt * flashAmt
+	-- an old bulb: now and then it stutters for a split second
+	if FLICKER then
+		flickerIn -= dt
+		if flickerIn <= 0 then
+			flickerFor = rng:NextNumber(0.15, 0.45)
+			flickerIn = rng:NextNumber(18, 45)
+		end
+		if flickerFor > 0 then
+			flickerFor -= dt
+			recharge *= rng:NextNumber() < 0.5 and rng:NextNumber(0.05, 0.35) or 1
+		end
+	end
 	spot.Brightness = BRIGHTNESS * recharge + (FLASH_BRIGHTNESS - BRIGHTNESS) * k
 	core.Brightness = CORE_BRIGHTNESS * recharge + (FLASH_BRIGHTNESS - CORE_BRIGHTNESS) * k
+	spill.Brightness = SPILL_BRIGHTNESS * recharge + 4 * k
+	bounce.Brightness = BOUNCE_BRIGHTNESS * bounceAmt * (recharge + 6 * k)
 	spot.Angle = ANGLE + (FLASH_ANGLE - ANGLE) * k
 	burst.Brightness = FLASH_ROOM_LIGHT * k
 	whiteout.BackgroundTransparency = 1 - FLASH_SCREEN * k
 end)
+
+--// FLASH CHARGE METER ------------------------------------------
+-- A small bar in the bottom-left corner: empties when you flash, refills over
+-- FLASH_COOLDOWN with a moving shine, and pops with a glow when it is ready again.
+local TweenService = game:GetService("TweenService")
+local meterGui = playerGui:FindFirstChild("FlashMeterGui") or Instance.new("ScreenGui")
+meterGui.Name = "FlashMeterGui"
+meterGui.IgnoreGuiInset = true
+meterGui.ResetOnSpawn = false
+meterGui.DisplayOrder = 8
+meterGui:ClearAllChildren()
+meterGui.Parent = playerGui
+
+local holder = Instance.new("Frame")
+holder.AnchorPoint = Vector2.new(0, 1)
+holder.Position = UDim2.new(0, 28, 1, -30)
+holder.Size = UDim2.fromOffset(160, 30)
+holder.BackgroundTransparency = 1
+holder.Parent = meterGui
+local pop = Instance.new("UIScale")
+pop.Parent = holder
+
+local label = Instance.new("TextLabel")
+label.Size = UDim2.new(1, 0, 0, 14)
+label.BackgroundTransparency = 1
+label.Font = Enum.Font.GothamBold
+label.TextSize = 12
+label.TextXAlignment = Enum.TextXAlignment.Left
+label.TextColor3 = Color3.fromRGB(225, 220, 205)
+label.Text = "FLASH  [F]"
+label.Parent = holder
+
+local back = Instance.new("Frame")
+back.Position = UDim2.fromOffset(0, 19)
+back.Size = UDim2.new(1, 0, 0, 7)
+back.BackgroundColor3 = Color3.new(0, 0, 0)
+back.BackgroundTransparency = 0.45
+back.BorderSizePixel = 0
+back.Parent = holder
+Instance.new("UICorner", back).CornerRadius = UDim.new(1, 0)
+
+local fill = Instance.new("Frame")
+fill.Size = UDim2.fromScale(1, 1)
+fill.BorderSizePixel = 0
+fill.BackgroundColor3 = Color3.fromRGB(255, 244, 214)
+fill.Parent = back
+Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+local shine = Instance.new("UIGradient")
+shine.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0),
+	NumberSequenceKeypoint.new(0.45, 0),
+	NumberSequenceKeypoint.new(0.5, -0.6), -- (brighter band)
+	NumberSequenceKeypoint.new(0.55, 0),
+	NumberSequenceKeypoint.new(1, 0),
+})
+shine.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(200, 200, 200)),
+	ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(200, 200, 200)),
+})
+shine.Parent = fill
+local glow = Instance.new("UIStroke")
+glow.Color = Color3.fromRGB(255, 236, 180)
+glow.Thickness = 2
+glow.Transparency = 1
+glow.Parent = back
+
+local wasReady = true
+local meterT = 0
+updateMeter = function(dt)
+	local menuOpen = playerGui:FindFirstChild("SpinetinglerMenu") ~= nil
+	holder.Visible = not menuOpen and isAlive()
+	meterT += dt
+	local charge = math.clamp((os.clock() - lastPress) / FLASH_COOLDOWN, 0, 1)
+	local ready = charge >= 1 and not charging
+	local eased = 1 - (1 - charge) ^ 2
+	fill.Size = UDim2.fromScale(charging and 0 or math.max(eased, 0.001), 1)
+	if ready then
+		-- full: soft breathing glow
+		fill.BackgroundColor3 = Color3.fromRGB(255, 244, 214)
+		glow.Transparency = 0.35 + 0.35 * (math.sin(meterT * 3) + 1) / 2
+		shine.Offset = Vector2.new(-1, 0)
+		label.TextTransparency = 0
+	else
+		-- charging: warm amber that whitens as it fills, with a shine sliding along it
+		fill.BackgroundColor3 = Color3.fromRGB(150, 95, 35):Lerp(Color3.fromRGB(255, 225, 160), charge)
+		glow.Transparency = 1
+		shine.Offset = Vector2.new(((meterT * 0.8) % 2) - 1, 0)
+		label.TextTransparency = 0.35
+	end
+	if ready and not wasReady then
+		-- recharged: pop, flash the outline, say so
+		label.Text = "FLASH READY"
+		pop.Scale = 1.25
+		TweenService:Create(pop, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+		glow.Transparency = 0
+		task.delay(1.2, function()
+			label.Text = "FLASH  [F]"
+		end)
+	elseif not ready and wasReady then
+		label.Text = "RECHARGING"
+	end
+	wasReady = ready
+end
 
 local function flash()
 	if charging or os.clock() - lastPress < FLASH_COOLDOWN then

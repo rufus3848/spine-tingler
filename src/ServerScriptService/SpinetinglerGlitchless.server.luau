@@ -17,9 +17,9 @@
 	    death            cause = "monster" / "other", and the room it happened in
 	    room_reached     each new tomb room a player enters (number + room type)
 	    syringe_used     a stamina syringe was injected
-	    monster_stare    the monster froze and stared at this player
-	    monster_chase    the monster started chasing this player
-	    monster_broke_plank  (server) the monster smashed a plank
+	    brute_stare    the brute froze and stared at this player
+	    brute_chase    the brute started chasing this player
+	    brute_broke_plank  (server) the brute smashed a plank
 	    all_players_dead     (server) the whole server died
 
 	Studio play tests are tagged as tester / dev, so they stay out of the real
@@ -39,7 +39,7 @@ Glitchless.init({
 	intake = "https://api.glitchless.gg",
 })
 
-local MONSTER_KILL_RANGE = 15 -- a death this close to the monster counts as the monster's
+local BRUTE_KILL_RANGE = 15 -- a death this close to the brute counts as the brute's
 
 local function roomTypeOf(index)
 	local folder = workspace:FindFirstChild("TombRooms")
@@ -47,10 +47,10 @@ local function roomTypeOf(index)
 	return room and room:GetAttribute("RoomType") or "unknown"
 end
 
-local function monsterNear(pos)
-	for _, model in ipairs(CollectionService:GetTagged("Monster")) do
-		local part = model:FindFirstChild("MonsterSkull") or model.PrimaryPart
-		if part and (part.Position - pos).Magnitude <= MONSTER_KILL_RANGE then
+local function bruteNear(pos)
+	for _, model in ipairs(CollectionService:GetTagged("Brute")) do
+		local part = model:FindFirstChild("BruteSkull") or model.PrimaryPart
+		if part and (part.Position - pos).Magnitude <= BRUTE_KILL_RANGE then
 			return true
 		end
 	end
@@ -67,7 +67,7 @@ local function onCharacter(plr, char)
 	hum.Died:Connect(function()
 		local room = plr:GetAttribute("TombRoom")
 		Glitchless.death(plr, {
-			cause = (hrp and monsterNear(hrp.Position)) and "monster" or "other",
+			cause = (hrp and bruteNear(hrp.Position)) and "monster" or "other",
 			room = room or 0,
 		})
 	end)
@@ -99,9 +99,9 @@ for _, plr in ipairs(Players:GetPlayers()) do
 	task.spawn(onPlayer, plr)
 end
 
--- ---------------------------------------------------------------- monster
+-- ---------------------------------------------------------------- brute
 local watched = {}
-local function watchMonster(model)
+local function watchBrute(model)
 	if watched[model] then
 		return
 	end
@@ -120,17 +120,13 @@ local function watchMonster(model)
 		end
 		last = state
 	end)
-	-- forget the monster once it is gone, so this table doesn't grow forever
-	model.Destroying:Connect(function()
-		watched[model] = nil
-	end)
 end
-for _, model in ipairs(CollectionService:GetTagged("Monster")) do
-	watchMonster(model)
+for _, model in ipairs(CollectionService:GetTagged("Brute")) do
+	watchBrute(model)
 end
-CollectionService:GetInstanceAddedSignal("Monster"):Connect(watchMonster)
+CollectionService:GetInstanceAddedSignal("Brute"):Connect(watchBrute)
 
--- the tomb generator makes this event; the monster fires it whenever it smashes a plank
+-- the tomb generator makes this event; the brute fires it whenever it smashes a plank
 task.spawn(function()
 	local plankEvent = ServerStorage:WaitForChild("PlankBreakSound", 30)
 	if plankEvent then

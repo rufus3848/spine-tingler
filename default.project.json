@@ -2,33 +2,63 @@
   "name": "SpineTingler",
   "tree": {
     "$className": "DataModel",
-
     "ReplicatedStorage": {
       "$className": "ReplicatedStorage",
+      "$properties": {
+        "SerializedOverrides": {
+          "BinaryString": ""
+        }
+      },
       "$ignoreUnknownInstances": true,
       "$path": "src/ReplicatedStorage"
     },
-
     "ServerScriptService": {
       "$className": "ServerScriptService",
+      "$properties": {
+        "SerializedOverrides": {
+          "BinaryString": ""
+        }
+      },
       "$ignoreUnknownInstances": true,
       "$path": "src/ServerScriptService"
     },
-
     "StarterGui": {
       "$className": "StarterGui",
+      "$properties": {
+        "InteractionMode": {
+          "Enum": 0
+        },
+        "SerializedOverrides": {
+          "BinaryString": ""
+        }
+      },
       "$ignoreUnknownInstances": true,
       "$path": "src/StarterGui"
     },
-
     "StarterPlayer": {
       "$className": "StarterPlayer",
-      "$ignoreUnknownInstances": true,
       "StarterPlayerScripts": {
         "$className": "StarterPlayerScripts",
+        "$properties": {
+          "SerializedOverrides": {
+            "BinaryString": ""
+          }
+        },
         "$ignoreUnknownInstances": true,
         "$path": "src/StarterPlayerScripts"
-      }
+      },
+      "$properties": {
+        "AvatarJointUpgrade": "Enabled",
+        "CameraMaxZoomDistance": 128.0,
+        "CharacterBreakJointsOnDeath": false,
+        "SerializedOverrides": {
+          "BinaryString": ""
+        },
+        "UseImprovedCharacterEvents": {
+          "Enum": 0
+        }
+      },
+      "$ignoreUnknownInstances": true
     }
   }
 }
