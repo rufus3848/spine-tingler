@@ -1694,7 +1694,8 @@ local function wallStructure(m, C, entrance, exit, noPanels, open, first)
 			if isDoor and arches then
 				framed = true
 				at = C + d * (HALF - 0.05) + up(DH + 1.9)
-				plaque = deco(m, "Plaque", Vector3.new(DW - 2.5, 3.8, 0.05), -- (narrow enough to clear the arch's curve) CFrame.lookAt(at, at - d), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1 })
+				-- (narrow enough to clear the arch's curve)
+				plaque = deco(m, "Plaque", Vector3.new(DW - 2.5, 3.8, 0.05), CFrame.lookAt(at, at - d), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1 })
 			else
 				framed = prop(m, "MemorialFrame", CFrame.lookAt(at, at + d), Vector3.new(7.4, 5.55, 0.8))
 			end
