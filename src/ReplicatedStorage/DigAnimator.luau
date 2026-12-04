@@ -41,6 +41,8 @@ Anim.ANIMATION_IDS = {
 	UndergroundCrawl = "",
 	EmergeSlow = "",
 	EmergeFast = "",
+	DigOut = "",
+	DigIn = "",
 	Idle = "",
 	Stare = "",
 	Sniff = "",
@@ -205,6 +207,89 @@ C.EmergeFast = {
 		{ 0.9, { rise = 1, spine = 0.15, sL = 0.5, sR = 0.5, eL = 0.2, eR = 0.2, cL = 0.6, cR = 0.6 } },
 	},
 	look = 0.6, breath = 0.02, twitch = 0.3,
+}
+
+-- DigAI's burst: the claws punch up through the floor, slam down either side of the hole and
+-- tear it open, the head heaves up gaping, it hauls itself out, and its head snaps round to you
+C.DigOut = {
+	length = 1.7,
+	keys = {
+		{ 0.0, { rise = 0, spine = 0.9, sL = 3.0, sR = 3.0, eL = -0.1, eR = -0.1, cL = 1.2, cR = 1.2, neck1P = -0.6, lookW = 0 } },
+		{ 0.16, { rise = 0.14, spine = 0.9, sL = 3.1, sR = 2.9, eL = -0.2, eR = -0.15, wL = -0.5, wR = -0.5, cL = -0.5, cR = -0.5, neck1P = -0.6, lookW = 0 }, "snap" },
+		{ 0.38, { rise = 0.34, spine = 1.0, sL = 2.3, sR = 2.4, oL = 0.45, oR = 0.45, eL = 0.8, eR = 0.75, wL = 0.6, wR = 0.6, cL = 1.4, cR = 1.4, neck1P = -0.6, lookW = 0 }, "snap" },
+		{ 0.68, { rise = 0.5, spine = 1.05, sL = 1.2, sR = 1.3, oL = 0.4, oR = 0.4, eL = 1.0, eR = 1.0, wL = 0.7, wR = 0.7, cL = 1.4, cR = 1.4, neck1P = -0.2, jaw = 0.6, lookW = 0 }, "out" },
+		{ 0.9, { rise = 0.74, spine = 0.6, sL = 1.0, sR = 1.1, oL = 0.2, oR = 0.2, eL = 0.6, eR = 0.6, cL = 1.3, cR = 1.3, neck1P = 0.65, neck2P = 0.45, jaw = 1.0, roll = 0.15, lookW = 0 }, "out" },
+		{ 1.2, { rise = 0.97, spine = 0.5, twist = -0.2, sL = 0.7, sR = 0.8, eL = 0.3, eR = 0.3, cL = 1.1, cR = 1.1, hL = 0.6, kL = 0.9, jaw = 0.6, lookW = 0 } },
+		{ 1.45, { rise = 1, spine = 0.45, neck1P = -0.1, jaw = 0.15, sL = 0.5, sR = 0.55, eL = 0.2, eR = 0.2, cL = 0.9, cR = 0.9, lookW = 0 } },
+		-- dead still... then the head snaps round onto you
+		{ 1.55, { rise = 1, spine = 0.45, neck1P = -0.1, jaw = 0.15, sL = 0.5, sR = 0.55, eL = 0.2, eR = 0.2, cL = 0.9, cR = 0.9, lookW = 1 }, "snap" },
+		{ 1.7, { rise = 1, spine = 0.45, neck1P = -0.1, jaw = 0.1, sL = 0.5, sR = 0.55, eL = 0.2, eR = 0.2, cL = 0.9, cR = 0.9, lookW = 1 } },
+	},
+	cycle = function(t, p)
+		-- the claws quiver with the strain while it hauls itself out
+		local strain = math.clamp((t - 0.38) / 0.1, 0, 1) * math.clamp((1.2 - t) / 0.2, 0, 1)
+		p.cL += strain * 0.18 * math.sin(t * 53)
+		p.cR += strain * 0.18 * math.sin(t * 47 + 1)
+		p.drop += strain * 0.01 * math.sin(t * 38)
+	end,
+	look = 1, breath = 0, twitch = 0.25,
+}
+
+-- DigAI's burrow: it drops onto all fours and tears down into the floor head first, the huge
+-- forearms raking the dirt out from under it in turn (reach, claws open... then a fast, heavy
+-- pull back under the body), its whole body lurching with each stroke, sinking deeper each
+-- time, until only the hind legs are left kicking, and then nothing.
+Anim.DIG_STROKE = 0.46 -- seconds per stroke of each forearm while it digs down (smaller = more frantic)
+C.DigIn = {
+	length = 3.6,
+	keys = {
+		{ 0.0, { rise = 1, spine = 0.45, jaw = 0.15, sL = 0.5, sR = 0.55, eL = 0.2, eR = 0.2, cL = 0.9, cR = 0.9 } },
+		-- slams down onto all fours, mouth open, arms flung forward
+		{ 0.3, { rise = 1, spine = 1.15, waist = 0.3, drop = -0.04, neck1P = -0.2, neck2P = 0.15, jaw = 0.7, hL = 0.8, kL = 1.0, hR = 0.8, kR = 1.0, sL = 2.6, sR = 2.4, eL = 0.1, eR = 0.1, cL = -0.3, cR = -0.3 }, "out" },
+		-- digging: its head goes in first, then the shoulders, then the back
+		{ 0.9, { rise = 1, spine = 1.3, waist = 0.3, drop = -0.05, neck1P = -0.5, jaw = 0.5, hL = 0.9, kL = 1.15, hR = 0.9, kR = 1.15, fwd = 0.05, sL = 2, sR = 2, cL = 1, cR = 1 } },
+		{ 1.8, { rise = 0.9, spine = 1.45, waist = 0.35, drop = -0.08, neck1P = -0.7, jaw = 0.4, hL = 0.9, kL = 1.2, hR = 0.9, kR = 1.2, fwd = 0.15, sL = 2, sR = 2, cL = 1, cR = 1 } },
+		-- only the haunches left, the legs straightening as they shove it down
+		{ 2.7, { rise = 0.58, spine = 1.5, waist = 0.4, drop = -0.1, neck1P = -0.8, hL = 0.5, kL = 0.6, hR = 0.5, kR = 0.6, fwd = 0.25, sL = 2, sR = 2, cL = 1, cR = 1 } },
+		{ 3.6, { rise = -0.08, spine = 1.5, waist = 0.4, drop = -0.1, neck1P = -0.8, hL = 0.2, kL = 0.3, hR = 0.2, kR = 0.3, fwd = 0.3, sL = 2, sR = 2, cL = 1, cR = 1 }, "in" },
+	},
+	cycle = function(t, p)
+		local w = math.clamp((t - 0.3) / 0.25, 0, 1) * math.clamp((3.45 - t) / 0.4, 0, 1)
+		if w > 0 then
+			for side, offset in pairs({ L = 0, R = 0.5 }) do
+				local u = ((t - 0.3) / Anim.DIG_STROKE + offset) % 1
+				local s, e, wr, c, bang
+				if u < 0.6 then
+					-- the reach: the arm swings forward out of the dirt, claws opening
+					local k = smooth(u / 0.6)
+					s, e, wr, c, bang = 0.9 + 1.9 * k, 1.0 - 0.9 * k, 0.6 - 1.1 * k, 1.3 - 1.7 * k, 0
+				else
+					-- the stroke: claws hook in and rake down and back under the body, fast
+					local k = (u - 0.6) / 0.4
+					local f = 1 - (1 - k) ^ 2
+					s, e, wr, c, bang = 2.8 - 1.9 * f, 0.1 + 0.9 * f, -0.5 + 1.1 * f, -0.4 + 1.7 * f, math.sin(k * math.pi)
+				end
+				p["s" .. side] += (s - p["s" .. side]) * w
+				p["e" .. side] += (e - p["e" .. side]) * w
+				p["w" .. side] += (wr - p["w" .. side]) * w
+				p["c" .. side] += (c - p["c" .. side]) * w
+				p["o" .. side] += 0.25 * w
+				-- the whole body lurches with each stroke, the head jerking down into the hole
+				local dir = side == "L" and 1 or -1
+				p.twist += bang * 0.2 * dir * w
+				p.roll += bang * 0.08 * dir * w
+				p.neck2P -= bang * 0.12 * w
+				p.drop -= bang * 0.012 * w
+			end
+		end
+		-- the hind legs kick and scrabble as they go under
+		local kick = math.clamp((t - 2.1) / 0.4, 0, 1) * math.clamp((3.6 - t) / 0.3, 0, 1)
+		p.hL += kick * 0.45 * math.sin(t * 15)
+		p.hR += kick * 0.45 * math.sin(t * 15 + math.pi)
+		p.kL += kick * 0.35 * math.max(0, math.sin(t * 15 + 1))
+		p.kR += kick * 0.35 * math.max(0, math.sin(t * 15 + 1 + math.pi))
+	end,
+	look = 0, breath = 0, twitch = 0.15,
 }
 
 C.Idle = {

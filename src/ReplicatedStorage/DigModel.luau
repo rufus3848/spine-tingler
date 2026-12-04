@@ -37,9 +37,10 @@ local CLAWS_PER_PAW = 4
 
 -- seconds (DigAI and DigClient use these)
 DigModel.TIMING = {
-	burst = 0.55, -- bursting out of the dirt
+	approach = 4.5, -- you hear (and feel) it tunnelling toward you this long before it breaks out
+	burst = Anim.length("DigOut"), -- clawing its way out of the floor (DigAnimator's DigOut clip)
 	watch = 5, -- stands watching you this long, then burrows away
-	burrow = 0.9, -- sinking back into the soil
+	burrow = Anim.length("DigIn"), -- digging back down into the floor (DigAnimator's DigIn clip)
 }
 -- ...plus the beats of the jumpscare (appear, close, recoil, strike, kill, hold): those live in
 -- DigAnimator (Anim.SCARE), so its body, the camera, the sounds and the kill share one clock
@@ -239,7 +240,7 @@ function DigModel.pose(model, rootCF, p)
 end
 
 -- What each of DigAI's states plays (until the new AI sets "Clip" itself)
-local STATE_CLIPS = { Burst = "EmergeFast", Watch = "Stare", Burrow = "Retreat", Scare = "Attack" }
+local STATE_CLIPS = { Burst = "DigOut", Watch = "Stare", Burrow = "DigIn", Scare = "Attack" }
 
 local function ease(u)
 	return 1 - (1 - math.clamp(u, 0, 1)) ^ 3

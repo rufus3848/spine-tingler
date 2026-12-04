@@ -4,10 +4,13 @@
 	SETUP: Script in ServerScriptService (the game). Needs ReplicatedStorage >
 	DigModel (ModuleScript) and StarterPlayerScripts > DigClient (LocalScript).
 
-	Only in the caves. Now and then the dirt in front of you bursts open and Dig
-	climbs out, as tall as the tunnel, and stands there watching you.
+	Only in the caves. Now and then you hear it first: a deep rumble and the grinding
+	of claws through rock, coming closer under the floor, the ground shaking harder,
+	dirt sifting down from the roof... then the floor in front of you bursts open and
+	Dig claws its way out, as tall as the tunnel, and stands there watching you.
 	Walk up to it and it jumps you: mouth wide, one slash, dead.
-	Wait WATCH seconds and it burrows back into the soil and leaves you alone.
+	Wait WATCH seconds and it tears its way back down into the floor and leaves you alone.
+	(How long each part takes: DigModel.TIMING.)
 
 	Remote (made here, in ReplicatedStorage):
 	  DigScare (server -> client) "it is coming for you"
@@ -17,6 +20,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
 local Debris = game:GetService("Debris")
+local TweenService = game:GetService("TweenService")
 
 local DigModel = require(ReplicatedStorage:WaitForChild("DigModel"))
 local T = DigModel.TIMING
@@ -30,6 +34,12 @@ local MIN_HEIGHT, MAX_HEIGHT = 9, 24 -- it fills the tunnel, within these limits
 local DIRT_SOUND = "rbxassetid://9118770347"
 local THUD_SOUND = "rbxassetid://9120950231"
 local SNIFF_SOUND = "rbxassetid://80904932277803"
+local CRUMBLE_SOUND = "rbxassetid://9113218938" -- rock and earth bursting apart (breaking out, digging in)
+local CLAWING_SOUND = "rbxassetid://9120634046" -- claws gouging through wet dirt (looped while it digs)
+local RUMBLE_SOUND = "rbxassetid://9112775181" -- the deep rumble of it tunnelling under you (looped)
+local SWELL_SOUND = "rbxassetid://9113222895" -- a rumble that keeps getting stronger as it closes in
+local APPROACH_FROM = 75 -- studs ahead of you the tunnelling sound starts (it then closes in to where it breaks out)
+local LOUDNESS = 1 -- multiplies every Dig sound (dirt, rumble, clawing)
 --// END CONFIG --------------------------------------------------
 
 local scareRemote = ReplicatedStorage:FindFirstChild("DigScare") or Instance.new("RemoteEvent")
@@ -61,12 +71,12 @@ end
 local function sound(id, parent, volume, speed, looped)
 	local s = Instance.new("Sound")
 	s.SoundId = id
-	s.Volume = volume
+	s.Volume = volume * LOUDNESS
 	s.PlaybackSpeed = speed
 	s.Looped = looped or false
 	s.RollOffMode = Enum.RollOffMode.InverseTapered
-	s.RollOffMinDistance = 8
-	s.RollOffMaxDistance = 80
+	s.RollOffMinDistance = 10
+	s.RollOffMaxDistance = 140
 	s.Parent = parent
 	s:Play()
 	return s
@@ -99,9 +109,55 @@ local function dirtBurst(pos, H, amount)
 		e.Parent = holder
 		e:Emit(amount * (k == 1 and 1 or 0.6))
 	end
-	sound(DIRT_SOUND, holder, 2.2, 0.55)
-	sound(THUD_SOUND, holder, 1.6, 0.6)
+	sound(DIRT_SOUND, holder, 3, 0.55)
+	sound(THUD_SOUND, holder, 3, 0.5)
+	sound(CRUMBLE_SOUND, holder, 3.5, 1.1)
 	Debris:AddItem(holder, 4)
+end
+
+-- a fountain of dirt out of the hole for `duration` seconds while it digs, with the sound of
+-- its claws gouging the earth
+local function dirtSpray(pos, H, duration)
+	local holder = Instance.new("Part")
+	holder.Name = "DigSpray"
+	holder.Anchored = true
+	holder.CanCollide = false
+	holder.CanQuery = false
+	holder.CanTouch = false
+	holder.Transparency = 1
+	holder.Size = Vector3.new(H * 0.35, 0.2, H * 0.35)
+	holder.Position = pos
+	holder.Parent = workspace
+	local emitters = {}
+	for k, c in ipairs({ Color3.fromRGB(66, 49, 34), Color3.fromRGB(38, 30, 24), Color3.fromRGB(92, 76, 60) }) do
+		local e = Instance.new("ParticleEmitter")
+		e.Texture = "rbxasset://textures/particles/smoke_main.dds"
+		e.Color = ColorSequence.new(c)
+		e.LightInfluence = 0.6 -- (a little of its own light, or it vanishes in the dark caves)
+		e.Size = k == 3 and NumberSequence.new(H * 0.12, H * 0.35) or NumberSequence.new(k == 1 and 0.9 or 0.3, 0.25)
+		e.Transparency = k == 3 and NumberSequence.new(0.6, 1) or NumberSequence.new(0, 0.3)
+		e.Lifetime = k == 3 and NumberRange.new(1.5, 2.5) or NumberRange.new(0.6, 1.2)
+		e.Speed = k == 3 and NumberRange.new(2, 5) or NumberRange.new(12, 28)
+		e.SpreadAngle = Vector2.new(40, 40)
+		e.EmissionDirection = Enum.NormalId.Top
+		e.Acceleration = k == 3 and Vector3.new(0, 1, 0) or Vector3.new(0, -65, 0)
+		e.Drag = k == 3 and 1.5 or 0.5
+		e.Rotation = NumberRange.new(0, 360)
+		e.RotSpeed = NumberRange.new(-120, 120)
+		e.Rate = k == 3 and 8 or (k == 1 and 45 or 70)
+		e.Parent = holder
+		table.insert(emitters, e)
+	end
+	local claws = sound(CLAWING_SOUND, holder, 3.5, 1.35, true)
+	claws.TimePosition = rng:NextNumber(0, 15)
+	sound(CRUMBLE_SOUND, holder, 2.5, 0.8)
+	task.delay(duration, function()
+		for _, e in ipairs(emitters) do
+			e.Enabled = false
+		end
+		TweenService:Create(claws, TweenInfo.new(0.4), { Volume = 0 }):Play()
+	end)
+	Debris:AddItem(holder, duration + 3)
 end
 
 -- lumps of dirt heaped round its feet while it stands there
@@ -122,6 +178,20 @@ local function mound(model, pos, H)
 		lump.Position = pos + Vector3.new(math.cos(a), -0.15, math.sin(a)) * H * 0.24
 		lump.Parent = model
 	end
+	-- the hole it came out of
+	local hole = Instance.new("Part")
+	hole.Name = "Hole"
+	hole.Shape = Enum.PartType.Cylinder
+	hole.Size = Vector3.new(0.1, H * 0.42, H * 0.42)
+	hole.CFrame = CFrame.new(pos + Vector3.new(0, 0.06, 0)) * CFrame.Angles(0, 0, math.pi / 2)
+	hole.Material = Enum.Material.Ground
+	hole.Color = Color3.fromRGB(16, 12, 9)
+	hole.Anchored = true
+	hole.CanCollide = false
+	hole.CanQuery = false
+	hole.CanTouch = false
+	hole.CastShadow = false
+	hole.Parent = model
 end
 
 local function setState(model, state)
@@ -139,15 +209,24 @@ local function burrow(model)
 	if sniff then
 		sniff:Stop()
 	end
-	dirtBurst(root.Position, model:GetAttribute("Height"), 25)
+	local H = model:GetAttribute("Height")
+	-- it slams down onto all fours, then tears down into the floor
+	task.delay(0.25, function()
+		dirtBurst(root.Position, H, 30)
+		dirtSpray(root.Position, H, T.burrow - 0.4)
+	end)
+	task.delay(T.burrow - 0.35, function()
+		dirtBurst(root.Position, H, 45) -- the last kick of its legs as it goes under
+	end)
 	task.delay(T.burrow + 0.2, function()
 		digs[model] = nil
 		model:Destroy()
 	end)
 end
 
--- tries to bring one up in the tunnel ahead of `plr`
-local function trySpawn(plr, room)
+-- tries to bring one up in the tunnel ahead of `plr` (returns where it broke out).
+-- With `dryRun` it only checks there is room for one, and spawns nothing.
+local function trySpawn(plr, room, dryRun)
 	local char, hum, hrp = alive(plr)
 	local head = char and char:FindFirstChild("Head")
 	if not head then
@@ -175,6 +254,9 @@ local function trySpawn(plr, room)
 				if floor and roof and floor.Normal.Y > 0.6 then
 					local H = roof.Position.Y - floor.Position.Y - 0.3
 					if H >= MIN_HEIGHT then
+						if dryRun then
+							return floor.Position
+						end
 						H = math.min(H, MAX_HEIGHT)
 						local base = floor.Position
 						local toPlr = Vector3.new(hrp.Position.X - base.X, 0, hrp.Position.Z - base.Z)
@@ -190,7 +272,8 @@ local function trySpawn(plr, room)
 						model.Parent = room
 						local sniff = sound(SNIFF_SOUND, model.PrimaryPart, 0.6, 0.55, true)
 						sniff.Name = "Sniff"
-						dirtBurst(base, H, 60)
+						dirtBurst(base, H, 70)
+						dirtSpray(base, H, T.burst * 0.6)
 						digs[model] = { target = plr }
 						print(("[Dig] burst out %d studs in front of %s (%.1f studs tall)"):format(d, plr.Name, H))
 						task.delay(T.burst, function()
@@ -198,13 +281,87 @@ local function trySpawn(plr, room)
 								setState(model, "Watch")
 							end
 						end)
-						return true
+						return base
 					end
 				end
 			end
 		end
 	end
-	return false
+	return nil
+end
+
+-- Before it breaks out you hear it coming: a rumble and the grinding of claws moving under the
+-- floor from far ahead toward you, louder and louder, the ground shaking harder (DigClient shakes
+-- your view and sifts dirt from the roof off the "Strength" attribute). Then it breaks out.
+-- If there's nowhere for it to come up by then, the sound just fades away under you.
+local approaching = {} -- [player] = it is tunnelling toward them
+local function approach(plr)
+	approaching[plr] = true
+	local holder = Instance.new("Part")
+	holder.Name = "DigTunnel"
+	holder.Anchored = true
+	holder.CanCollide = false
+	holder.CanQuery = false
+	holder.CanTouch = false
+	holder.Transparency = 1
+	holder.Size = Vector3.new(1, 1, 1)
+	holder:SetAttribute("Strength", 0)
+	local _, _, hrp0 = alive(plr)
+	holder.Position = hrp0 and hrp0.Position or Vector3.zero
+	CollectionService:AddTag(holder, "DigTunnel")
+	holder.Parent = workspace
+	local rumble = sound(RUMBLE_SOUND, holder, 0, 0.9, true)
+	local claws = sound(CLAWING_SOUND, holder, 0, 0.9, true)
+	claws.TimePosition = rng:NextNumber(0, 15)
+	local swell = sound(SWELL_SOUND, holder, 0, 1)
+	for _, s in ipairs({ rumble, claws, swell }) do
+		s.RollOffMaxDistance = 200
+	end
+
+	local start, pos = os.clock(), nil
+	local wobble = rng:NextNumber(0, 100)
+	while os.clock() - start < T.approach do
+		local char, hum, hrp = alive(plr)
+		if not char or not inCave(plr) then
+			break
+		end
+		local u = (os.clock() - start) / T.approach
+		local fwd = hum.MoveDirection.Magnitude > 0.1 and hum.MoveDirection or hrp.CFrame.LookVector
+		fwd = Vector3.new(fwd.X, 0, fwd.Z)
+		fwd = fwd.Magnitude > 0.1 and fwd.Unit or Vector3.new(0, 0, -1)
+		local side = Vector3.new(-fwd.Z, 0, fwd.X) * math.noise(wobble, u * 3) * 14
+		local goal = hrp.Position + fwd * (APPROACH_FROM + (AHEAD[1] - APPROACH_FROM) * u) + side - Vector3.new(0, 4, 0)
+		pos = pos and pos:Lerp(goal, 0.15) or goal
+		holder.Position = pos
+		local k = u * u
+		holder:SetAttribute("Strength", k)
+		rumble.Volume = (1.5 + 3 * k) * LOUDNESS
+		claws.Volume = (0.4 + 3.6 * k) * LOUDNESS
+		claws.PlaybackSpeed = 0.9 + 0.5 * k
+		swell.Volume = (1 + 2.5 * k) * LOUDNESS
+		task.wait(0.05)
+	end
+
+	-- it breaks out (trying for a moment if there's no room where you are now)
+	local base
+	for _ = 1, 8 do
+		local room = alive(plr) and not busy[plr] and inCave(plr)
+		base = room and trySpawn(plr, room)
+		if base or not room then
+			break
+		end
+		task.wait(0.25)
+	end
+	if base then
+		holder.Position = base
+	end
+	holder:SetAttribute("Strength", 0)
+	for _, s in ipairs({ rumble, claws, swell }) do
+		TweenService:Create(s, TweenInfo.new(base and 0.8 or 2.5), { Volume = 0 }):Play()
+	end
+	Debris:AddItem(holder, 3)
+	approaching[plr] = nil
+	return base ~= nil
 end
 
 local function scare(plr, model)
@@ -246,6 +403,7 @@ end
 Players.PlayerRemoving:Connect(function(plr)
 	nextTry[plr] = nil
 	busy[plr] = nil
+	approaching[plr] = nil
 end)
 
 while true do
@@ -291,10 +449,12 @@ while true do
 			for _, info in pairs(digs) do
 				already = already or info.target == plr
 			end
-			if already then
+			if already or approaching[plr] then
 				nextTry[plr] = now + 3
-			elseif trySpawn(plr, room) then
-				nextTry[plr] = now + rng:NextNumber(BETWEEN[1], BETWEEN[2])
+			elseif trySpawn(plr, room, true) then
+				-- there's room for it ahead: it starts tunnelling toward you
+				nextTry[plr] = now + T.approach + rng:NextNumber(BETWEEN[1], BETWEEN[2])
+				task.spawn(approach, plr)
 			else
 				nextTry[plr] = now + 1.5 -- no room for it here, try again shortly
 			end

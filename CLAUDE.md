@@ -57,6 +57,10 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - `DigAnimator`: pose-key clips + procedural layers, run on every client. The server only sets
   attributes on the model (`Clip`/`ClipT0`, or `State`/`T0`, `Event`, `Look`, `Root`, `Victim`).
 - Build order: rig/animation first, then AI, then jumpscares. Don't change all three at once.
+- Appearance cycle (DigModel.TIMING): DigAI's `approach` (a part tagged `DigTunnel` with a
+  `Strength` 0..1 attribute and looped rumble/claw sounds moves toward the player; DigClient
+  shakes the camera and sifts roof dirt off it), then `Burst` (clip DigOut), `Watch`, `Burrow`
+  (clip DigIn). Steam breath and claw dirt are client-side in DigClient.
 
 ## Workflow (owner's standing instruction: always do this yourself, every change)
 1. Edit the files in this repo.

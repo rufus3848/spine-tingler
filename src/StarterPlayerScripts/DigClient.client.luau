@@ -6,6 +6,10 @@
 
 	- Animates every Dig on your screen (twitchy, jerky, always turning its
 	  head to stare at you).
+	- Its hot breath steams out of its mouth into the cold cave air, in heavy
+	  puffs (faster and harder while it digs, or when it's on you).
+	- Dirt flies wherever its claws tear through the floor; while it tunnels
+	  toward you the ground shakes and dirt sifts down from the roof.
 	- When it goes for you (the timing of every beat: DigAnimator's Anim.SCARE;
 	  camera and sound settings: DigModel.SCARE):
 	  1. your view is torn round onto it as it surges at you, head first
@@ -22,8 +26,19 @@ local Debris = game:GetService("Debris")
 local Lighting = game:GetService("Lighting")
 
 local DigModel = require(ReplicatedStorage:WaitForChild("DigModel"))
+local Anim = require(ReplicatedStorage:WaitForChild("DigAnimator"))
 local scareRemote = ReplicatedStorage:WaitForChild("DigScare")
 local T = DigModel.TIMING
+
+--// CONFIG ------------------------------------------------------
+-- seconds between its breaths, by what it's doing (leave a state out: no steam then)
+local BREATH_EVERY = { Watch = 2.4, Burst = 0.8, Burrow = 0.8, Scare = 0.65 }
+local STEAM = 1 -- how much steam each breath puffs out (0 = none, 2 = twice as thick)
+local STEAM_COLOR = Color3.fromRGB(216, 218, 224)
+local SHAKE = 1 -- how hard your view shakes when it digs near you (0 = never)
+local SHAKE_RANGE = 70 -- ...felt from up to this many studs away
+local SCRAPE_SOUND = "rbxassetid://9120634046" -- a claw tearing through the floor
+--// END CONFIG --------------------------------------------------
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -48,9 +63,173 @@ local function sfx(kind)
 	end
 end
 
+--// DIRT, STEAM AND SHAKE ---------------------------------------------
+local SMOKE = "rbxasset://textures/particles/smoke_main.dds"
+local function keys(...)
+	local list, args = {}, { ... }
+	for i = 1, #args, 2 do
+		table.insert(list, NumberSequenceKeypoint.new(args[i], args[i + 1]))
+	end
+	return NumberSequence.new(list)
+end
+
+-- one invisible emitter part, moved to wherever dirt needs throwing
+local fxPart = Instance.new("Part")
+fxPart.Name = "DigFX"
+fxPart.Anchored = true
+fxPart.CanCollide = false
+fxPart.CanQuery = false
+fxPart.CanTouch = false
+fxPart.Transparency = 1
+fxPart.Size = Vector3.new(1.5, 0.2, 1.5)
+fxPart.Parent = workspace
+local function emitter(props)
+	local e = Instance.new("ParticleEmitter")
+	e.Texture = SMOKE
+	e.Rate = 0
+	e.LightInfluence = 0.6 -- (a little of its own light, or it vanishes in the dark caves)
+	e.Rotation = NumberRange.new(0, 360)
+	e.RotSpeed = NumberRange.new(-150, 150)
+	for k, v in pairs(props) do
+		e[k] = v
+	end
+	e.Parent = fxPart
+	return e
+end
+local clods = emitter({ Color = ColorSequence.new(Color3.fromRGB(60, 45, 31)), Size = keys(0, 0.9, 1, 0.5), Transparency = keys(0, 0, 0.8, 0.2, 1, 1), Lifetime = NumberRange.new(0.6, 1.1), Speed = NumberRange.new(14, 26), SpreadAngle = Vector2.new(35, 35), Acceleration = Vector3.new(0, -70, 0) })
+local grit = emitter({ Color = ColorSequence.new(Color3.fromRGB(34, 27, 21)), Size = NumberSequence.new(0.22), Lifetime = NumberRange.new(0.7, 1.2), Speed = NumberRange.new(18, 34), SpreadAngle = Vector2.new(45, 45), Acceleration = Vector3.new(0, -90, 0) })
+local dust = emitter({ Color = ColorSequence.new(Color3.fromRGB(96, 80, 63)), Size = keys(0, 1.5, 1, 5), Transparency = keys(0, 0.55, 1, 1), Lifetime = NumberRange.new(1.4, 2.4), Speed = NumberRange.new(2, 6), SpreadAngle = Vector2.new(60, 60), Drag = 1.5, Acceleration = Vector3.new(0, 1, 0) })
+local sift = emitter({ Color = ColorSequence.new(Color3.fromRGB(78, 64, 50)), Size = keys(0, 0.12, 1, 0.3), Transparency = keys(0, 0.1, 1, 0.7), Lifetime = NumberRange.new(0.8, 1.3), Speed = NumberRange.new(1, 3), SpreadAngle = Vector2.new(15, 15), EmissionDirection = Enum.NormalId.Bottom, Acceleration = Vector3.new(0, -40, 0) })
+
+local function throwDirt(pos, n)
+	fxPart.CFrame = CFrame.new(pos)
+	clods:Emit(n)
+	grit:Emit(n * 2)
+	dust:Emit(math.ceil(n / 3))
+end
+
+-- the steam of its breath, sized to it
+local function steamEmitter(parent, s, wisp)
+	local e = Instance.new("ParticleEmitter")
+	e.Name = wisp and "BreathWisp" or "Breath"
+	e.Texture = SMOKE
+	e.Color = ColorSequence.new(STEAM_COLOR)
+	e.LightInfluence = 0.85 -- (a touch of its own glow, so it shows in the dark; lower = brighter)
+	e.Brightness = 1
+	e.Rate = 0
+	e.EmissionDirection = Enum.NormalId.Front
+	e.Rotation = NumberRange.new(0, 360)
+	e.RotSpeed = NumberRange.new(-35, 35)
+	if wisp then
+		-- thin fast threads at the front of each breath
+		e.Size = keys(0, 0.12 * s, 1, 1.1 * s)
+		e.Transparency = keys(0, 0.8, 0.3, 0.85, 1, 1)
+		e.Lifetime = NumberRange.new(0.5, 1)
+		e.Speed = NumberRange.new(6 * s, 10 * s)
+		e.SpreadAngle = Vector2.new(8, 8)
+		e.Drag = 3
+		e.Acceleration = Vector3.new(0, 1.2 * s, 0)
+	else
+		-- the thick cloud: bursts out, slows, billows and rises as it cools
+		e.Size = keys(0, 0.25 * s, 0.3, 1.2 * s, 1, 3.2 * s)
+		e.Transparency = keys(0, 0.65, 0.2, 0.65, 0.6, 0.86, 1, 1)
+		e.Lifetime = NumberRange.new(1.4, 2.4)
+		e.Speed = NumberRange.new(4 * s, 8 * s)
+		e.SpreadAngle = Vector2.new(22, 22)
+		e.Drag = 2.2
+		e.Acceleration = Vector3.new(0, 0.9 * s, 0)
+	end
+	e.Parent = parent
+	return e
+end
+
+local fx = setmetatable({}, { __mode = "k" }) -- [model] = its steam, paws, breathing clock
+local function fxOf(model)
+	local f = fx[model]
+	if f then
+		return f
+	end
+	local r = Anim.rigOf(model)
+	local H = model:GetAttribute("Height") or 14
+	f = { paws = {}, nextBreath = 0, breathAt = -99, acc = 0 }
+	local head = model:FindFirstChild("Head")
+	if head then
+		local mouth = Instance.new("Attachment")
+		mouth.Name = "BreathFrom"
+		mouth.Position = r.mouthOff.Position
+		mouth.Parent = head
+		f.core = steamEmitter(mouth, H / 14, false)
+		f.wisp = steamEmitter(mouth, H / 14, true)
+	end
+	for _, side in ipairs({ "L", "R" }) do
+		local wrist = r.j["Wrist" .. side]
+		if wrist and wrist.Part1 then
+			local scrape = Instance.new("Sound")
+			scrape.SoundId = SCRAPE_SOUND
+			scrape.Volume = 2.2
+			scrape.RollOffMinDistance = 10
+			scrape.RollOffMaxDistance = 110
+			scrape.Parent = wrist.Part1
+			table.insert(f.paws, { part = wrist.Part1, scrape = scrape })
+		end
+	end
+	fx[model] = f
+	return f
+end
+
+local function updateFx(model, bones, now, dt)
+	local f = fxOf(model)
+	local root = model:GetAttribute("Root")
+	local state = model:GetAttribute("State")
+	local H = model:GetAttribute("Height") or 14
+	local ground = root.Position.Y
+
+	-- dirt flies wherever a claw tears down into, or up out of, the floor
+	if state == "Burst" or state == "Burrow" then
+		for _, p in ipairs(f.paws) do
+			local at = p.part.Position
+			local below = at.Y < ground + 0.06 * H
+			if p.below ~= nil and below ~= p.below then
+				throwDirt(Vector3.new(at.X, ground + 0.2, at.Z), 10)
+				p.scrape.PlaybackSpeed = 1.2 + math.random() * 0.4
+				p.scrape.TimePosition = math.random() * 20
+				p.scrape:Play()
+				task.delay(0.35, function()
+					p.scrape:Stop()
+				end)
+			end
+			p.below = below
+		end
+	end
+
+	-- its breath: a heavy puff of steam every few seconds, only while its mouth is above ground
+	local every = BREATH_EVERY[state]
+	if state == "Scare" and now - (model:GetAttribute("T0") or now) < T.kill then
+		every = nil -- (not while it's lunging at you: the steam would hide it)
+	end
+	local mouth = bones and bones.mouth
+	if f.core and every and STEAM > 0 and mouth and mouth.Y > ground + 0.1 * H then
+		if now >= f.nextBreath then
+			f.breathAt = now
+			f.nextBreath = now + every * (0.85 + 0.3 * math.random())
+		end
+		local e = now - f.breathAt
+		if e < 0.6 then
+			-- the breath swells and dies away
+			f.acc += math.sin(e / 0.6 * math.pi) * 45 * STEAM * dt
+			local n = math.floor(f.acc)
+			if n > 0 then
+				f.acc -= n
+				f.core:Emit(n)
+				f.wisp:Emit(n)
+			end
+		end
+	end
+end
+
 -- every Dig, every frame
 local heads = setmetatable({}, { __mode = "k" }) -- [model] = its head frame and mouth this frame
-RunService:BindToRenderStep("DigAnimate", Enum.RenderPriority.Camera.Value - 1, function()
+RunService:BindToRenderStep("DigAnimate", Enum.RenderPriority.Camera.Value - 1, function(dt)
 	local cam = workspace.CurrentCamera
 	local now = workspace:GetServerTimeNow()
 	for _, model in ipairs(CollectionService:GetTagged("Dig")) do
@@ -58,6 +237,60 @@ RunService:BindToRenderStep("DigAnimate", Enum.RenderPriority.Camera.Value - 1, 
 		if typeof(root) == "CFrame" and (root.Position - cam.CFrame.Position).Magnitude < 300 then
 			local bones = DigModel.animate(model, now, cam.CFrame.Position)
 			heads[model] = bones
+			updateFx(model, bones, now, dt)
+		end
+	end
+end)
+
+-- the ground shaking: from it tunnelling toward you (DigAI's DigTunnel, its "Strength" rising
+-- as it closes in), or breaking out / digging back down nearby
+local scaring = false
+local shaken = CFrame.new()
+local nextSift = 0
+RunService:BindToRenderStep("DigShakeUndo", Enum.RenderPriority.First.Value, function()
+	-- (take last frame's shake back off first, so the camera scripts never build on it)
+	if shaken ~= CFrame.new() then
+		local cam = workspace.CurrentCamera
+		cam.CFrame *= shaken:Inverse()
+		shaken = CFrame.new()
+	end
+end)
+RunService:BindToRenderStep("DigShake", Enum.RenderPriority.Camera.Value + 2, function()
+	local cam = workspace.CurrentCamera
+	if scaring or SHAKE <= 0 or cam.CameraType == Enum.CameraType.Scriptable then
+		return
+	end
+	local at = cam.CFrame.Position
+	local k = 0
+	for _, tunnel in ipairs(CollectionService:GetTagged("DigTunnel")) do
+		local s = tunnel:GetAttribute("Strength") or 0
+		k = math.max(k, s * math.clamp(1 - (tunnel.Position - at).Magnitude / SHAKE_RANGE, 0, 1))
+	end
+	for _, model in ipairs(CollectionService:GetTagged("Dig")) do
+		local state, root = model:GetAttribute("State"), model:GetAttribute("Root")
+		if (state == "Burst" or state == "Burrow") and typeof(root) == "CFrame" then
+			k = math.max(k, 0.8 * math.clamp(1 - (root.Position - at).Magnitude / SHAKE_RANGE, 0, 1))
+		end
+	end
+	if k < 0.02 then
+		return
+	end
+	local t = os.clock()
+	local a = SHAKE * k
+	shaken = CFrame.new(math.noise(t * 25, 1) * a * 0.25, math.noise(t * 25, 2) * a * 0.25, 0)
+		* CFrame.Angles(math.noise(t * 21, 3) * a * 0.03, math.noise(t * 21, 4) * a * 0.03, math.noise(t * 15, 5) * a * 0.025)
+	cam.CFrame *= shaken
+	-- dirt sifting down from the roof around you
+	if k > 0.15 and t >= nextSift then
+		nextSift = t + 0.35 / k * (0.5 + math.random())
+		local from = at + Vector3.new(math.random(-12, 12), 0, math.random(-12, 12))
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Include
+		params.FilterDescendantsInstances = { workspace.Terrain }
+		local roof = workspace:Raycast(from, Vector3.new(0, 40, 0), params)
+		if roof then
+			fxPart.CFrame = CFrame.new(roof.Position - Vector3.new(0, 0.3, 0))
+			sift:Emit(math.random(6, 14))
 		end
 	end
 end)
@@ -111,7 +344,6 @@ for i = 1, 3 do
 	marks[i] = m
 end
 
-local scaring = false
 scareRemote.OnClientEvent:Connect(function(model)
 	if scaring or typeof(model) ~= "Instance" or not model:IsDescendantOf(workspace) then
 		return
