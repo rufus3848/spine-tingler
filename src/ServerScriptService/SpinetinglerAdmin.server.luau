@@ -1,0 +1,73 @@
+--[[
+	SPINETINGLER - Admin commands
+	------------------------------------------------------------
+	SETUP: Script in ServerScriptService (the game). Works with
+	StarterPlayerScripts > SpinetinglerAdminMenu (the menu, press P).
+
+	Only the players listed in ADMINS get the menu, and the server checks every
+	request against that list itself (the menu is just buttons).
+
+	Commands:
+	  "Cave"  sends you straight to the next stretch of caves (TombGenerator builds
+	          the rooms up to it first, so it can take a few seconds)
+
+	Remote (made here, in ReplicatedStorage):
+	  AdminCommand (client -> server) the command's name
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
+
+--// CONFIG ------------------------------------------------------
+-- admins by user ID (IDs never change; usernames can)
+local ADMINS = {
+	[141032777] = true, -- CulturedRufus
+}
+local COOLDOWN = 3 -- seconds between commands
+--// END CONFIG --------------------------------------------------
+
+local remote = ReplicatedStorage:FindFirstChild("AdminCommand") or Instance.new("RemoteEvent")
+remote.Name = "AdminCommand"
+remote.Parent = ReplicatedStorage
+
+local last = {} -- [player] = when they last ran a command
+
+local COMMANDS = {
+	Cave = function(plr)
+		local teleport = ServerStorage:WaitForChild("AdminTeleportToCave", 10)
+		local ok, sent = pcall(function()
+			return teleport and teleport:Invoke(plr)
+		end)
+		if not (ok and sent) then
+			warn("[Admin] couldn't send " .. plr.Name .. " to the caves")
+		end
+	end,
+}
+
+remote.OnServerEvent:Connect(function(plr, command)
+	if not ADMINS[plr.UserId] or typeof(command) ~= "string" or not COMMANDS[command] then
+		return
+	end
+	local now = os.clock()
+	if last[plr] and now - last[plr] < COOLDOWN then
+		return
+	end
+	last[plr] = now
+	print(("[Admin] %s: %s"):format(plr.Name, command))
+	COMMANDS[command](plr)
+end)
+
+-- tells the menu who may see it (the server still checks every command)
+local function mark(plr)
+	if ADMINS[plr.UserId] then
+		plr:SetAttribute("Admin", true)
+	end
+end
+Players.PlayerAdded:Connect(mark)
+for _, plr in ipairs(Players:GetPlayers()) do
+	mark(plr)
+end
+Players.PlayerRemoving:Connect(function(plr)
+	last[plr] = nil
+end)

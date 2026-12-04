@@ -3348,6 +3348,36 @@ Players.PlayerRemoving:Connect(function(plr)
 	lost[plr] = nil
 end)
 
+-- ADMIN: SpinetinglerAdmin (which checks who is asking) calls this to send a player straight to
+-- the next stretch of caves. The main loop below builds the rooms up to it; then you're put there.
+local wantRoom = 0 -- the main loop builds at least this far
+local adminTeleport = Instance.new("BindableFunction")
+adminTeleport.Name = "AdminTeleportToCave"
+adminTeleport.OnInvoke = function(plr)
+	local char = plr.Character
+	if not char then
+		return false
+	end
+	local idx = math.max(playerRoom[plr] or firstAlive, firstAlive) + 1
+	while not isTunnel(idx) do
+		idx += 1
+	end
+	wantRoom = math.max(wantRoom, idx + 1)
+	local t0 = os.clock()
+	while not rooms[idx] and os.clock() - t0 < 60 do
+		task.wait(0.25)
+	end
+	local room = rooms[idx]
+	if not room or not plr.Character then
+		return false
+	end
+	sendToTomb(plr.Character, room)
+	playerRoom[plr] = idx -- (so the loop doesn't send you back before it sees where you are)
+	print(("[Tomb] admin: sent %s to the caves (room %d)"):format(plr.Name, idx))
+	return true
+end
+adminTeleport.Parent = game:GetService("ServerStorage")
+
 -- Main loop: track progress, generate ahead, delete behind
 task.spawn(function()
 	while true do
@@ -3384,9 +3414,13 @@ task.spawn(function()
 		end
 
 		if furthest > 0 then
-			while lastIndex < furthest + ROOMS_AHEAD do
+			while lastIndex < math.max(furthest + ROOMS_AHEAD, wantRoom) do
 				generateNext()
+				if lastIndex > furthest + ROOMS_AHEAD then
+					task.wait() -- (an admin jump builds dozens of rooms: one a frame, so the server doesn't freeze)
+				end
 			end
+			wantRoom = 0
 
 			local keepFrom = math.max(1, rearmost - ROOMS_BEHIND)
 			while firstAlive < keepFrom do

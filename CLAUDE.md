@@ -46,6 +46,8 @@ running**. Delete the old one in Studio by hand if you rename. (That is why
 All RemoteEvents/BindableEvents are created at runtime by the scripts (nothing to make by hand):
 `GameStarted`, `FlashlightFlash` (BruteAI), `DigScare` (DigAI), `SpinetinglerSFX`, `DropItem`,
 `ServerStorage.PlankBreakSound` (TombGenerator), `ReturnToMenu` (SpinetinglerSession).
+`AdminCommand` (SpinetinglerAdmin: admins by UserId in its CONFIG; the menu is
+`SpinetinglerAdminMenu`, key P), `ServerStorage.AdminTeleportToCave` (TombGenerator).
 Monster state is shared through attributes on the monster model (`State`, `FlashCount`,
 `AttackCount`, `BreakCount`, `Crawl`, `TargetUserId`, `Jumpscare`). `Room_1` carries a
 `MonsterStart` attribute (centre of the cultist chamber behind it), where the first monster spawns. Lights tagged

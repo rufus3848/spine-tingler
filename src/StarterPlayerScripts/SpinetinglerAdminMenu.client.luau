@@ -1,0 +1,88 @@
+--[[
+	SPINETINGLER - Admin menu
+	------------------------------------------------------------
+	SETUP: LocalScript in StarterPlayer > StarterPlayerScripts (the game).
+	Works with ServerScriptService > SpinetinglerAdmin, which decides who is an admin.
+
+	Only shows up for admins. Press P (or the small ADMIN button) to open it.
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+--// CONFIG ------------------------------------------------------
+local TOGGLE_KEY = Enum.KeyCode.P
+--// END CONFIG --------------------------------------------------
+
+local player = Players.LocalPlayer
+if not player:GetAttribute("Admin") then
+	player:GetAttributeChangedSignal("Admin"):Wait()
+end
+local remote = ReplicatedStorage:WaitForChild("AdminCommand")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "SpinetinglerAdmin"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 50
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local function button(parent, text, pos, size)
+	local b = Instance.new("TextButton")
+	b.Text = text
+	b.Font = Enum.Font.Code
+	b.TextSize = 16
+	b.TextColor3 = Color3.fromRGB(225, 215, 200)
+	b.BackgroundColor3 = Color3.fromRGB(28, 22, 18)
+	b.BorderSizePixel = 0
+	b.AutoButtonColor = true
+	b.Position = pos
+	b.Size = size
+	b.Parent = parent
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 4)
+	corner.Parent = b
+	return b
+end
+
+local open = button(gui, "ADMIN [P]", UDim2.new(0, 12, 0, 12), UDim2.fromOffset(100, 26))
+
+local panel = Instance.new("Frame")
+panel.Position = UDim2.new(0, 12, 0, 44)
+panel.Size = UDim2.fromOffset(220, 84)
+panel.BackgroundColor3 = Color3.fromRGB(14, 11, 9)
+panel.BackgroundTransparency = 0.1
+panel.BorderSizePixel = 0
+panel.Visible = false
+panel.Parent = gui
+Instance.new("UICorner").Parent = panel
+
+local status = Instance.new("TextLabel")
+status.BackgroundTransparency = 1
+status.Position = UDim2.fromOffset(10, 54)
+status.Size = UDim2.new(1, -20, 0, 22)
+status.Font = Enum.Font.Code
+status.TextSize = 14
+status.TextColor3 = Color3.fromRGB(160, 150, 135)
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.Text = ""
+status.Parent = panel
+
+local cave = button(panel, "Teleport to the caves", UDim2.fromOffset(10, 10), UDim2.new(1, -20, 0, 38))
+cave.Activated:Connect(function()
+	remote:FireServer("Cave")
+	status.Text = "digging the way down..."
+	task.delay(4, function()
+		status.Text = ""
+	end)
+end)
+
+local function toggle()
+	panel.Visible = not panel.Visible
+end
+open.Activated:Connect(toggle)
+UserInputService.InputBegan:Connect(function(input, typing)
+	if not typing and input.KeyCode == TOGGLE_KEY then
+		toggle()
+	end
+end)
