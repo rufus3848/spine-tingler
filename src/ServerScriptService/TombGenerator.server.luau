@@ -139,6 +139,21 @@ local function mk(parent, name, size, cf, color, material, extra)
 	return p
 end
 
+-- PBR surfaces: MaterialService variants made for the place (CatacombLimestone on Limestone,
+-- CatacombFloor on Cobblestone). They live only in the place file; without them parts just
+-- keep their plain material.
+local MaterialService = game:GetService("MaterialService")
+local hasVariant = {}
+local function surface(p, variant)
+	if hasVariant[variant] == nil then
+		hasVariant[variant] = MaterialService:FindFirstChild(variant, true) ~= nil
+	end
+	if hasVariant[variant] then
+		p.MaterialVariant = variant
+	end
+	return p
+end
+
 local function shuffled(list)
 	local copy = table.clone(list)
 	for i = #copy, 2, -1 do
@@ -230,7 +245,7 @@ end
 
 --// ROOM SHELL --------------------------------------------------
 local function buildShell(model, C, entranceSide, exitSide, open)
-	mk(model, "Floor", Vector3.new(CELL, 2, CELL), CFrame.new(C + up(-1)), FLOOR, Enum.Material.Cobblestone)
+	surface(mk(model, "Floor", Vector3.new(CELL, 2, CELL), CFrame.new(C + up(-1)), FLOOR, Enum.Material.Cobblestone), "CatacombFloor")
 	mk(model, "Ceiling", Vector3.new(CELL, 2, CELL), CFrame.new(C + up(H + 1)), DARK_STONE, Enum.Material.Rock)
 
 	for s = 0, 3 do
@@ -245,11 +260,12 @@ local function buildShell(model, C, entranceSide, exitSide, open)
 			local seg = (len - DW) / 2
 			local off = DW / 2 + seg / 2
 			for _, sign in ipairs({ -1, 1 }) do
-				mk(model, "Wall", orient(s, seg, H, WALL_T), CFrame.new(base + t * (off * sign) + up(H / 2)), STONE, WALL_MATERIAL)
+				surface(mk(model, "Wall", orient(s, seg, H, WALL_T), CFrame.new(base + t * (off * sign) + up(H / 2)), STONE, WALL_MATERIAL), "CatacombLimestone")
 			end
+			-- (the lintel is one dressed stone, left plain: inscriptions are cut into it)
 			mk(model, "Lintel", orient(s, DW, H - DH, WALL_T), CFrame.new(base + up(DH + (H - DH) / 2)), STONE, WALL_MATERIAL)
 		else
-			mk(model, "Wall", orient(s, len, H, WALL_T), CFrame.new(base + up(H / 2)), STONE, WALL_MATERIAL)
+			surface(mk(model, "Wall", orient(s, len, H, WALL_T), CFrame.new(base + up(H / 2)), STONE, WALL_MATERIAL), "CatacombLimestone")
 		end
 	end
 
@@ -257,7 +273,7 @@ local function buildShell(model, C, entranceSide, exitSide, open)
 	-- those sides are open (long and grand halls) there would be a 4-stud gap out into the void.
 	local k = CELL / 2 - WALL_T / 2
 	for _, c in ipairs(CORNERS) do
-		mk(model, "CornerPost", Vector3.new(WALL_T, H, WALL_T), CFrame.new(C + Vector3.new(c.X * k, H / 2, c.Z * k)), STONE, WALL_MATERIAL)
+		surface(mk(model, "CornerPost", Vector3.new(WALL_T, H, WALL_T), CFrame.new(C + Vector3.new(c.X * k, H / 2, c.Z * k)), STONE, WALL_MATERIAL), "CatacombLimestone")
 	end
 end
 
@@ -923,16 +939,26 @@ end
 -- Props stay out of the central cross so doorways are never blocked
 
 -- 1. Pillar Hall
+local kitPillar -- (the stone pillar kit, defined with the other kit pieces further down)
+
+-- The Grand Ossuary: a forest of heavy stone pillars, the four around the middle packed
+-- with bones under a ring of skulls, a few broken off with their capitals lying in the dust
 local function pillarHall(m, C)
 	local coords = { -28, -20, -12, 12, 20, 28 }
 	for _, sx in ipairs(coords) do
 		for _, sz in ipairs(coords) do
 			local pos = C + Vector3.new(sx, 0, sz)
-			mk(m, "PillarBase", Vector3.new(4.4, 1, 4.4), CFrame.new(pos + up(0.5)), DARK_STONE, Enum.Material.Slate)
-			if rng:NextNumber() < 0.2 then
-				local hgt = rng:NextNumber(4, 10)
+			local broken = rng:NextNumber() < 0.2
+			local hgt = broken and rng:NextNumber(4, 10) or H
+			local clad = math.abs(sx) == 12 and math.abs(sz) == 12
+			if kitPillar(m, pos, hgt, 4.5, broken, clad) then
+				-- (the meshes are just looks: an invisible column keeps people out of them)
+				mk(m, broken and "BrokenPillar" or "Pillar", Vector3.new(3.4, hgt, 3.4), CFrame.new(pos + up(hgt / 2)), STONE, Enum.Material.Slate, { Transparency = 1 })
+			elseif broken then
+				mk(m, "PillarBase", Vector3.new(4.4, 1, 4.4), CFrame.new(pos + up(0.5)), DARK_STONE, Enum.Material.Slate)
 				mk(m, "BrokenPillar", Vector3.new(3, hgt, 3), CFrame.new(pos + up(1 + hgt / 2)) * CFrame.Angles(0, rng:NextNumber(0, 6), 0), STONE, Enum.Material.Slate)
 			else
+				mk(m, "PillarBase", Vector3.new(4.4, 1, 4.4), CFrame.new(pos + up(0.5)), DARK_STONE, Enum.Material.Slate)
 				mk(m, "Pillar", Vector3.new(3, H - 2, 3), CFrame.new(pos + up(1 + (H - 2) / 2)), STONE, Enum.Material.Slate)
 				mk(m, "PillarCap", Vector3.new(4.4, 1, 4.4), CFrame.new(pos + up(H - 0.5)), DARK_STONE, Enum.Material.Slate)
 			end
@@ -1469,8 +1495,133 @@ end
 
 local PANEL_BUILDERS = { panelStack, panelStack, panelSkulls, panelCross }
 
+-- ---------------------------------------------------------------- the ossuary kit
+-- Custom meshes in ServerStorage > PropModels (place file only): bone-wall tiles
+-- (BoneWallEnds: rows of stacked long bones; BoneWallCross: a cross of skulls on bones;
+-- CarvedArcade: a carved gothic stone panel), DoorArch, MemorialFrame and PillarKit
+-- (base, shaft, capital). Each wall panel is put together from tiles, mixed differently
+-- every time, with real skulls laid on top. Without the meshes the old builders are used.
+local TILE_W = PANEL_SPAN / 4
+local ARCH_SIZE = Vector3.new(21, 20, 2.5) -- (its opening clears the 12 x 14 doorway)
+
+-- one kit tile against wall `s`, `along` the wall from the middle, centred at height y
+local function tile(m, name, C, s, along, y, w, h, out)
+	local d = DIRS[s]
+	local pos = C + d * (HALF - 0.8 - (out or 0)) + tangentOf(s) * along + up(y)
+	-- (the meshes face +Z: turn +Z into the room)
+	return prop(m, name, CFrame.lookAt(pos, pos + d), Vector3.new(w, h, 1.6))
+end
+
+-- a row of `n` skulls across a panel at height y, a little uneven, some without jaws
+local function skullBand(m, C, s, tCenter, y, n, scale)
+	local d, t = DIRS[s], tangentOf(s)
+	for i = 0, n - 1 do
+		local x = -PANEL_SPAN / 2 + (i + 0.5) * PANEL_SPAN / n
+		skull(m, C + d * (HALF - 1.7) + t * (tCenter + x + R(-0.1, 0.1)) + up(y + R(-0.08, 0.08)), -d + t * R(-0.12, 0.12), scale * R(0.94, 1.06), true, rng:NextNumber() < 0.3)
+	end
+end
+
+local function boneTiles(m, C, s, tCenter, names)
+	for i = 0, 3 do
+		tile(m, names and names[i + 1] or "BoneWallEnds", C, s, tCenter - PANEL_SPAN / 2 + (i + 0.5) * TILE_W, 4.75, TILE_W, 9.5)
+	end
+end
+
+local function shelf(m, C, s, tCenter, y)
+	local d, t = DIRS[s], tangentOf(s)
+	surface(mk(m, "BoneShelf", orient(s, PANEL_SPAN + 0.4, 0.5, 2.2), CFrame.new(C + d * (HALF - 1.2) + t * tCenter + up(y)), STONE, Enum.Material.Limestone, { CanCollide = false, CanQuery = false }), "CatacombLimestone")
+end
+
+-- stacked long bones, a stone shelf and a band of skulls (the classic Paris arrangement)
+local function meshPanelStack(m, C, s, tCenter)
+	panelCollider(m, C, s, tCenter)
+	boneTiles(m, C, s, tCenter)
+	shelf(m, C, s, tCenter, 5.35)
+	skullBand(m, C, s, tCenter, 6.1, 18, 1.05)
+end
+
+-- low band of skulls, and a crown of skulls along the top of the stack
+local function meshPanelCrown(m, C, s, tCenter)
+	panelCollider(m, C, s, tCenter)
+	boneTiles(m, C, s, tCenter)
+	shelf(m, C, s, tCenter, 2.4)
+	skullBand(m, C, s, tCenter, 3.15, 17, 1)
+	skullBand(m, C, s, tCenter, 10.1, 18, 1.05)
+end
+
+-- a cross of skulls set into the bones
+local function meshPanelCross(m, C, s, tCenter)
+	panelCollider(m, C, s, tCenter)
+	boneTiles(m, C, s, tCenter)
+	tile(m, "BoneWallCross", C, s, tCenter, 4.9, 6.4, 6.6, 0.5)
+	if rng:NextNumber() < 0.5 then
+		skullBand(m, C, s, tCenter, 10.1, 18, 1)
+	end
+end
+
+-- carved stone in the middle, bones either side, skulls along the top
+local function meshPanelArcade(m, C, s, tCenter)
+	panelCollider(m, C, s, tCenter)
+	boneTiles(m, C, s, tCenter, { "BoneWallEnds", "CarvedArcade", "CarvedArcade", "BoneWallEnds" })
+	skullBand(m, C, s, tCenter, 10.1, 18, 1)
+end
+
+local MESH_PANELS = { meshPanelStack, meshPanelStack, meshPanelCrown, meshPanelCross, meshPanelArcade }
+
+-- one piece of PillarKit ("base", "shaft" or "capital"), or nil if it is missing
+local function kitPiece(m, piece, cf, size)
+	local kit = PROP_FOLDER and PROP_FOLDER:FindFirstChild("PillarKit")
+	local src = kit and kit:FindFirstChild(piece)
+	if not src then
+		return nil
+	end
+	local p = src:Clone()
+	p.Name = "Pillar" .. piece:sub(1, 1):upper() .. piece:sub(2)
+	p.Size = size
+	p.CFrame = cf
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.Parent = m
+	return p
+end
+
+-- a stone pillar from the kit standing at `pos`, `height` tall (just base and a stump if
+-- `broken`, its capital lying on the floor beside it; `clad`: bones packed round its foot
+-- under a ring of skulls). Looks only: the caller adds the collider. false if the kit is missing.
+kitPillar = function(m, pos, height, width, broken, clad)
+	local turn = function()
+		return CFrame.Angles(0, rng:NextInteger(0, 3) * math.pi / 2, 0)
+	end
+	local w = width or 4.5
+	if not kitPiece(m, "base", CFrame.new(pos + up(0.8)) * turn(), Vector3.new(w, 1.6, w)) then
+		return false
+	end
+	local shaftH = broken and height or height - 3
+	kitPiece(m, "shaft", CFrame.new(pos + up(1.5 + shaftH / 2)) * turn(), Vector3.new(w * 0.76, shaftH, w * 0.76))
+	if broken then
+		local fall = pos + Vector3.new(R(-1, 1), 0, R(-1, 1)).Unit * R(3, 4.5)
+		kitPiece(m, "capital", CFrame.new(fall + up(w * 0.45)) * CFrame.Angles(R(1.3, 1.8), R(0, 6.28), 0), Vector3.new(w * 0.92, 1.5, w * 0.92))
+	else
+		kitPiece(m, "capital", CFrame.new(pos + up(height - 0.75)) * turn(), Vector3.new(w * 0.92, 1.5, w * 0.92))
+	end
+	if clad and not broken then
+		for k = 0, 3 do
+			local dir = CFrame.Angles(0, k * math.pi / 2, 0).LookVector
+			local at = pos + dir * (w * 0.38 + 0.45) + up(4.6)
+			prop(m, "BoneWallEnds", CFrame.lookAt(at, at - dir), Vector3.new(w * 0.8, 6.4, 0.9)) -- (front, +Z, faces out)
+			skull(m, pos + dir * (w * 0.38 + 0.55) + up(8.4), dir, 1.1, true, true)
+		end
+	end
+	return true
+end
+
 -- ---------------------------------------------------------------- structure
-local function wallStructure(m, C, entrance, exit, noPanels, open)
+-- `first`: the very first room, whose exit carries the catacombs' famous entrance warning
+local function wallStructure(m, C, entrance, exit, noPanels, open, first)
+	local panels = propSource("BoneWallEnds") and MESH_PANELS or PANEL_BUILDERS
+	local arches = propSource("DoorArch") ~= nil
 	for s = 0, 3 do
 		if open and open[s] then
 			continue
@@ -1493,10 +1644,14 @@ local function wallStructure(m, C, entrance, exit, noPanels, open)
 		strip(H - 2.2, 1.2, 1.4, 0, HALF * 2, DARK_STONE)
 		strip(H - 3.2, 0.5, 0.9, 0, HALF * 2, STONE)
 
-		-- pilasters framing every doorway-width gap (and a couple more along the wall)
+		-- pilasters framing every doorway-width gap (and a couple more along the wall);
+		-- a doorway with a carved arch round it doesn't need them
 		for _, sg in ipairs({ -1, 1 }) do
+			if isDoor and arches then
+				continue
+			end
 			local pos = C + d * (HALF - 1.2) + t * (sg * 7.8)
-			mk(m, "Pilaster", orient(s, 2.2, H - 3.2, 2.4), CFrame.new(pos + up((H - 3.2) / 2)), STONE, WALL_MATERIAL, { CanCollide = false, CanQuery = false })
+			surface(mk(m, "Pilaster", orient(s, 2.2, H - 3.2, 2.4), CFrame.new(pos + up((H - 3.2) / 2)), STONE, WALL_MATERIAL, { CanCollide = false, CanQuery = false }), "CatacombLimestone")
 			mk(m, "PilasterBase", orient(s, 3, 1.4, 3), CFrame.new(pos - d * 0.1 + up(0.7)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
 			mk(m, "PilasterCap", orient(s, 3, 1.2, 3), CFrame.new(pos - d * 0.1 + up(H - 3.8)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
 		end
@@ -1504,12 +1659,15 @@ local function wallStructure(m, C, entrance, exit, noPanels, open)
 		-- bone panels, either side of the middle
 		for _, sg in ipairs({ -1, 1 }) do
 			if not noPanels and rng:NextNumber() > 0.35 then
-				PANEL_BUILDERS[rng:NextInteger(1, #PANEL_BUILDERS)](m, C, s, sg * PANEL_CENTER)
+				panels[rng:NextInteger(1, #panels)](m, C, s, sg * PANEL_CENTER)
 			end
 		end
 
-		-- doorway: a frieze of skulls over the arch
-		if isDoor then
+		-- doorway: a carved stone arch round it (or, without the mesh, a frieze of skulls)
+		if isDoor and arches then
+			local pos = C + d * (HALF - ARCH_SIZE.Z / 2) + up(ARCH_SIZE.Y / 2)
+			prop(m, "DoorArch", CFrame.lookAt(pos, pos + d), ARCH_SIZE)
+		elseif isDoor then
 			for i = 0, 8 do
 				skull(m, C + d * (HALF - 0.6) + t * (-5.4 + i * 1.35) + up(DH + 1.0), -d, 0.95, true)
 			end
@@ -1523,14 +1681,30 @@ local function wallStructure(m, C, entrance, exit, noPanels, open)
 		local text
 		local at
 		if s == exit then
-			text = INSCRIPTIONS[rng:NextInteger(1, #INSCRIPTIONS)]
+			text = first and "ARRÊTE ! C'EST ICI L'EMPIRE DE LA MORT" or INSCRIPTIONS[rng:NextInteger(1, #INSCRIPTIONS)]
 			at = C + d * (HALF - 0.3) + up(DH + 7.8)
 		elseif not isDoor and rng:NextNumber() < 0.5 then
 			text = INSCRIPTIONS[rng:NextInteger(1, #INSCRIPTIONS)]
 			at = C + d * (HALF - 0.3) + up(10)
 		end
 		if text then
-			local plaque = deco(m, "Plaque", Vector3.new(11, 3.4, 0.5), CFrame.lookAt(at, at - d), Color3.fromRGB(34, 31, 27), Enum.Material.Slate)
+			-- over a doorway the words are cut straight into the lintel inside the arch (as over the
+			-- real entrance); on a plain wall they sit in a carved memorial frame; else a plain slab
+			local framed, plaque
+			if isDoor and arches then
+				framed = true
+				at = C + d * (HALF - 0.05) + up(DH + 1.9)
+				plaque = deco(m, "Plaque", Vector3.new(DW - 2.5, 3.8, 0.05), -- (narrow enough to clear the arch's curve) CFrame.lookAt(at, at - d), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1 })
+			else
+				framed = prop(m, "MemorialFrame", CFrame.lookAt(at, at + d), Vector3.new(7.4, 5.55, 0.8))
+			end
+			if plaque then
+				-- (cut into the lintel above)
+			elseif framed then
+				plaque = deco(m, "Plaque", Vector3.new(7.4 * 0.72, 7.4 * 0.42, 0.05), CFrame.lookAt(at - d * 0.42, at - d), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1 })
+			else
+				plaque = deco(m, "Plaque", Vector3.new(11, 3.4, 0.5), CFrame.lookAt(at, at - d), Color3.fromRGB(34, 31, 27), Enum.Material.Slate)
+			end
 			local gui = Instance.new("SurfaceGui")
 			gui.Face = Enum.NormalId.Front
 			gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
@@ -1541,7 +1715,8 @@ local function wallStructure(m, C, entrance, exit, noPanels, open)
 			label.Size = UDim2.fromScale(1, 1)
 			label.BackgroundTransparency = 1
 			label.Text = text
-			label.TextColor3 = Color3.fromRGB(205, 195, 170)
+			-- (cut into pale stone the letters read dark; on the old dark slab, pale)
+			label.TextColor3 = framed and Color3.fromRGB(38, 32, 26) or Color3.fromRGB(205, 195, 170)
 			label.Font = Enum.Font.Antique
 			label.TextScaled = true
 			label.Parent = gui
@@ -1560,10 +1735,13 @@ local function wallStructure(m, C, entrance, exit, noPanels, open)
 			continue
 		end
 		local pos = C + Vector3.new(c.X * (HALF - 1.5), 0, c.Z * (HALF - 1.5))
-		mk(m, "CornerColumn", Vector3.new(3, H - 3, 3), CFrame.new(pos + up((H - 3) / 2)), STONE, WALL_MATERIAL, { CanCollide = false, CanQuery = false })
-		mk(m, "CornerBase", Vector3.new(3.8, 1.2, 3.8), CFrame.new(pos + up(0.6)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
-		mk(m, "CornerCap", Vector3.new(3.8, 1.2, 3.8), CFrame.new(pos + up(H - 3.6)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
-		for _, y in ipairs({ 5, 11, 17 }) do
+		local kit = kitPillar(m, pos, H - 3, 3.8)
+		if not kit then
+			mk(m, "CornerColumn", Vector3.new(3, H - 3, 3), CFrame.new(pos + up((H - 3) / 2)), STONE, WALL_MATERIAL, { CanCollide = false, CanQuery = false })
+			mk(m, "CornerBase", Vector3.new(3.8, 1.2, 3.8), CFrame.new(pos + up(0.6)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
+			mk(m, "CornerCap", Vector3.new(3.8, 1.2, 3.8), CFrame.new(pos + up(H - 3.6)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
+		end
+		for _, y in ipairs(kit and { 11 } or { 5, 11, 17 }) do
 			for _, off in ipairs({ -0.75, 0.75 }) do
 				skull(m, pos + Vector3.new(-c.X * 1.6, 0, off) + up(y), Vector3.new(-c.X, 0, 0), 1.0, true)
 				skull(m, pos + Vector3.new(off, 0, -c.Z * 1.6) + up(y), Vector3.new(0, 0, -c.Z), 1.0, true)
@@ -1800,10 +1978,10 @@ local function propDressing(m, C, open)
 	end
 end
 
-local function detailRoom(model, C, entrance, exit, typeIdx, open)
+local function detailRoom(model, C, entrance, exit, typeIdx, open, first)
 	local det = Instance.new("Model")
 	det.Name = "Detail"
-	wallStructure(det, C, entrance, exit, typeIdx == 3, open) -- the catacomb-niche room already has bone walls
+	wallStructure(det, C, entrance, exit, typeIdx == 3, open, first) -- the catacomb-niche room already has bone walls
 	ceilingAndAir(det, C)
 	floorDressing(det, C)
 	wallDressing(det, C)
@@ -2847,7 +3025,7 @@ local function generateNext()
 		ROOM_TYPES[typeIdx].build(model, C, { entranceSide = entrance, exitSide = exit })
 		addTorches(model, C)
 		addSconce(model, C, entrance, exit, open)
-		detailRoom(model, C, entrance, exit, typeIdx, open)
+		detailRoom(model, C, entrance, exit, typeIdx, open, lastIndex == 1)
 		if spec.moundDir then
 			-- middle of the 2x2 block (this cell is its north-west/north-east corner)
 			ossuaryMound(model, C + DIRS[2] * (CELL / 2) + DIRS[spec.moundDir] * (CELL / 2))

@@ -28,7 +28,12 @@ running**. Delete the old one in Studio by hand if you rename. (That is why
 - `Workspace.MenuCamera`: optional menu camera part.
 - `ServerStorage.PropModels`: prop meshes the generator clones by name (`prop()`); each is
   Model > `body` MeshPart. Cave ones: `CaveRootMass`, `CaveRootSide`, `CaveRock`,
-  `TimberFrame` (modelled side-on, width along Z), `CaveShovel`. Missing ones fall back to parts.
+  `TimberFrame` (modelled side-on, width along Z), `CaveShovel`. Ossuary kit: `BoneWallEnds`,
+  `BoneWallCross`, `CarvedArcade` (wall tiles, front = +Z), `DoorArch`, `MemorialFrame`,
+  `PillarKit` (base/shaft/capital). Missing ones fall back to parts.
+- `MaterialService`: PBR variants `CatacombLimestone` (Limestone) and `CatacombFloor` (Cobblestone).
+- Mesh generation refuses prompts about human remains; "carved stone skull ornaments" and
+  "bone ends stacked like logs" get through.
 - Game settings: HTTP requests on (Glitchless), teleports allowed.
 
 ## How the scripts talk
