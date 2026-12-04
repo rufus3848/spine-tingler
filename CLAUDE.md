@@ -30,12 +30,19 @@ running**. Delete the old one in Studio by hand if you rename. (That is why
 
 ## How the scripts talk
 All RemoteEvents/BindableEvents are created at runtime by the scripts (nothing to make by hand):
-`GameStarted`, `FlashlightFlash` (MonsterAI), `SpinetinglerSFX`, `DropItem`,
+`GameStarted`, `FlashlightFlash` (BruteAI), `DigScare` (DigAI), `SpinetinglerSFX`, `DropItem`,
 `ServerStorage.PlankBreakSound` (TombGenerator), `ReturnToMenu` (SpinetinglerSession).
 Monster state is shared through attributes on the monster model (`State`, `FlashCount`,
 `AttackCount`, `BreakCount`, `Crawl`, `TargetUserId`, `Jumpscare`). `Room_1` carries a
 `MonsterStart` attribute (centre of the cultist chamber behind it), where the first monster spawns. Lights tagged
 `TombFlicker` are flickered client-side by `TorchFlicker`.
+
+## Dig (cave creature)
+- `DigRig.rbxm` / `DigClaw.rbxm`: meshes + basic joints. `DigModel.upgradeRig` adds the pelvis,
+  two-joint neck, big forearms and claw joints in code, so the binary rig rarely needs changing.
+- `DigAnimator`: pose-key clips + procedural layers, run on every client. The server only sets
+  attributes on the model (`Clip`/`ClipT0`, or `State`/`T0`, `Event`, `Look`, `Root`, `Victim`).
+- Build order: rig/animation first, then AI, then jumpscares. Don't change all three at once.
 
 ## Rules
 - Server is authoritative. Validate every RemoteEvent argument (type, range, NaN) and

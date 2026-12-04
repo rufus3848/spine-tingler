@@ -1,22 +1,41 @@
 --[[
-	SPINETINGLER - Dig (model + animation)
+	SPINETINGLER - Dig (model + rig)
 	------------------------------------------------------------
 	SETUP: ModuleScript named "DigModel" in ReplicatedStorage (the game).
+	Needs ReplicatedStorage > DigRig (the creature), DigClaw (one claw) and DigAnimator.
 	DigAI (server) builds it; DigClient animates it on every player's screen.
 
-	A huge, hunched, mole-like thing that stands as tall as the tunnel: matted
-	black fur, bald pink mange, a long snout ending in a twitching star of pink
-	feelers, tiny milky blind eyes, and huge spade paws with long curved claws
-	that drip blood. Its mouth stays shut until it goes for you: then the jaw
-	drops wide open on rows of teeth.
+	A huge, hunched, mole-like thing that stands as tall as the tunnel: shaggy matted
+	fur, a raw red snout ending in a star of feelers, sunken eyes, oversized digging
+	forearms and long crooked claws. Its mouth stays shut until it goes for you.
 
-	Built from ReplicatedStorage > DigRig at a given height H, then posed through its
-	Motor6D joints (DigModel.pose). DigModel.animate turns its State attribute into poses.
+	THE RIG
+	DigRig holds the meshes and the basic joints. The first time the server builds a
+	Dig, it upgrades a copy of that rig (see upgradeRig) with:
+	  - a Pelvis between the root and the torso, so the spine bends and arches on
+	    its own while the legs stay planted (Waist: Root->Pelvis, Spine: Pelvis->Torso,
+	    HipL/R: Pelvis->Thigh)
+	  - a two-joint neck (NeckLower: Torso->NeckBase, NeckUpper: NeckBase->Head) for
+	    the unnaturally flexible neck
+	  - oversized forearms and paws (FOREARM_SCALE, PAW_SCALE)
+	  - four long crooked claws on each paw, each on its own joint (ClawL1..4, ClawR1..4)
+	  - an AnimationController + Animator, so uploaded animations can drive it
+	Root is the only anchored part, so the creature costs no physics.
 ]]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Anim = require(ReplicatedStorage:WaitForChild("DigAnimator"))
 
 local DigModel = {}
 
--- seconds
+--// CONFIG ------------------------------------------------------
+local FOREARM_SCALE = 1.25 -- how much bigger the forearms are than the sculpted ones
+local PAW_SCALE = 1.4 -- ...and the digging paws
+local CLAW_LENGTH = 0.68 -- claw length, as a fraction of the paw's height
+local CLAWS_PER_PAW = 4
+--// END CONFIG --------------------------------------------------
+
+-- seconds (DigAI and DigClient use these)
 DigModel.TIMING = {
 	burst = 0.55, -- bursting out of the dirt
 	watch = 5, -- stands watching you this long, then burrows away
@@ -28,199 +47,202 @@ DigModel.TIMING = {
 	kill = 0.62, -- when the slash lands (you die)
 }
 
--- The creature itself: ReplicatedStorage > DigRig, built from custom meshes (body, head,
--- jaw, arms, clawed paws, legs, teeth, hanging fur) and rigged with Motor6D joints:
---   Root -Waist-> Torso -Neck-> Head -JawHinge-> Jaw
---   Torso -ShoulderL/R-> UpperArm -ElbowL/R-> Forearm -WristL/R-> Paw
---   Torso -HipL/R-> Thigh -KneeL/R-> Shin
--- Root is the only anchored part, so the whole thing costs no physics. Poses are set
--- through each Motor6D's Transform (so Roblox animations can drive it later as well).
-local TEMPLATE = game:GetService("ReplicatedStorage"):WaitForChild("DigRig")
+local TEMPLATE = ReplicatedStorage:WaitForChild("DigRig")
+local CLAW = ReplicatedStorage:WaitForChild("DigClaw")
+
+--// RIG UPGRADE -------------------------------------------------------
+local function findJoint(model, name)
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("Motor6D") and d.Name == name then
+			return d
+		end
+	end
+	error("[DigModel] DigRig has no joint called " .. name)
+end
+
+local function hidden(model, name, cf)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Size = Vector3.new(0.4, 0.4, 0.4)
+	p.Transparency = 1
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.Massless = true
+	p.CastShadow = false
+	p.CFrame = cf
+	p.Parent = model
+	return p
+end
+
+local function joint(name, p0, p1, pivot)
+	local m = Instance.new("Motor6D")
+	m.Name = name
+	m.Part0 = p0
+	m.Part1 = p1
+	m.C0 = p0.CFrame:Inverse() * pivot
+	m.C1 = p1.CFrame:Inverse() * pivot
+	m.Parent = p0
+	return m
+end
+
+-- grows `part` by `s` about its own joints (everything hanging off it follows)
+local function grow(model, part, s)
+	part.Size *= s
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("Motor6D") then
+			if d.Part1 == part then
+				d.C1 = CFrame.new(d.C1.Position * s) * d.C1.Rotation
+			end
+			if d.Part0 == part then
+				d.C0 = CFrame.new(d.C0.Position * s) * d.C0.Rotation
+			end
+		end
+	end
+	for _, a in ipairs(part:GetChildren()) do
+		if a:IsA("Attachment") then
+			a.Position *= s
+		end
+	end
+end
+
+-- where Part1 of joint `j` sits at rest
+local function restOf(j)
+	return j.Part0.CFrame * j.C0 * j.C1:Inverse()
+end
+
+local function upgradeRig(t)
+	local root, torso, head = t.Root, t.Torso, t.Head
+
+	-- DigRig's fur strands were saved with world positions in their local Position
+	-- (so they floated off the body); move each one back onto its part
+	for _, b in ipairs(t:GetDescendants()) do
+		if b:IsA("Beam") and b.Name == "Hair" then
+			for _, a in ipairs({ b.Attachment0, b.Attachment1 }) do
+				a.Position = a.Parent.CFrame:PointToObjectSpace(a.Position)
+			end
+		end
+	end
+
+	-- pelvis: the spine bends on its own, the legs hang from here
+	local waist = findJoint(t, "Waist")
+	local hipPivot = root.CFrame * waist.C0
+	local pelvis = hidden(t, "Pelvis", hipPivot)
+	waist.Part1 = pelvis
+	waist.C1 = pelvis.CFrame:Inverse() * hipPivot
+	joint("Spine", pelvis, torso, hipPivot)
+	for _, name in ipairs({ "HipL", "HipR" }) do
+		local hip = findJoint(t, name)
+		local pivot = torso.CFrame * hip.C0
+		hip.Part0 = pelvis
+		hip.C0 = pelvis.CFrame:Inverse() * pivot
+		hip.Parent = pelvis
+	end
+
+	-- a two-joint neck
+	local neck = findJoint(t, "Neck")
+	local lower = torso.CFrame * neck.C0
+	local upper = CFrame.new(lower.Position:Lerp(head.Position, 0.55))
+	local neckBase = hidden(t, "NeckBase", lower)
+	neck.Name = "NeckLower"
+	neck.Part1 = neckBase
+	neck.C1 = neckBase.CFrame:Inverse() * lower
+	joint("NeckUpper", neckBase, head, upper)
+
+	-- oversized digging arms, and long crooked claws on their own joints
+	for _, side in ipairs({ "L", "R" }) do
+		local elbow, wrist = findJoint(t, "Elbow" .. side), findJoint(t, "Wrist" .. side)
+		local fore, paw = elbow.Part1, wrist.Part1
+		grow(t, fore, FOREARM_SCALE)
+		fore.CFrame = restOf(elbow)
+		grow(t, paw, PAW_SCALE)
+		paw.CFrame = restOf(wrist)
+		local s = paw.Size
+		local L = s.Y * CLAW_LENGTH
+		for i = 1, CLAWS_PER_PAW do
+			local across = ((i - 1) / (CLAWS_PER_PAW - 1) - 0.5) * s.X * 0.62
+			local base = paw.CFrame * CFrame.new(across, -s.Y * 0.38, -s.Z * 0.22)
+			local claw = CLAW:Clone()
+			claw.Name = "Claw" .. side .. i
+			claw.Size = Vector3.new(0.24, L, L * 0.6)
+			-- hanging from the fingertip, splayed a little, its hook curving forward
+			claw.CFrame = base * CFrame.Angles(0.18, 0, (i - (CLAWS_PER_PAW + 1) / 2) * -0.1) * CFrame.new(0, -L / 2, -L * 0.08)
+			claw.Parent = t
+			joint("Claw" .. side .. i, paw, claw, base)
+		end
+	end
+
+	-- so uploaded animations can play on it (DigAnimator.ANIMATION_IDS)
+	local controller = Instance.new("AnimationController")
+	controller.Parent = t
+	Instance.new("Animator").Parent = controller
+	t:SetAttribute("RigVersion", 2)
+end
+
+local prepared
+local function preparedRig()
+	if not prepared then
+		prepared = TEMPLATE:Clone()
+		upgradeRig(prepared)
+		-- self-check: every joint the animator drives exists
+		for _, name in ipairs({ "Waist", "Spine", "NeckLower", "NeckUpper", "JawHinge", "ShoulderL", "ShoulderR", "ElbowL", "ElbowR", "WristL", "WristR", "HipL", "HipR", "KneeL", "KneeR", "ClawL1", "ClawR4" }) do
+			findJoint(prepared, name)
+		end
+	end
+	return prepared
+end
 
 function DigModel.build(H)
-	local model = TEMPLATE:Clone()
+	local model = preparedRig():Clone()
 	model.Name = "Dig"
 	model:ScaleTo(H / TEMPLATE:GetAttribute("BaseHeight"))
 	model:SetAttribute("Height", H)
 	return model
 end
 
---// POSING ----------------------------------------------------------
-local cache = setmetatable({}, { __mode = "k" })
-
-local function rigOf(model)
-	local c = cache[model]
-	if not c then
-		c = { j = {}, mouth = {}, feelers = {}, root = model.PrimaryPart }
-		for _, d in ipairs(model:GetDescendants()) do
-			if d:IsA("Motor6D") then
-				c.j[d.Name] = d
-			elseif d:IsA("Beam") and d.Name == "Feeler" then
-				table.insert(c.feelers, { beam = d, c0 = d.CurveSize0, c1 = d.CurveSize1 })
-			elseif d:IsA("BasePart") and d:GetAttribute("Mouth") then
-				table.insert(c.mouth, d)
-			end
-		end
-		local head = model:FindFirstChild("Head")
-		local maw = model:FindFirstChild("Maw")
-		c.mouthOff = head and maw and head.CFrame:Inverse() * maw.CFrame or CFrame.new()
-		cache[model] = c
-	end
-	return c
-end
-
-local function set(j, cf)
-	if j then
-		j.Transform = cf
-	end
-end
-
--- where Part1 of joint `j` ends up, given where its Part0 is
-local function through(cf, j)
-	return cf * j.C0 * j.Transform * j.C1:Inverse()
-end
-
--- p: rise (0 buried .. 1 standing), bob, lean, roll, yaw (body turn), headYaw, headPitch,
--- headRoll, jaw (0..1), feel (star-nose feeler twitch), armL / armR = { raise, out, elbow, wrist }
--- Returns { head = the head's frame, mouth = the middle of its mouth } (for the jumpscare camera).
+--// POSING AND ANIMATION ------------------------------------------------
+-- Pose it directly (used by the server to put a new Dig underground before it bursts out).
+-- p: any DigAnimator pose keys, e.g. { rise = 0 }
 function DigModel.pose(model, rootCF, p)
-	local H = model:GetAttribute("Height") or 14
-	local r = rigOf(model)
-	if not r.root then
-		return nil
-	end
-	local rootAt = rootCF * CFrame.Angles(0, p.yaw or 0, 0) * CFrame.new(0, -(1 - (p.rise or 1)) * H * 1.08, 0)
-	r.root.CFrame = rootAt
-
-	local lean = (p.lean or 0.28) - 0.28 -- (the model is already hunched; this is extra)
-	local roll = p.roll or 0
-	set(r.j.Waist, CFrame.new(0, p.bob or 0, 0) * CFrame.Angles(-lean * 0.9, 0, roll))
-	-- the legs stay planted while the body leans over them
-	set(r.j.HipL, CFrame.Angles(lean * 0.9, 0, -roll))
-	set(r.j.HipR, CFrame.Angles(lean * 0.9, 0, -roll))
-	set(r.j.KneeL, CFrame.new())
-	set(r.j.KneeR, CFrame.new())
-	set(r.j.Neck, CFrame.Angles(p.headPitch or 0, p.headYaw or 0, p.headRoll or 0))
-	set(r.j.JawHinge, CFrame.Angles(-(p.jaw or 0) * 1.0, 0, 0))
-	for _, side in ipairs({ "L", "R" }) do
-		local a = (side == "L" and p.armL or p.armR) or {}
-		local sx = side == "L" and -1 or 1
-		set(r.j["Shoulder" .. side], CFrame.Angles((a.raise or 0.6) - 0.6, 0, ((a.out or 0.3) - 0.3) * sx))
-		set(r.j["Elbow" .. side], CFrame.Angles((a.elbow or -0.5) + 0.5, 0, 0))
-		set(r.j["Wrist" .. side], CFrame.Angles((a.wrist or 0) * 0.8, 0, 0))
-	end
-
-	-- the star of feelers on its nose twitches as it sniffs
-	local feel = p.feel or 0
-	for i, f in ipairs(r.feelers) do
-		f.beam.CurveSize0 = f.c0 + math.sin(feel * 9 + i * 1.7) * 0.22
-		f.beam.CurveSize1 = f.c1 + math.cos(feel * 7 + i * 2.3) * 0.18
-	end
-
-	local open = (p.jaw or 0) > 0.06
-	for _, m in ipairs(r.mouth) do
-		m.Transparency = open and 0 or 1
-	end
-
-	-- (the joints only move the parts on the next frame, so work the head out here)
-	local torso = r.j.Waist and through(rootAt, r.j.Waist)
-	local head = torso and r.j.Neck and through(torso, r.j.Neck)
-	return { head = head, mouth = head and (head * r.mouthOff).Position }
+	return Anim.apply(model, rootCF, p)
 end
 
---// ANIMATION (what each State looks like) ---------------------------
+-- What each of DigAI's states plays (until the new AI sets "Clip" itself)
+local STATE_CLIPS = { Burst = "EmergeFast", Watch = "Stare", Burrow = "Retreat", Scare = "Attack" }
+
 local function ease(u)
 	return 1 - (1 - math.clamp(u, 0, 1)) ^ 3
 end
 
--- a value that jumps to a new random spot `rate` times a second (the jerky look)
-local function steps(seed, t, rate, k)
-	return math.noise(seed, math.floor(t * rate) + k * 17.3, k)
-end
-
--- `now`: workspace:GetServerTimeNow(); `look`: where its head should turn (the camera)
+-- Animates it for this frame. `now`: workspace:GetServerTimeNow(); `look`: what its
+-- head should turn toward (the camera). Returns { head, mouth } for the jumpscare camera.
 function DigModel.animate(model, now, look)
 	local root = model:GetAttribute("Root")
 	if typeof(root) ~= "CFrame" then
 		return nil
 	end
 	local H = model:GetAttribute("Height") or 14
-	local state = model:GetAttribute("State")
-	local t = now - (model:GetAttribute("T0") or now)
-	local seed = model:GetAttribute("Seed") or 0
-	local T = DigModel.TIMING
+	local clip = model:GetAttribute("Clip")
+	local t0 = model:GetAttribute("ClipT0")
+	if not clip then
+		local state = model:GetAttribute("State")
+		clip = STATE_CLIPS[state] or "UndergroundCrawl"
+		t0 = model:GetAttribute("T0") or now
+	end
 
-	-- in the jumpscare it turns square onto its victim and lunges at them
-	if state == "Scare" then
+	-- in the kill it turns square onto its victim and lunges at them
+	if clip == "Attack" then
 		local victim = model:GetAttribute("Victim")
 		if typeof(victim) == "Vector3" then
 			local to = Vector3.new(victim.X - root.X, 0, victim.Z - root.Z)
 			if to.Magnitude > 0.1 then
-				local u = math.clamp(t / (T.snap + T.lunge), 0, 1)
+				local T = DigModel.TIMING
+				local u = math.clamp((now - t0) / (T.snap + T.lunge), 0, 1)
 				root = CFrame.lookAt(root.Position, root.Position + to) + to.Unit * math.max(0, to.Magnitude - 0.3 * H) * ease(u)
 			end
 		end
 	end
-
-	-- turn the head toward `look`, with a jittery wander on top
-	local yaw, pitch = 0, 0
-	if look then
-		local tq = math.floor(t * 7) / 7
-		local rel = root:PointToObjectSpace(look)
-		local flat = math.max(1, math.sqrt(rel.X * rel.X + rel.Z * rel.Z))
-		yaw = math.clamp(math.atan2(-rel.X, -rel.Z), -1.3, 1.3)
-		pitch = math.clamp(math.atan2(rel.Y - 0.82 * H, flat), -0.9, 0.5)
-		yaw += math.noise(seed, tq * 3) * 0.15
-	end
-
-	local p = { feel = t }
-	if state == "Burst" then
-		local u = t / T.burst
-		p.rise = math.min(1.04, ease(u) * 1.04)
-		p.lean = -0.25 + 0.5 * ease(u)
-		p.headPitch = 0.5 * (1 - u) + pitch * u
-		p.headYaw = yaw * u
-		-- claws thrust up out of the dirt first, then come down
-		local raise = 3 - 2.2 * ease(u)
-		p.armL = { raise = raise, out = 0.45, elbow = -0.3 }
-		p.armR = { raise = raise + 0.15, out = 0.45, elbow = -0.3 }
-	elseif state == "Watch" then
-		p.rise = 1
-		p.bob = math.sin(t * 2.3) * 0.006 * H
-		local twitch = steps(seed, t, 3, 1) > 0.3 and 1 or 0 -- now and then the whole body jerks
-		p.lean = 0.28 + math.sin(t * 2.3) * 0.03 + twitch * steps(seed, t, 12, 2) * 0.12
-		p.roll = steps(seed, t, 1.6, 3) * 0.12
-		p.headYaw = yaw
-		p.headPitch = pitch + steps(seed, t, 2.2, 4) * 0.2
-		p.headRoll = steps(seed, t, 1.4, 5) * 0.9 -- that tilted, curious stare
-		p.feel = t * 1.6
-		-- claws flexing, each arm on its own jerky rhythm
-		p.armL = { raise = 0.95 + steps(seed, t, 5, 6) * 0.2, out = 0.35, elbow = -0.7 + steps(seed, t, 6, 7) * 0.35, wrist = steps(seed, t, 4, 8) * 0.4 }
-		p.armR = { raise = 1.0 + steps(seed, t, 5, 9) * 0.2, out = 0.35, elbow = -0.7 + steps(seed, t, 6, 10) * 0.35, wrist = steps(seed, t, 4, 11) * 0.4 }
-	elseif state == "Burrow" then
-		local u = math.clamp(t / T.burrow, 0, 1)
-		p.rise = 1 - u ^ 1.5
-		p.lean = 0.3 + 0.6 * u
-		p.headPitch = -0.7 * u
-		-- digging: paws clawing down in turns
-		p.armL = { raise = 1.4 + math.sin(t * 24) * 0.7, out = 0.4, elbow = -0.6 }
-		p.armR = { raise = 1.4 + math.sin(t * 24 + math.pi) * 0.7, out = 0.4, elbow = -0.6 }
-	elseif state == "Scare" then
-		p.rise = 1
-		local u = math.clamp(t / (T.snap + T.lunge), 0, 1)
-		p.lean = 0.35 + 0.45 * ease(u) + math.noise(t * 30, seed) * 0.05
-		p.headYaw = yaw + math.noise(t * 40, 1) * 0.06
-		p.headPitch = pitch + math.noise(t * 40, 2) * 0.06
-		p.headRoll = math.noise(t * 25, 3) * 0.15
-		p.jaw = math.clamp(t / 0.15, 0, 1) * (0.9 + 0.1 * math.sin(t * 70))
-		p.feel = t * 5
-		p.armL = { raise = 1.6, out = 0.2, elbow = -0.3 + math.noise(t * 20, 4) * 0.3 }
-		local s = math.clamp((t - T.windup - T.snap) / T.slash, 0, 1)
-		p.armR = { raise = 2.9 - 2.4 * s, out = 0.55 - 1.3 * s, elbow = -1.3 + 1.1 * s, wrist = 0.4 - 0.6 * s }
-	else
-		p.rise = 0
-	end
-	return DigModel.pose(model, root, p)
+	return Anim.update(model, clip, t0, now, root, model:GetAttribute("Look") or look)
 end
 
 return DigModel
