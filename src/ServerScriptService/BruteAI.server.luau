@@ -7,23 +7,12 @@
 	2. Add BruteAnimator (LocalScript in StarterPlayerScripts) so it moves.
 	3. Use the updated menu script (it tells this script when Play is pressed).
 
-<<<<<<< HEAD:src/ServerScriptService/BruteAI.server.luau
 	THE BRUTE:
 	- Huge, starved, completely black, with a hinged jaw full of teeth,
 	  glowing white eyes, trailing tendrils and claws that reach the floor.
 	- It appears out of sight behind you, stands still for the GRACE PERIOD
 	  (12 seconds for the first one of the game, 4 after that), then hunts the nearest player.
 	- It re-appears every 2-3 rooms (random). See the config below.
-=======
-	THE MONSTER:
-	- Uses ServerStorage.MonsterRig (the skinned mesh creature) when it exists,
-	  otherwise the old block-built black creature below.
-	- The first one appears in the cultist chamber behind the spawn room and
-	  has to tear through its planks to get out (START_IN_CULTIST_ROOM).
-	- Later ones appear out of sight behind you, stand still for the GRACE PERIOD,
-	  then stares at you, then hunts the nearest player.
-	- It re-appears every few rooms (random). See the config below.
->>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90:src/ServerScriptService/MonsterAI.server.luau
 	- Sometimes it waits for you in the NEXT room, behind the planks.
 	- It tears planks off one at a time (1 per second) to reach you,
 	  and it hunts from a very long way away.
@@ -67,16 +56,9 @@ local STARE_ENABLED = true
 local STARE_TIME = 3 -- seconds
 
 -- When it appears
-<<<<<<< HEAD:src/ServerScriptService/BruteAI.server.luau
 local FIRST_SPAWN_ROOM = 1 -- first appearance when you reach this room (1 = right as the game starts; use 2-3 for the real game)
 local SPAWN_EVERY_MIN = 1 -- after that it appears again every 2-3 rooms (random)
 local SPAWN_EVERY_MAX = 8
-=======
-local FIRST_SPAWN_ROOM = 1 -- first appearance when you reach this room (1 = right as the game starts)
-local START_IN_CULTIST_ROOM = true -- the first one appears in the boarded-up cultist chamber behind the spawn room
-local SPAWN_EVERY_MIN = 2 -- after that it appears again every MIN-MAX rooms (random)
-local SPAWN_EVERY_MAX = 4
->>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90:src/ServerScriptService/MonsterAI.server.luau
 local REPLACE_EXISTING = false -- if one is still alive when the next is due, it is replaced by a fresh one behind you
 local RESPAWN_DELAY = 1 -- seconds before a new one if it falls out of the tomb or is left far behind
 local MIN_SPAWN_DISTANCE = 18 -- it never appears closer than this to a player
@@ -721,11 +703,7 @@ end
 
 --// SPAWN LOCATION ----------------------------------------------
 -- Four clear spots per room, on the lines running through the doorways.
-<<<<<<< HEAD:src/ServerScriptService/BruteAI.server.luau
 -- (Room props never sit on those lines, so the brute can't spawn inside one.)
-=======
--- (Room props never sit on those lines, so the monster can't spawn inside one.)
->>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90:src/ServerScriptService/MonsterAI.server.luau
 local SPOT_OFFSETS = {}
 for _, d in ipairs({ 18, 28 }) do
 	table.insert(SPOT_OFFSETS, Vector3.new(d, 0, 0))
@@ -1266,20 +1244,7 @@ local function rollInterval()
 end
 
 local nextSpawnRoom = FIRST_SPAWN_ROOM -- the room that triggers the next appearance
-<<<<<<< HEAD:src/ServerScriptService/BruteAI.server.luau
 local respawnAt = nil -- set when the brute got lost and needs replacing
-=======
-local cultistRoomUsed = not START_IN_CULTIST_ROOM
-
--- The middle of the summoning circle in the cultist chamber (set by the tomb generator)
-local function cultistSpot()
-	local folder = workspace:FindFirstChild("TombRooms")
-	local room1 = folder and folder:FindFirstChild("Room_1")
-	local spot = room1 and room1:GetAttribute("MonsterStart")
-	return typeof(spot) == "Vector3" and spot or nil
-end
-local respawnAt = nil -- set when the monster got lost and needs replacing
->>>>>>> 9536bd46741aa8dc3a4a9dfeac51ce1c6d947c90:src/ServerScriptService/MonsterAI.server.luau
 local nextSpawnCheck = 0
 local startTime = os.clock()
 local warnedRooms = false
