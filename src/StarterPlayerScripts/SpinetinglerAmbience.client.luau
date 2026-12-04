@@ -7,7 +7,11 @@
 	under everything, and every so often a quiet sound comes from somewhere
 	in the dark around you: a drip, wood creaking, something settling, chains,
 	a whisper, a far-off moan. Each one comes from a random direction a fair
-	way off, so you never quite know where. In the tunnels it all fades out.
+	way off, so you never quite know where.
+
+	In the dirt caves that fades out and the air closes in: the fog comes nearer
+	and turns brown, and the sounds are close by: water dripping, old timbers
+	creaking, earth shifting and settling around you.
 ]]
 
 local Players = game:GetService("Players")
@@ -41,6 +45,24 @@ local ONE_SHOTS = {
 	{ "rbxassetid://9120494643", 0.12, 0.8, 0.95 }, -- slow breathing, close
 }
 
+-- the caves { id, volume, slowest, fastest playback }
+local CAVE_GAP = { 4, 10 }
+local CAVE_SHOTS = {
+	{ "rbxassetid://9126190654", 0.45, 0.8, 1 }, -- drips
+	{ "rbxassetid://9126190343", 0.45, 0.8, 1 },
+	{ "rbxassetid://9120838740", 0.3, 0.35, 0.5 }, -- a timber prop groaning
+	{ "rbxassetid://9126239755", 0.3, 0.35, 0.5 }, -- earth settling
+	{ "rbxassetid://9120839552", 0.25, 0.3, 0.45 },
+}
+-- how the air looks in the caves (the catacomb look is whatever the server set)
+local CAVE_AIR = {
+	fogEnd = 42,
+	density = 0.58,
+	haze = 2.8,
+	color = Color3.fromRGB(34, 25, 17),
+	tint = Color3.fromRGB(238, 224, 205),
+}
+
 local beds = {}
 for _, b in ipairs(BED) do
 	local s = Instance.new("Sound")
@@ -54,16 +76,40 @@ for _, b in ipairs(BED) do
 	table.insert(beds, { sound = s, volume = b.volume })
 end
 
--- is the player somewhere the ambience belongs? (in a catacomb room, alive, menu closed)
-local function inRoom()
+-- where is the player? "stone" (a catacomb room), "cave", or nil (dead, menu open)
+local function zone()
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not (hum and hum.Health > 0) or playerGui:FindFirstChild("SpinetinglerMenu") then
-		return false
+		return nil
 	end
 	local idx = player:GetAttribute("TombRoom")
 	local room = typeof(idx) == "number" and rooms:FindFirstChild("Room_" .. idx)
-	return room ~= nil and room:GetAttribute("RoomType") ~= "Dirt Tunnel"
+	if not room then
+		return nil
+	end
+	return room:GetAttribute("RoomType") == "Dirt Tunnel" and "cave" or "stone"
+end
+
+-- the air: tweened between the catacombs and the caves
+local Lighting = game:GetService("Lighting")
+local stoneAir
+local inCave = false
+local function setCaveAir(on)
+	if on == inCave then
+		return
+	end
+	local atmo, grade = Lighting:FindFirstChild("TombAtmosphere"), Lighting:FindFirstChild("TombGrade")
+	if not (atmo and grade) then
+		return
+	end
+	stoneAir = stoneAir or { fogEnd = Lighting.FogEnd, density = atmo.Density, haze = atmo.Haze, color = atmo.Color, tint = grade.TintColor }
+	inCave = on
+	local a = on and CAVE_AIR or stoneAir
+	local info = TweenInfo.new(on and 3 or 4)
+	TweenService:Create(Lighting, info, { FogEnd = a.fogEnd }):Play()
+	TweenService:Create(atmo, info, { Density = a.density, Haze = a.haze, Color = a.color }):Play()
+	TweenService:Create(grade, info, { TintColor = a.tint }):Play()
 end
 
 local active = false
@@ -77,12 +123,15 @@ local function setActive(on)
 	end
 end
 
--- a sound from somewhere in the dark, 18-40 studs away in a random direction
-local function oneShot()
-	local pick = ONE_SHOTS[math.random(#ONE_SHOTS)]
+-- a sound from somewhere in the dark, in a random direction:
+-- 18-40 studs away in the catacombs, close by (5-17) in the caves
+local function oneShot(cave)
+	local list = cave and CAVE_SHOTS or ONE_SHOTS
+	local pick = list[math.random(#list)]
 	local cam = workspace.CurrentCamera
 	local a = math.random() * math.pi * 2
-	local pos = cam.CFrame.Position + Vector3.new(math.cos(a), 0, math.sin(a)) * (18 + math.random() * 22) + Vector3.new(0, math.random() * 8 - 2, 0)
+	local dist = cave and 5 + math.random() * 12 or 18 + math.random() * 22
+	local pos = cam.CFrame.Position + Vector3.new(math.cos(a), 0, math.sin(a)) * dist + Vector3.new(0, math.random() * 8 - 2, 0)
 	local holder = Instance.new("Part")
 	holder.Name = "AmbienceSource"
 	holder.Anchored = true
@@ -107,10 +156,12 @@ end
 
 local nextShot = os.clock() + GAP[1]
 RunService.Heartbeat:Connect(function()
-	local on = inRoom()
-	setActive(on)
-	if on and os.clock() >= nextShot then
-		nextShot = os.clock() + GAP[1] + math.random() * (GAP[2] - GAP[1])
-		oneShot()
+	local z = zone()
+	setActive(z == "stone")
+	setCaveAir(z == "cave")
+	if z and os.clock() >= nextShot then
+		local gap = z == "cave" and CAVE_GAP or GAP
+		nextShot = os.clock() + gap[1] + math.random() * (gap[2] - gap[1])
+		oneShot(z == "cave")
 	end
 end)

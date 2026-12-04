@@ -70,6 +70,8 @@ local PASSAGE_MAX_LENGTH = 3 -- a run of passages is 1..this many rooms long
 local PASSAGE_MIN_WIDTH = 6 -- studs; the narrowest tunnels
 local PASSAGE_MAX_WIDTH = 9
 local PASSAGE_CEILING = 10 -- studs; low ceiling over the passages
+local CAVE_TUNNEL_RADIUS = 3.9 -- studs; the dirt burrows are about twice this tall (a player only just fits)
+local CAVE_CHAMBER_CHANCE = 0.8 -- chance a cave cell opens into a small chamber halfway (where Dig can come up)
 local BIG_ROOM_CHANCE = 0.2 -- chance that a huge room begins here (long halls and 2x2 grand halls)
 local SYRINGE_CHANCE = 0.06 -- chance each new room (after the first) has a stamina syringe: about 1 room in 16
 local LOOSE_BONES = 0.4 -- how many loose bones lie around (floors, piles, tunnels, graves); 1 = the old amount
@@ -1990,13 +1992,14 @@ terrain:SetMaterialColor(Enum.Material.Ground, Color3.fromRGB(58, 44, 32))
 terrain:SetMaterialColor(Enum.Material.Mud, Color3.fromRGB(44, 34, 25))
 terrain:SetMaterialColor(Enum.Material.Rock, Color3.fromRGB(70, 64, 56))
 
--- a root hanging down from `top`, in a few crooked pieces that get thinner
-local function hangingRoot(m, top, len)
+-- a root hanging down from `top` (or growing along `dir`), in a few crooked pieces that get thinner
+local function hangingRoot(m, top, len, dir)
+	dir = dir or Vector3.new(0, -1, 0)
 	local p = top
 	local thick = R(0.22, 0.4)
 	for _ = 1, rng:NextInteger(2, 4) do
 		local seg = len / 3
-		local nextP = p + Vector3.new(R(-0.8, 0.8), -seg, R(-0.8, 0.8))
+		local nextP = p + dir * seg + Vector3.new(R(-0.8, 0.8), 0, R(-0.8, 0.8))
 		deco(m, "Root", Vector3.new(seg + 0.1, thick, thick), CFrame.lookAt((p + nextP) / 2, nextP) * CFrame.Angles(0, math.rad(90), 0), ROOT, Enum.Material.Wood, { Shape = Enum.PartType.Cylinder })
 		p = nextP
 		thick *= 0.7
@@ -2113,83 +2116,471 @@ local function decayRoom(model, C, d, open, tintOnly)
 	det.Parent = model
 end
 
--- ---------------------------------------------------------------- dirt tunnels
--- Past tunnelFrom, each cell is solid earth with a rough tunnel dug through it,
--- from the entrance to the middle and on to the exit, bones sticking out of the dirt.
+-- ---------------------------------------------------------------- dirt caves
+-- Past tunnelFrom, each cell is solid earth with a tight, twisting burrow dug through it,
+-- only just tall enough to walk upright in. Most cells open out halfway into a small,
+-- cramped chamber (roots, a cave-in, mud, or abandoned diggings). The chambers are the only
+-- places tall enough for Dig to burst out (it needs 9+ studs).
 local TUNNEL_BLOCK = Vector3.new(CELL, H + 8, CELL)
+local CHAMBERS = { "Root Chamber", "Collapsed Chamber", "Mud Chamber", "Buried Chamber" }
+local WATER = Color3.fromRGB(26, 25, 23)
+
+local CAVE_RAY = RaycastParams.new()
+CAVE_RAY.FilterType = Enum.RaycastFilterType.Include
+CAVE_RAY.FilterDescendantsInstances = { terrain }
 
 local function clearTunnel(C)
 	terrain:FillBlock(CFrame.new(C + up(H / 2)), TUNNEL_BLOCK, Enum.Material.Air)
 end
 
-local function buildTunnel(m, C, entrance, exit)
-	terrain:FillBlock(CFrame.new(C + up(H / 2)), TUNNEL_BLOCK, Enum.Material.Ground)
-	local seed = R(0, 1000)
-	local points = {}
-	-- each half: from a doorway mouth (sized like a doorway, so the planks fit) to the middle
-	for _, s in ipairs({ entrance, exit }) do
-		if s then
-			local mouth = C + DIRS[s] * (CELL / 2)
-			local perp = tangentOf(s)
-			local wobble = R(-3, 3)
-			for k = 0, 18 do
-				local a = k / 18
-				local p = mouth:Lerp(C, a) + perp * math.sin(a * math.pi) * wobble
-				-- a doorway-sized mouth, widening into a rough, uneven tube
-				local r = 6 + math.clamp(a * 3, 0, 1) * (2 + 2.5 * (math.noise(seed, a * 3) + 0.5))
-				table.insert(points, { p = p, r = r, perp = perp })
+-- where a ray from `from` along `dir` meets the dirt (position, normal), or nil
+local function caveHit(from, dir)
+	local r = workspace:Raycast(from, dir, CAVE_RAY)
+	if r then
+		return r.Position, r.Normal
+	end
+	return nil
+end
+
+-- an invisible holder with a particle emitter
+local function emitter(m, name, cf, size, props)
+	local holder = deco(m, name, size, cf, MUD, Enum.Material.SmoothPlastic, { Transparency = 1 })
+	local e = Instance.new("ParticleEmitter")
+	e.LightInfluence = 1
+	for k, v in pairs(props) do
+		e[k] = v
+	end
+	e.Parent = holder
+	return e
+end
+
+-- dirt trickling from the roof (the whole place feels like it could come down)
+local function dirtFall(m, at, rate)
+	emitter(m, "DirtFall", CFrame.new(at - up(0.3)), Vector3.new(2, 0.2, 2), {
+		Rate = rate,
+		Lifetime = NumberRange.new(1, 1.6),
+		Speed = NumberRange.new(0, 0),
+		Acceleration = Vector3.new(0, -18, 0),
+		Size = NumberSequence.new(0.1),
+		Color = ColorSequence.new(MUD),
+	})
+end
+
+-- water dripping from the roof
+local function drip(m, at)
+	emitter(m, "Drip", CFrame.new(at - up(0.3)), Vector3.new(0.3, 0.2, 0.3), {
+		Rate = R(0.4, 1.2),
+		Lifetime = NumberRange.new(0.7, 0.9),
+		Speed = NumberRange.new(0, 0),
+		Acceleration = Vector3.new(0, -40, 0),
+		Size = NumberSequence.new(0.06),
+		Color = ColorSequence.new(Color3.fromRGB(120, 125, 130)),
+		Transparency = NumberSequence.new(0.3),
+	})
+end
+
+-- a root growing out of the earth at `base`, reaching along `dir`
+local function caveRoot(m, base, dir, len)
+	if not prop(m, "CaveRootSide", CFrame.lookAt(base + dir * len * 0.35, base + dir * len) * CFrame.Angles(0, 0, R(0, 6.28)), len) then
+		hangingRoot(m, base, len, dir)
+	end
+end
+
+-- a knot of roots hanging from the roof at `top`
+local function rootMass(m, top, len)
+	if not prop(m, "CaveRootMass", CFrame.new(top - up(len * 0.45)) * CFrame.Angles(0, R(0, 6.28), 0), len) then
+		for _ = 1, 3 do
+			hangingRoot(m, top + Vector3.new(R(-0.6, 0.6), 0, R(-0.6, 0.6)), len * R(0.6, 1))
+		end
+	end
+end
+
+-- a stone sticking out of the dirt at `pos` (normal: out of the dirt)
+local function caveRock(m, pos, normal, size)
+	if not prop(m, "CaveRock", CFrame.new(pos - normal * size * 0.25) * CFrame.Angles(R(0, 6.28), R(0, 6.28), R(0, 6.28)), size) then
+		terrain:FillBall(pos - normal * size * 0.2, size * 0.45, Enum.Material.Rock)
+	end
+end
+
+-- an old timber frame propping the roof up, standing on `at`, across the burrow
+local function timberFrame(m, at, across, w, h, lean)
+	local cf = CFrame.fromMatrix(at, across, Vector3.yAxis) * CFrame.Angles(0, 0, lean)
+	-- (the TimberFrame mesh is modelled side-on: its width runs along Z)
+	if prop(m, "TimberFrame", cf * CFrame.new(0, h / 2, 0) * CFrame.Angles(0, math.pi / 2, 0), Vector3.new(0.9, h, w)) then
+		return
+	end
+	local t = 0.7
+	for _, sx in ipairs({ -1, 1 }) do
+		deco(m, "Timber", Vector3.new(t, h, t), cf * CFrame.new(sx * (w / 2 - t / 2), h / 2, 0) * CFrame.Angles(0, 0, sx * R(0, 0.12)), WOOD, Enum.Material.WoodPlanks)
+		-- the crossbeam has snapped in the middle and sags
+		deco(m, "Timber", Vector3.new(w / 2, t, t), cf * CFrame.new(sx * w / 4, h - t / 2 - 0.4, 0) * CFrame.Angles(0, 0, sx * R(0.08, 0.22)), WOOD, Enum.Material.WoodPlanks)
+	end
+end
+
+-- Fills the cell with earth, minus `holes` ({ c = centre, r = radius } balls), voxel by
+-- voxel. (terrain:FillBall rounds small holes down to the 4-stud grid, so a burrow meant
+-- to be 7 studs tall came out 4 or 9; writing how far each voxel is from the nearest hole
+-- puts the dirt surface exactly where it should be.) The earth is layered: mostly
+-- packed dirt, with seams of mud and stones bedded in it.
+local function carveCell(C, holes)
+	local lo = C - Vector3.new(CELL / 2, 4, CELL / 2)
+	local hi = C + Vector3.new(CELL / 2, H + 4, CELL / 2)
+	local region = Region3.new(lo, hi):ExpandToGrid(4)
+	local mats, occ = terrain:ReadVoxels(region, 4)
+	local n = mats.Size
+	local corner = region.CFrame.Position - region.Size / 2
+	-- which holes are near each column of voxels (so each voxel only checks a few)
+	local near = {}
+	for _, h in ipairs(holes) do
+		local reach = h.r + 4
+		for x = math.max(1, math.floor((h.c.X - reach - corner.X) / 4) + 1), math.min(n.X, math.floor((h.c.X + reach - corner.X) / 4) + 1) do
+			for z = math.max(1, math.floor((h.c.Z - reach - corner.Z) / 4) + 1), math.min(n.Z, math.floor((h.c.Z + reach - corner.Z) / 4) + 1) do
+				local k = x * 1000 + z
+				near[k] = near[k] or {}
+				table.insert(near[k], h)
 			end
 		end
 	end
-	for _, pt in ipairs(points) do
-		terrain:FillBall(pt.p + up(pt.r - 0.6), pt.r, Enum.Material.Air)
+	for x = 1, n.X do
+		local px = corner.X + (x - 0.5) * 4
+		for z = 1, n.Z do
+			local pz = corner.Z + (z - 0.5) * 4
+			-- (only voxels whose centre is in this cell: the next cell owns the rest)
+			if px >= lo.X and px < hi.X and pz >= lo.Z and pz < hi.Z then
+				local list = near[x * 1000 + z]
+				for y = 1, n.Y do
+					local py = corner.Y + (y - 0.5) * 4
+					if py >= lo.Y and py < hi.Y then
+						local v = Vector3.new(px, py, pz)
+						local d = 99
+						if list then
+							for _, h in ipairs(list) do
+								d = math.min(d, (v - h.c).Magnitude - h.r)
+							end
+						end
+						-- (smooth terrain draws the surface about 2.5 studs further in than half-full; measured)
+						local o = math.clamp(0.5 + (d - 2.5) / 4, 0, 1)
+						if o <= 0 then
+							mats[x][y][z], occ[x][y][z] = Enum.Material.Air, 0
+						else
+							local seam = math.noise(px / 11, py / 5, pz / 11)
+							mats[x][y][z] = seam > 0.3 and Enum.Material.Mud or (math.noise(px / 6 + 50, py / 6, pz / 6) > 0.42 and Enum.Material.Rock or Enum.Material.Ground)
+							occ[x][y][z] = o
+						end
+					end
+				end
+			end
+		end
 	end
-	-- side pockets dug into the walls
-	for _ = 1, rng:NextInteger(1, 3) do
-		local pt = points[rng:NextInteger(1, #points)]
-		local r = R(3, 5)
-		terrain:FillBall(pt.p + pt.perp * (pt.r * (rng:NextNumber() < 0.5 and -1 or 1)) + up(r), r, Enum.Material.Air)
+	terrain:WriteVoxels(region, 4, mats, occ)
+end
+
+local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
+	local seed = R(0, 1000)
+	local points = {}
+	-- each half: from the mouth on the edge of the cell to the middle, wandering and lumpy
+	for _, s in ipairs({ entrance, exit }) do
+		if s then
+			-- next to a catacomb doorway it starts doorway-sized, then the earth closes in
+			local fromStone = s == entrance and wideIn or s == exit and wideOut
+			local mouth = C + DIRS[s] * (CELL / 2)
+			local perp = tangentOf(s)
+			local wobble, lift = R(-4, 4), R(-1.2, 1.2)
+			for k = 0, 24 do
+				local a = k / 24
+				local bend = math.sin(a * math.pi)
+				local p = mouth:Lerp(C, a) + perp * (bend * wobble + math.noise(seed, a * 4) * 2 * bend) + up(bend * lift)
+				local r = CAVE_TUNNEL_RADIUS + math.noise(seed + 7, a * 5) * 0.9 * bend
+				if fromStone then
+					r += (7.5 - CAVE_TUNNEL_RADIUS) * math.clamp(1 - a / 0.35, 0, 1)
+				end
+				table.insert(points, { p = p, r = r, perp = perp, a = a, side = math.noise(seed + 3, a * 3) * r * 0.6 })
+			end
+		end
 	end
-	-- a rough floor: lumps of dirt and stone, patches of mud
+
+	-- the middle: a small chamber, or just a cramped knot where the burrow turns
+	local chamber = rng:NextNumber() < CAVE_CHAMBER_CHANCE and CHAMBERS[rng:NextInteger(1, #CHAMBERS)] or nil
+	local cr = chamber == "Buried Chamber" and R(8, 9) or chamber == "Collapsed Chamber" and R(6.6, 7.2) or chamber and R(6.8, 7.6) or R(4.6, 5.2)
+	m:SetAttribute("Chamber", chamber)
+	local middle = { { c = C + up(cr - 0.6), r = cr } }
+	for _ = 1, chamber and 3 or 1 do
+		local off = Vector3.new(R(-1, 1), 0, R(-1, 1)).Unit * cr * R(0.4, 0.6)
+		table.insert(middle, { c = C + off + up(cr * 0.7 - 1.6 + R(0, 1)), r = cr * R(0.55, 0.7) })
+	end
+	-- the buried chamber has more burrows leading off it, all dead ends
+	if chamber == "Buried Chamber" then
+		for _ = 1, rng:NextInteger(2, 3) do
+			local dir
+			for _ = 1, 10 do
+				local ang = R(0, math.pi * 2)
+				local d = Vector3.new(math.cos(ang), 0, math.sin(ang))
+				if (not entrance or d:Dot(DIRS[entrance]) < 0.6) and d:Dot(DIRS[exit]) < 0.6 then
+					dir = d
+					break
+				end
+			end
+			if dir then
+				for k = 0, 6 do
+					local r = R(3.4, 3.9) - k * 0.1
+					table.insert(middle, { c = C + dir * (cr - 1 + k * 1.8) + up(r - 0.7 + k * 0.15), r = r })
+				end
+			end
+		end
+	end
+
+	-- dig it (never a clean tube: always a second lump off to one side), then make sure a
+	-- player fits everywhere: wherever it came out too tight, dig that bit wider and redo it
+	local extra = {}
+	for _ = 1, 3 do
+		local holes = table.clone(middle)
+		for i, pt in ipairs(points) do
+			local r = pt.r + (extra[i] or 0)
+			local c = pt.p + up(r - 0.7)
+			table.insert(holes, { c = c, r = r })
+			table.insert(holes, { c = c + pt.perp * pt.side + up(r * 0.1), r = r * 0.75 })
+		end
+		carveCell(C, holes)
+		task.wait() -- (the dirt has to settle for a moment before rays can feel it)
+		local tight = false
+		for i, pt in ipairs(points) do
+			local mid = pt.p + up(2.5)
+			local u, d = caveHit(mid, up(30)), caveHit(mid, up(-6))
+			local l, r = caveHit(mid, pt.perp * 25), caveHit(mid, pt.perp * -25)
+			if not (u and d and l and r) or (u - d).Magnitude < 6.2 or (l - r).Magnitude < 4.2 then
+				extra[i] = (extra[i] or 0) + 0.6
+				tight = true
+			end
+		end
+		if not tight then
+			break
+		end
+	end
+
+	-- a flat floor in the middle
+	terrain:FillBlock(CFrame.new(C + up(-2)), Vector3.new(cr * 2.2, 4, cr * 2.2), Enum.Material.Ground)
+	-- the collapsed chamber is half full of fallen earth
+	if chamber == "Collapsed Chamber" then
+		for _ = 1, 3 do
+			local off = Vector3.new(R(-1, 1), 0, R(-1, 1)).Unit * cr * R(0.45, 0.75)
+			terrain:FillBall(C + off + up(-R(0.5, 1.5)), R(2.5, 4), Enum.Material.Ground)
+		end
+	end
+	-- the mud chamber's floor is wet mud
+	if chamber == "Mud Chamber" then
+		terrain:FillBlock(CFrame.new(C + up(-0.6)), Vector3.new(cr * 2, 1.2, cr * 2), Enum.Material.Mud)
+	end
+	-- a rough floor along the burrows: lumps of dirt and stone, patches of mud
 	for _ = 1, 40 do
 		local pt = points[rng:NextInteger(1, #points)]
-		local spot = pt.p + pt.perp * R(-pt.r * 0.6, pt.r * 0.6)
-		local mat = rng:NextNumber() < 0.25 and Enum.Material.Rock or (rng:NextNumber() < 0.3 and Enum.Material.Mud or Enum.Material.Ground)
-		terrain:FillBall(spot + up(-R(0.6, 1)), R(0.9, 1.7), mat)
+		local spot = pt.p + pt.perp * R(-pt.r * 0.5, pt.r * 0.5)
+		local mat = rng:NextNumber() < 0.2 and Enum.Material.Rock or (rng:NextNumber() < 0.4 and Enum.Material.Mud or Enum.Material.Ground)
+		terrain:FillBall(spot + up(-R(0.6, 1)), R(0.8, 1.5), mat)
 	end
-	-- bones half buried in the floor, and sticking out of the walls and ceiling
-	for _ = 1, bones(18) do
-		local pt = points[rng:NextInteger(1, #points)]
-		local spot = pt.p + pt.perp * R(-pt.r * 0.6, pt.r * 0.6)
+	task.wait()
+
+	-- ---- dressing (all placed by feeling for the actual dirt, so it fits whatever got dug)
+	local function tubePoint(from, to)
+		local pt
+		repeat
+			pt = points[rng:NextInteger(1, #points)]
+		until pt.a >= (from or 0) and pt.a <= (to or 1)
+		return pt
+	end
+	local function aside(pt, spread)
+		return pt.p + pt.perp * R(-spread, spread) * pt.r
+	end
+	local function chamberSpot(inner)
+		local ang = R(0, math.pi * 2)
+		return C + Vector3.new(math.cos(ang), 0, math.sin(ang)) * cr * R(0, inner)
+	end
+
+	-- roots hanging out of the roof, low enough to brush your face
+	for _ = 1, 10 do
+		local pt = tubePoint()
+		local top = caveHit(aside(pt, 0.35) + up(1.5), up(25))
+		if top then
+			if rng:NextNumber() < 0.5 then
+				rootMass(m, top, R(2, 3.5))
+			else
+				hangingRoot(m, top, R(1.5, 3.5))
+			end
+		end
+	end
+	-- roots pushing out of the walls, and stones bedded in them
+	for i = 1, 16 do
+		local pt = tubePoint()
+		local side = rng:NextNumber() < 0.5 and -1 or 1
+		local dir = (pt.perp * side + up(R(-0.3, 0.5))).Unit
+		local at, normal = caveHit(pt.p + up(R(1.5, 5)), dir * 15)
+		if at then
+			if i <= 10 then
+				caveRoot(m, at, (normal + Vector3.new(R(-0.4, 0.4), R(-0.5, 0.2), R(-0.4, 0.4))).Unit, R(1.5, 3.5))
+			else
+				caveRock(m, at, normal, R(1.2, 2.6))
+			end
+		end
+	end
+	-- thin black cracks in the earth
+	for _ = 1, 6 do
+		local pt = tubePoint()
+		local at, normal = caveHit(pt.p + up(R(2, 5)), (pt.perp * (rng:NextNumber() < 0.5 and -1 or 1)) * 15)
+		if at then
+			deco(m, "Crack", Vector3.new(R(0.12, 0.3), R(2, 5), 0.05), CFrame.lookAt(at + normal * 0.03, at + normal * 2) * CFrame.Angles(0, 0, R(-0.6, 0.6)), Color3.fromRGB(8, 6, 4), Enum.Material.SmoothPlastic)
+		end
+	end
+	-- old timber frames that someone put in to stop it caving in (some are leaning)
+	for _ = 1, rng:NextInteger(1, 2) do
+		local pt = tubePoint(0.2, 0.7)
+		local floor = caveHit(pt.p + up(2), up(-6))
+		if floor then
+			timberFrame(m, floor, pt.perp, pt.r * 1.9, pt.r * 2 - 1.6, rng:NextNumber() < 0.3 and R(-0.3, 0.3) or R(-0.06, 0.06))
+		end
+	end
+	-- dirt sifting down
+	for _ = 1, rng:NextInteger(1, 2) do
+		local top = caveHit(tubePoint().p + up(1.5), up(25))
+		if top then
+			dirtFall(m, top, R(2, 6))
+		end
+	end
+	-- bones half buried in the floor, and sticking out of the walls
+	for _ = 1, bones(10) do
+		local pt = tubePoint()
+		local spot = aside(pt, 0.5)
 		if rng:NextNumber() < 0.6 then
 			femur(m, CFrame.new(spot + up(-0.1)) * CFrame.Angles(R(-0.5, 0.5), R(0, 6.28), R(-0.3, 0.3)), R(1.8, 3), 0.4)
 		else
 			skull(m, spot + up(0.1), Vector3.new(R(-1, 1), R(0.2, 1), R(-1, 1)).Unit, 1, true, false)
 		end
 	end
-	for _ = 1, bones(26) do
-		local pt = points[rng:NextInteger(1, #points)]
-		local a = R(-0.2, math.pi + 0.2)
-		local dir = (pt.perp * math.cos(a) + up(1) * math.sin(a)).Unit
-		local spot = pt.p + up(pt.r - 0.6) + dir * (pt.r - 0.3)
-		if rng:NextNumber() < 0.55 then
-			-- half its length buried in the dirt
-			femur(m, CFrame.lookAt(spot, spot + dir) * CFrame.Angles(0, math.rad(90), 0) * CFrame.Angles(R(-0.4, 0.4), 0, 0), R(2, 3.2), 0.42)
-		else
-			skull(m, spot - dir * 0.2, -dir + Vector3.new(R(-0.4, 0.4), R(-0.3, 0.3), R(-0.4, 0.4)), 1.05, true, false)
+	for _ = 1, bones(14) do
+		local pt = tubePoint()
+		local at, normal = caveHit(pt.p + up(R(2, 5)), (pt.perp * (rng:NextNumber() < 0.5 and -1 or 1) + up(R(-0.2, 0.6))).Unit * 15)
+		if at then
+			if rng:NextNumber() < 0.55 then
+				femur(m, CFrame.lookAt(at, at + normal) * CFrame.Angles(0, math.rad(90), 0) * CFrame.Angles(R(-0.4, 0.4), 0, 0), R(2, 3.2), 0.42)
+			else
+				skull(m, at - normal * 0.2, normal + Vector3.new(R(-0.4, 0.4), R(-0.3, 0.3), R(-0.4, 0.4)), 1.05, true, false)
+			end
 		end
 	end
-	-- roots through the roof, and now and then an old candle someone left on a skull
-	for _ = 1, 8 do
-		local pt = points[rng:NextInteger(1, #points)]
-		hangingRoot(m, pt.p + up(pt.r * 2 - 1), R(2, 5))
-	end
-	if rng:NextNumber() < 0.35 then
-		local pt = points[rng:NextInteger(4, #points - 3)]
-		local spot = pt.p + pt.perp * (pt.r * 0.55)
+	-- now and then an old candle someone left on the floor (the only light down here)
+	if rng:NextNumber() < 0.2 then
+		local pt = tubePoint(0.15, 0.85)
+		local spot = aside(pt, 0.45)
 		local c = floorProp(m, "Candles", spot, CFrame.Angles(0, R(0, 6.28), 0), 1.4)
 		if c then
 			flame(m, spot + up(c.Size.Y + 0.15), 0.3)
+		end
+	end
+
+	-- ---- the chamber
+	if not chamber then
+		return
+	end
+	-- fine dust hanging in the air
+	emitter(m, "Dust", CFrame.new(C + up(cr * 0.6)), Vector3.new(cr * 1.6, cr * 0.9, cr * 1.6), {
+		Shape = Enum.ParticleEmitterShape.Box,
+		ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume,
+		Rate = 5,
+		Lifetime = NumberRange.new(6, 9),
+		Speed = NumberRange.new(0.05, 0.25),
+		SpreadAngle = Vector2.new(180, 180),
+		Drag = 1,
+		Size = NumberSequence.new(0.06),
+		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0.55), NumberSequenceKeypoint.new(1, 1) }),
+		Color = ColorSequence.new(Color3.fromRGB(150, 128, 100)),
+	})
+	for _ = 1, chamber == "Collapsed Chamber" and 3 or 1 do
+		local top = caveHit(chamberSpot(0.7) + up(2), up(25))
+		if top then
+			dirtFall(m, top, R(3, 8))
+		end
+	end
+	local roofRoots = ({ ["Root Chamber"] = 9, ["Collapsed Chamber"] = 2, ["Mud Chamber"] = 3, ["Buried Chamber"] = 6 })[chamber]
+	for _ = 1, roofRoots do
+		local top = caveHit(chamberSpot(0.8) + up(2), up(25))
+		if top then
+			rootMass(m, top, chamber == "Root Chamber" and R(3, 5.5) or R(2, 4))
+		end
+	end
+	local wallBits = chamber == "Root Chamber" and 14 or 6
+	for i = 1, wallBits do
+		local ang = R(0, math.pi * 2)
+		local dir = Vector3.new(math.cos(ang), R(-0.3, 0.6), math.sin(ang)).Unit
+		local at, normal = caveHit(C + up(R(1, 6)), dir * 20)
+		if at then
+			if chamber == "Root Chamber" or i % 2 == 0 then
+				caveRoot(m, at, (normal + Vector3.new(R(-0.4, 0.4), R(-0.6, 0.2), R(-0.4, 0.4))).Unit, R(2, 4.5))
+			else
+				caveRock(m, at, normal, R(1.5, 3))
+			end
+		end
+	end
+
+	if chamber == "Collapsed Chamber" then
+		-- stones and splintered timbers that came down with it
+		for _ = 1, 6 do
+			local floor = caveHit(chamberSpot(0.8) + up(4), up(-10))
+			if floor then
+				caveRock(m, floor, Vector3.yAxis, R(1.5, 3.5))
+			end
+		end
+		for _ = 1, 2 do
+			local floor = caveHit(chamberSpot(0.6) + up(4), up(-10))
+			if floor then
+				local ang = R(0, 6.28)
+				timberFrame(m, floor, Vector3.new(math.cos(ang), 0, math.sin(ang)), R(5, 7), R(5, 6), R(1.2, 1.5) * (rng:NextNumber() < 0.5 and -1 or 1))
+			end
+		end
+	elseif chamber == "Mud Chamber" then
+		-- puddles, with water dripping into them
+		for _ = 1, rng:NextInteger(3, 5) do
+			local spot = chamberSpot(0.7)
+			local floor = caveHit(spot + up(4), up(-10))
+			if floor then
+				local dia = R(2, 5)
+				deco(m, "Puddle", Vector3.new(0.06, dia, dia * R(0.6, 1)), CFrame.new(floor + up(0.04)) * CFrame.Angles(0, R(0, 6.28), math.rad(90)), WATER, Enum.Material.Glass, {
+					Shape = Enum.PartType.Cylinder,
+					Reflectance = 0.25,
+					Transparency = 0.15,
+				})
+				local top = caveHit(floor + up(1), up(25))
+				if top then
+					drip(m, top)
+				end
+			end
+		end
+	elseif chamber == "Buried Chamber" then
+		-- what's left of whoever was digging down here
+		local function onFloor(inner)
+			return caveHit(chamberSpot(inner) + up(4), up(-10))
+		end
+		local f = onFloor(0.7)
+		if f then
+			local l = floorProp(m, "Lantern", f, CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-1.4, 1.4)), 1.6)
+			if l and rng:NextNumber() < 0.5 then
+				flame(m, f + up(0.6), 0.25) -- still guttering
+			end
+		end
+		for _, name in ipairs({ "Crate", "Barrel", "Crate" }) do
+			f = onFloor(0.75)
+			if f then
+				floorProp(m, name, f + up(-R(0.3, 0.8)), CFrame.Angles(R(-0.25, 0.25), R(0, 6.28), R(-0.25, 0.25)), R(2.5, 3.2), true)
+			end
+		end
+		local ang = R(0, math.pi * 2)
+		local at, normal = caveHit(C + up(1.5), Vector3.new(math.cos(ang), 0, math.sin(ang)) * 20)
+		if at then
+			-- an old spade left leaning against the wall
+			prop(m, "CaveShovel", CFrame.lookAt(at + normal * 0.9 + up(1.6), at + normal * 0.9 + up(1.6) + normal) * CFrame.Angles(0.35, 0, 0), 4)
+		end
+		for _ = 1, bones(8) do
+			f = onFloor(0.8)
+			if f then
+				skull(m, f + up(0.2), Vector3.new(R(-1, 1), R(-0.2, 0.6), R(-1, 1)).Unit, 1, true, rng:NextNumber() < 0.5)
+			end
 		end
 	end
 end
@@ -2441,7 +2832,7 @@ local function generateNext()
 	model:SetAttribute("OpenExit", open[exit] or nil)
 
 	if spec.kind == "tunnel" then
-		buildTunnel(model, C, entrance, exit)
+		buildTunnel(model, C, entrance, exit, not (prev and prev.tunnel), not isTunnel(lastIndex + 1))
 	else
 		buildShell(model, C, entrance, exit, open)
 	end

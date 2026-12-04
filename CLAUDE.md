@@ -26,6 +26,9 @@ running**. Delete the old one in Studio by hand if you rename. (That is why
   for the monster's head must check both.
 - `ServerStorage.MonsterRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
 - `Workspace.MenuCamera`: optional menu camera part.
+- `ServerStorage.PropModels`: prop meshes the generator clones by name (`prop()`); each is
+  Model > `body` MeshPart. Cave ones: `CaveRootMass`, `CaveRootSide`, `CaveRock`,
+  `TimberFrame` (modelled side-on, width along Z), `CaveShovel`. Missing ones fall back to parts.
 - Game settings: HTTP requests on (Glitchless), teleports allowed.
 
 ## How the scripts talk
