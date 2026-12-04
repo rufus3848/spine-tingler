@@ -70,7 +70,7 @@ local PASSAGE_MAX_LENGTH = 3 -- a run of passages is 1..this many rooms long
 local PASSAGE_MIN_WIDTH = 6 -- studs; the narrowest tunnels
 local PASSAGE_MAX_WIDTH = 9
 local PASSAGE_CEILING = 10 -- studs; low ceiling over the passages
-local CAVE_TUNNEL_RADIUS = 3.9 -- studs; the dirt burrows are about twice this tall (a player only just fits)
+local CAVE_TUNNEL_RADIUS = 4.5 -- studs; the dirt tunnels are about twice this tall at the doorways, widening to about 4x in the middle
 local CAVE_CHAMBER_CHANCE = 0.8 -- chance a cave cell opens into a small chamber halfway (where Dig can come up)
 local BIG_ROOM_CHANCE = 0.2 -- chance that a huge room begins here (long halls and 2x2 grand halls)
 local SYRINGE_CHANCE = 0.06 -- chance each new room (after the first) has a stamina syringe: about 1 room in 16
@@ -2117,10 +2117,9 @@ local function decayRoom(model, C, d, open, tintOnly)
 end
 
 -- ---------------------------------------------------------------- dirt caves
--- Past tunnelFrom, each cell is solid earth with a tight, twisting burrow dug through it,
--- only just tall enough to walk upright in. Most cells open out halfway into a small,
--- cramped chamber (roots, a cave-in, mud, or abandoned diggings). The chambers are the only
--- places tall enough for Dig to burst out (it needs 9+ studs).
+-- Past tunnelFrom, each cell is solid earth with a rough, twisting tunnel dug through it,
+-- doorway-sized at each end and widening in the middle. Most cells open out halfway into
+-- a chamber (roots, a cave-in, mud, or abandoned diggings).
 local TUNNEL_BLOCK = Vector3.new(CELL, H + 8, CELL)
 local CHAMBERS = { "Root Chamber", "Collapsed Chamber", "Mud Chamber", "Buried Chamber" }
 local WATER = Color3.fromRGB(26, 25, 23)
@@ -2202,14 +2201,16 @@ local function caveRock(m, pos, normal, size)
 	end
 end
 
--- an old timber frame propping the roof up, standing on `at`, across the burrow
-local function timberFrame(m, at, across, w, h, lean)
+-- an old timber frame propping the roof up, standing on `at`, across the burrow.
+-- `fallen`: the broken TimberFrame mesh (its beam hangs low, so only for wrecked ones lying
+-- about; standing in a tunnel you'd walk through its beam)
+local function timberFrame(m, at, across, w, h, lean, fallen)
 	local cf = CFrame.fromMatrix(at, across, Vector3.yAxis) * CFrame.Angles(0, 0, lean)
 	-- (the TimberFrame mesh is modelled side-on: its width runs along Z)
-	if prop(m, "TimberFrame", cf * CFrame.new(0, h / 2, 0) * CFrame.Angles(0, math.pi / 2, 0), Vector3.new(0.9, h, w)) then
+	if fallen and prop(m, "TimberFrame", cf * CFrame.new(0, h / 2, 0) * CFrame.Angles(0, math.pi / 2, 0), Vector3.new(0.9, h, w)) then
 		return
 	end
-	local t = 0.7
+	local t = 0.7 * math.max(1, w / 8) -- (thicker timbers in the bigger tunnels)
 	for _, sx in ipairs({ -1, 1 }) do
 		deco(m, "Timber", Vector3.new(t, h, t), cf * CFrame.new(sx * (w / 2 - t / 2), h / 2, 0) * CFrame.Angles(0, 0, sx * R(0, 0.12)), WOOD, Enum.Material.WoodPlanks)
 		-- the crossbeam has snapped in the middle and sags
@@ -2275,14 +2276,12 @@ local function carveCell(C, holes)
 	terrain:WriteVoxels(region, 4, mats, occ)
 end
 
-local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
+local function buildTunnel(m, C, entrance, exit)
 	local seed = R(0, 1000)
 	local points = {}
 	-- each half: from the mouth on the edge of the cell to the middle, wandering and lumpy
 	for _, s in ipairs({ entrance, exit }) do
 		if s then
-			-- next to a catacomb doorway it starts doorway-sized, then the earth closes in
-			local fromStone = s == entrance and wideIn or s == exit and wideOut
 			local mouth = C + DIRS[s] * (CELL / 2)
 			local perp = tangentOf(s)
 			local wobble, lift = R(-4, 4), R(-1.2, 1.2)
@@ -2290,18 +2289,17 @@ local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
 				local a = k / 24
 				local bend = math.sin(a * math.pi)
 				local p = mouth:Lerp(C, a) + perp * (bend * wobble + math.noise(seed, a * 4) * 2 * bend) + up(bend * lift)
-				local r = CAVE_TUNNEL_RADIUS + math.noise(seed + 7, a * 5) * 0.9 * bend
-				if fromStone then
-					r += (7.5 - CAVE_TUNNEL_RADIUS) * math.clamp(1 - a / 0.35, 0, 1)
-				end
+				-- a doorway-sized mouth, widening into a rough, uneven tube
+				local r = CAVE_TUNNEL_RADIUS + math.clamp(a * 3, 0, 1) * (2 + 2.5 * (math.noise(seed + 7, a * 3) + 0.5))
 				table.insert(points, { p = p, r = r, perp = perp, a = a, side = math.noise(seed + 3, a * 3) * r * 0.6 })
 			end
 		end
 	end
 
-	-- the middle: a small chamber, or just a cramped knot where the burrow turns
+	-- the middle: a chamber, or just a knot where the tunnel turns
 	local chamber = rng:NextNumber() < CAVE_CHAMBER_CHANCE and CHAMBERS[rng:NextInteger(1, #CHAMBERS)] or nil
-	local cr = chamber == "Buried Chamber" and R(8, 9) or chamber == "Collapsed Chamber" and R(6.6, 7.2) or chamber and R(6.8, 7.6) or R(4.6, 5.2)
+	local cr = chamber == "Buried Chamber" and R(11.5, 12.5) or chamber == "Collapsed Chamber" and R(10, 11) or chamber and R(10.5, 11.5) or R(8.5, 9.5)
+	local ck = cr / 7.2 -- (the chamber dressing below scales with its size)
 	m:SetAttribute("Chamber", chamber)
 	local middle = { { c = C + up(cr - 0.6), r = cr } }
 	for _ = 1, chamber and 3 or 1 do
@@ -2322,8 +2320,8 @@ local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
 			end
 			if dir then
 				for k = 0, 6 do
-					local r = R(3.4, 3.9) - k * 0.1
-					table.insert(middle, { c = C + dir * (cr - 1 + k * 1.8) + up(r - 0.7 + k * 0.15), r = r })
+					local r = R(5.2, 5.8) - k * 0.15
+					table.insert(middle, { c = C + dir * (cr - 1 + k * 2.6) + up(r - 0.7 + k * 0.15), r = r })
 				end
 			end
 		end
@@ -2363,7 +2361,7 @@ local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
 	if chamber == "Collapsed Chamber" then
 		for _ = 1, 3 do
 			local off = Vector3.new(R(-1, 1), 0, R(-1, 1)).Unit * cr * R(0.45, 0.75)
-			terrain:FillBall(C + off + up(-R(0.5, 1.5)), R(2.5, 4), Enum.Material.Ground)
+			terrain:FillBall(C + off + up(-R(0.5, 1.5)), R(2.5, 4) * ck, Enum.Material.Ground)
 		end
 	end
 	-- the mud chamber's floor is wet mud
@@ -2371,7 +2369,7 @@ local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
 		terrain:FillBlock(CFrame.new(C + up(-0.6)), Vector3.new(cr * 2, 1.2, cr * 2), Enum.Material.Mud)
 	end
 	-- a rough floor along the burrows: lumps of dirt and stone, patches of mud
-	for _ = 1, 40 do
+	for _ = 1, 60 do
 		local pt = points[rng:NextInteger(1, #points)]
 		local spot = pt.p + pt.perp * R(-pt.r * 0.5, pt.r * 0.5)
 		local mat = rng:NextNumber() < 0.2 and Enum.Material.Rock or (rng:NextNumber() < 0.4 and Enum.Material.Mud or Enum.Material.Ground)
@@ -2395,38 +2393,42 @@ local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
 		return C + Vector3.new(math.cos(ang), 0, math.sin(ang)) * cr * R(0, inner)
 	end
 
-	-- roots hanging out of the roof, low enough to brush your face
-	for _ = 1, 10 do
+	-- (k: how big the tunnel is here, against the size this dressing was tuned for)
+	-- roots hanging out of the roof
+	for _ = 1, 16 do
 		local pt = tubePoint()
-		local top = caveHit(aside(pt, 0.35) + up(1.5), up(25))
+		local k = pt.r / 3.9
+		local top = caveHit(aside(pt, 0.35) + up(1.5), up(40))
 		if top then
 			if rng:NextNumber() < 0.5 then
-				rootMass(m, top, R(2, 3.5))
+				rootMass(m, top, R(2, 3.5) * k)
 			else
-				hangingRoot(m, top, R(1.5, 3.5))
+				hangingRoot(m, top, R(1.5, 3.5) * k)
 			end
 		end
 	end
 	-- roots pushing out of the walls, and stones bedded in them
-	for i = 1, 16 do
+	for i = 1, 24 do
 		local pt = tubePoint()
+		local k = pt.r / 3.9
 		local side = rng:NextNumber() < 0.5 and -1 or 1
 		local dir = (pt.perp * side + up(R(-0.3, 0.5))).Unit
-		local at, normal = caveHit(pt.p + up(R(1.5, 5)), dir * 15)
+		local at, normal = caveHit(pt.p + up(R(1.5, 5) * k), dir * 30)
 		if at then
-			if i <= 10 then
-				caveRoot(m, at, (normal + Vector3.new(R(-0.4, 0.4), R(-0.5, 0.2), R(-0.4, 0.4))).Unit, R(1.5, 3.5))
+			if i <= 15 then
+				caveRoot(m, at, (normal + Vector3.new(R(-0.4, 0.4), R(-0.5, 0.2), R(-0.4, 0.4))).Unit, R(1.5, 3.5) * k)
 			else
-				caveRock(m, at, normal, R(1.2, 2.6))
+				caveRock(m, at, normal, R(1.2, 2.6) * k)
 			end
 		end
 	end
 	-- thin black cracks in the earth
-	for _ = 1, 6 do
+	for _ = 1, 9 do
 		local pt = tubePoint()
-		local at, normal = caveHit(pt.p + up(R(2, 5)), (pt.perp * (rng:NextNumber() < 0.5 and -1 or 1)) * 15)
+		local k = pt.r / 3.9
+		local at, normal = caveHit(pt.p + up(R(2, 5) * k), (pt.perp * (rng:NextNumber() < 0.5 and -1 or 1)) * 30)
 		if at then
-			deco(m, "Crack", Vector3.new(R(0.12, 0.3), R(2, 5), 0.05), CFrame.lookAt(at + normal * 0.03, at + normal * 2) * CFrame.Angles(0, 0, R(-0.6, 0.6)), Color3.fromRGB(8, 6, 4), Enum.Material.SmoothPlastic)
+			deco(m, "Crack", Vector3.new(R(0.12, 0.3) * k, R(2, 5) * k, 0.05), CFrame.lookAt(at + normal * 0.03, at + normal * 2) * CFrame.Angles(0, 0, R(-0.6, 0.6)), Color3.fromRGB(8, 6, 4), Enum.Material.SmoothPlastic)
 		end
 	end
 	-- old timber frames that someone put in to stop it caving in (some are leaning)
@@ -2439,7 +2441,7 @@ local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
 	end
 	-- dirt sifting down
 	for _ = 1, rng:NextInteger(1, 2) do
-		local top = caveHit(tubePoint().p + up(1.5), up(25))
+		local top = caveHit(tubePoint().p + up(1.5), up(40))
 		if top then
 			dirtFall(m, top, R(2, 6))
 		end
@@ -2456,7 +2458,7 @@ local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
 	end
 	for _ = 1, bones(14) do
 		local pt = tubePoint()
-		local at, normal = caveHit(pt.p + up(R(2, 5)), (pt.perp * (rng:NextNumber() < 0.5 and -1 or 1) + up(R(-0.2, 0.6))).Unit * 15)
+		local at, normal = caveHit(pt.p + up(R(2, 5) * pt.r / 3.9), (pt.perp * (rng:NextNumber() < 0.5 and -1 or 1) + up(R(-0.2, 0.6))).Unit * 30)
 		if at then
 			if rng:NextNumber() < 0.55 then
 				femur(m, CFrame.lookAt(at, at + normal) * CFrame.Angles(0, math.rad(90), 0) * CFrame.Angles(R(-0.4, 0.4), 0, 0), R(2, 3.2), 0.42)
@@ -2493,28 +2495,28 @@ local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
 		Color = ColorSequence.new(Color3.fromRGB(150, 128, 100)),
 	})
 	for _ = 1, chamber == "Collapsed Chamber" and 3 or 1 do
-		local top = caveHit(chamberSpot(0.7) + up(2), up(25))
+		local top = caveHit(chamberSpot(0.7) + up(2), up(40))
 		if top then
 			dirtFall(m, top, R(3, 8))
 		end
 	end
-	local roofRoots = ({ ["Root Chamber"] = 9, ["Collapsed Chamber"] = 2, ["Mud Chamber"] = 3, ["Buried Chamber"] = 6 })[chamber]
+	local roofRoots = ({ ["Root Chamber"] = 14, ["Collapsed Chamber"] = 3, ["Mud Chamber"] = 5, ["Buried Chamber"] = 9 })[chamber]
 	for _ = 1, roofRoots do
-		local top = caveHit(chamberSpot(0.8) + up(2), up(25))
+		local top = caveHit(chamberSpot(0.8) + up(2), up(40))
 		if top then
-			rootMass(m, top, chamber == "Root Chamber" and R(3, 5.5) or R(2, 4))
+			rootMass(m, top, (chamber == "Root Chamber" and R(3, 5.5) or R(2, 4)) * ck)
 		end
 	end
-	local wallBits = chamber == "Root Chamber" and 14 or 6
+	local wallBits = chamber == "Root Chamber" and 21 or 9
 	for i = 1, wallBits do
 		local ang = R(0, math.pi * 2)
 		local dir = Vector3.new(math.cos(ang), R(-0.3, 0.6), math.sin(ang)).Unit
-		local at, normal = caveHit(C + up(R(1, 6)), dir * 20)
+		local at, normal = caveHit(C + up(R(1, 6) * ck), dir * 35)
 		if at then
 			if chamber == "Root Chamber" or i % 2 == 0 then
-				caveRoot(m, at, (normal + Vector3.new(R(-0.4, 0.4), R(-0.6, 0.2), R(-0.4, 0.4))).Unit, R(2, 4.5))
+				caveRoot(m, at, (normal + Vector3.new(R(-0.4, 0.4), R(-0.6, 0.2), R(-0.4, 0.4))).Unit, R(2, 4.5) * ck)
 			else
-				caveRock(m, at, normal, R(1.5, 3))
+				caveRock(m, at, normal, R(1.5, 3) * ck)
 			end
 		end
 	end
@@ -2524,14 +2526,14 @@ local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
 		for _ = 1, 6 do
 			local floor = caveHit(chamberSpot(0.8) + up(4), up(-10))
 			if floor then
-				caveRock(m, floor, Vector3.yAxis, R(1.5, 3.5))
+				caveRock(m, floor, Vector3.yAxis, R(1.5, 3.5) * ck)
 			end
 		end
 		for _ = 1, 2 do
 			local floor = caveHit(chamberSpot(0.6) + up(4), up(-10))
 			if floor then
 				local ang = R(0, 6.28)
-				timberFrame(m, floor, Vector3.new(math.cos(ang), 0, math.sin(ang)), R(5, 7), R(5, 6), R(1.2, 1.5) * (rng:NextNumber() < 0.5 and -1 or 1))
+				timberFrame(m, floor, Vector3.new(math.cos(ang), 0, math.sin(ang)), R(5, 7) * ck, R(5, 6) * ck, R(1.2, 1.5) * (rng:NextNumber() < 0.5 and -1 or 1), true)
 			end
 		end
 	elseif chamber == "Mud Chamber" then
@@ -2540,13 +2542,13 @@ local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
 			local spot = chamberSpot(0.7)
 			local floor = caveHit(spot + up(4), up(-10))
 			if floor then
-				local dia = R(2, 5)
+				local dia = R(2, 5) * ck
 				deco(m, "Puddle", Vector3.new(0.06, dia, dia * R(0.6, 1)), CFrame.new(floor + up(0.04)) * CFrame.Angles(0, R(0, 6.28), math.rad(90)), WATER, Enum.Material.Glass, {
 					Shape = Enum.PartType.Cylinder,
 					Reflectance = 0.25,
 					Transparency = 0.15,
 				})
-				local top = caveHit(floor + up(1), up(25))
+				local top = caveHit(floor + up(1), up(40))
 				if top then
 					drip(m, top)
 				end
@@ -2571,7 +2573,7 @@ local function buildTunnel(m, C, entrance, exit, wideIn, wideOut)
 			end
 		end
 		local ang = R(0, math.pi * 2)
-		local at, normal = caveHit(C + up(1.5), Vector3.new(math.cos(ang), 0, math.sin(ang)) * 20)
+		local at, normal = caveHit(C + up(1.5), Vector3.new(math.cos(ang), 0, math.sin(ang)) * 35)
 		if at then
 			-- an old spade left leaning against the wall
 			prop(m, "CaveShovel", CFrame.lookAt(at + normal * 0.9 + up(1.6), at + normal * 0.9 + up(1.6) + normal) * CFrame.Angles(0.35, 0, 0), 4)
@@ -2832,7 +2834,7 @@ local function generateNext()
 	model:SetAttribute("OpenExit", open[exit] or nil)
 
 	if spec.kind == "tunnel" then
-		buildTunnel(model, C, entrance, exit, not (prev and prev.tunnel), not isTunnel(lastIndex + 1))
+		buildTunnel(model, C, entrance, exit)
 	else
 		buildShell(model, C, entrance, exit, open)
 	end
