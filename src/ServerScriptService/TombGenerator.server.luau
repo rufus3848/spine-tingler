@@ -3028,6 +3028,11 @@ local function generateNext()
 	local deep = isTunnel(lastIndex + 1)
 	if prev and #plan == 0 and not deep then
 		planStructure(prev)
+		-- (a passage run or hall that wouldn't finish before the caves begin isn't started:
+		-- its last rooms would be built as brick rooms with no dirt, inside the caves)
+		if isTunnel(lastIndex + #plan) then
+			table.clear(plan)
+		end
 	end
 	local spec = table.remove(plan, 1) or (deep and { kind = "tunnel", straight = rng:NextNumber() < 0.5 } or { kind = "normal" })
 	local decay = decayAt(lastIndex + 1)
