@@ -139,9 +139,11 @@ local function mk(parent, name, size, cf, color, material, extra)
 	return p
 end
 
--- PBR surfaces: MaterialService variants made for the place (CatacombLimestone on Limestone,
--- CatacombFloor on Cobblestone). They live only in the place file; without them parts just
--- keep their plain material.
+-- PBR surfaces: MaterialService variants made for the place (CatacombAshlarC on Limestone for
+-- the walls, CatacombFloor on Cobblestone). They live only in the place file; without them parts
+-- just keep their plain material. (The wall stone's block size is its StudsPerTile, set to 12 in
+-- MaterialService: bigger = bigger blocks. The old, blockier wall stone is CatacombLimestone.)
+local WALL_STONE = "CatacombAshlarC"
 local MaterialService = game:GetService("MaterialService")
 local hasVariant = {}
 local function surface(p, variant)
@@ -260,12 +262,12 @@ local function buildShell(model, C, entranceSide, exitSide, open)
 			local seg = (len - DW) / 2
 			local off = DW / 2 + seg / 2
 			for _, sign in ipairs({ -1, 1 }) do
-				surface(mk(model, "Wall", orient(s, seg, H, WALL_T), CFrame.new(base + t * (off * sign) + up(H / 2)), STONE, WALL_MATERIAL), "CatacombLimestone")
+				surface(mk(model, "Wall", orient(s, seg, H, WALL_T), CFrame.new(base + t * (off * sign) + up(H / 2)), STONE, WALL_MATERIAL), WALL_STONE)
 			end
 			-- (the lintel is one dressed stone, left plain: inscriptions are cut into it)
 			mk(model, "Lintel", orient(s, DW, H - DH, WALL_T), CFrame.new(base + up(DH + (H - DH) / 2)), STONE, WALL_MATERIAL)
 		else
-			surface(mk(model, "Wall", orient(s, len, H, WALL_T), CFrame.new(base + up(H / 2)), STONE, WALL_MATERIAL), "CatacombLimestone")
+			surface(mk(model, "Wall", orient(s, len, H, WALL_T), CFrame.new(base + up(H / 2)), STONE, WALL_MATERIAL), WALL_STONE)
 		end
 	end
 
@@ -273,7 +275,7 @@ local function buildShell(model, C, entranceSide, exitSide, open)
 	-- those sides are open (long and grand halls) there would be a 4-stud gap out into the void.
 	local k = CELL / 2 - WALL_T / 2
 	for _, c in ipairs(CORNERS) do
-		surface(mk(model, "CornerPost", Vector3.new(WALL_T, H, WALL_T), CFrame.new(C + Vector3.new(c.X * k, H / 2, c.Z * k)), STONE, WALL_MATERIAL), "CatacombLimestone")
+		surface(mk(model, "CornerPost", Vector3.new(WALL_T, H, WALL_T), CFrame.new(C + Vector3.new(c.X * k, H / 2, c.Z * k)), STONE, WALL_MATERIAL), WALL_STONE)
 	end
 end
 
@@ -1341,8 +1343,12 @@ local INSCRIPTIONS = {
 	"NE LES REVEILLE PAS",
 }
 
-local PANEL_SPAN = 27.4 -- length of each bone panel along a wall
-local PANEL_CENTER = 23.5 -- distance from the wall's middle to the centre of each panel
+-- Each wall has a bone panel either side of its middle, between the doorway arch (which reaches
+-- 10.5 studs out from the middle) and the corner column (which starts 32.6 studs out), with a
+-- little stone showing at each end so nothing overlaps.
+local PANEL_SPAN = 21 -- length of each bone panel along a wall
+local PANEL_CENTER = 21.7 -- distance from the wall's middle to the centre of each panel
+local PANEL_SKULLS = math.floor(PANEL_SPAN / 1.52) -- skulls in a row across a panel
 
 local function deco(parent, name, size, cf, color, material, extra)
 	local e = { CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false }
@@ -1451,6 +1457,21 @@ local function femur(parent, cf, len, thick)
 	end
 end
 
+-- A stain on a wall: a soft-edged smudge (a decal of the soft smoke puff, stretched to `size`),
+-- not a hard-edged rectangle stuck on the stone.
+local function stain(parent, name, size, cf, color, transparency)
+	local p = deco(parent, name, size, cf, color, Enum.Material.SmoothPlastic, { Transparency = 1 })
+	for _, face in ipairs({ Enum.NormalId.Front, Enum.NormalId.Back }) do
+		local d = Instance.new("Decal")
+		d.Texture = "rbxasset://textures/particles/smoke_main.dds"
+		d.Color3 = color
+		d.Transparency = transparency
+		d.Face = face
+		d.Parent = p
+	end
+	return p
+end
+
 local function alongRot(s)
 	return (s % 2 == 0) and CFrame.new() or CFrame.Angles(0, math.rad(90), 0)
 end
@@ -1497,12 +1518,12 @@ local function panelStack(m, C, s, tCenter)
 	end
 	-- shelf + skull band
 	mk(m, "BoneShelf", orient(s, PANEL_SPAN + 0.4, 0.5, 2), CFrame.new(C + d * (HALF - 1) + t * tCenter + up(5.35)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
-	for i = 0, 17 do
+	for i = 0, PANEL_SKULLS - 1 do
 		local x = -PANEL_SPAN / 2 + 0.9 + i * 1.52
 		skull(m, C + d * (HALF - 1.1) + t * (tCenter + x) + up(6.1), -d, 1.05, true)
 	end
 	if rng:NextNumber() < 0.5 then
-		for i = 0, 16 do
+		for i = 0, PANEL_SKULLS - 2 do
 			local x = -PANEL_SPAN / 2 + 1.6 + i * 1.52
 			skull(m, C + d * (HALF - 0.9) + t * (tCenter + x) + up(7.15), -d, 0.95, false)
 		end
@@ -1516,7 +1537,7 @@ local function panelSkulls(m, C, s, tCenter)
 	deco(m, "BoneBacking", orient(s, PANEL_SPAN, 9.5, 1.2), CFrame.new(C + d * (HALF - 0.6) + t * tCenter + up(4.75)), Color3.fromRGB(22, 18, 14), Enum.Material.Slate)
 	for r = 0, 5 do
 		local y = 0.9 + r * 1.5
-		for i = 0, 16 do
+		for i = 0, PANEL_SKULLS do
 			local x = -PANEL_SPAN / 2 + 0.8 + i * 1.62 + (r % 2) * 0.8
 			if x < PANEL_SPAN / 2 - 0.4 then
 				skull(m, C + d * (HALF - 1 - R(0, 0.3)) + t * (tCenter + x) + up(y), -d + t * R(-0.25, 0.25), 1.0, rng:NextNumber() < 0.4)
@@ -1557,7 +1578,8 @@ local PANEL_BUILDERS = { panelStack, panelStack, panelSkulls, panelCross }
 -- CarvedArcade: a carved gothic stone panel), DoorArch, MemorialFrame and PillarKit
 -- (base, shaft, capital). Each wall panel is put together from tiles, mixed differently
 -- every time, with real skulls laid on top. Without the meshes the old builders are used.
-local TILE_W = PANEL_SPAN / 4
+local TILES = 3 -- tiles across each panel (3 keeps the bone-stack mesh at its own proportions)
+local TILE_W = PANEL_SPAN / TILES
 local ARCH_SIZE = Vector3.new(21, 20, 2.5) -- (its opening clears the 12 x 14 doorway)
 
 -- one kit tile against wall `s`, `along` the wall from the middle, centred at height y
@@ -1577,15 +1599,23 @@ local function skullBand(m, C, s, tCenter, y, n, scale)
 	end
 end
 
+-- the panel's tiles side by side. Copies of the same bone stack would read as one picture
+-- repeated, so each is randomly turned upside down (a stack of bones looks right either way) and
+-- set a slightly different depth into the wall, so no two neighbours look or sit the same.
 local function boneTiles(m, C, s, tCenter, names)
-	for i = 0, 3 do
-		tile(m, names and names[i + 1] or "BoneWallEnds", C, s, tCenter - PANEL_SPAN / 2 + (i + 0.5) * TILE_W, 4.75, TILE_W, 9.5)
+	for i = 0, TILES - 1 do
+		local name = names and names[i + 1] or "BoneWallEnds"
+		local stack = name == "BoneWallEnds"
+		local t = tile(m, name, C, s, tCenter - PANEL_SPAN / 2 + (i + 0.5) * TILE_W, 4.75, TILE_W, 9.5, stack and R(-0.12, 0.12) or 0)
+		if t and stack and rng:NextNumber() < 0.5 then
+			t.CFrame *= CFrame.Angles(0, 0, math.pi)
+		end
 	end
 end
 
 local function shelf(m, C, s, tCenter, y)
 	local d, t = DIRS[s], tangentOf(s)
-	surface(mk(m, "BoneShelf", orient(s, PANEL_SPAN + 0.4, 0.5, 2.2), CFrame.new(C + d * (HALF - 1.2) + t * tCenter + up(y)), STONE, Enum.Material.Limestone, { CanCollide = false, CanQuery = false }), "CatacombLimestone")
+	surface(mk(m, "BoneShelf", orient(s, PANEL_SPAN + 0.4, 0.5, 2.2), CFrame.new(C + d * (HALF - 1.2) + t * tCenter + up(y)), STONE, Enum.Material.Limestone, { CanCollide = false, CanQuery = false }), WALL_STONE)
 end
 
 -- stacked long bones, a stone shelf and a band of skulls (the classic Paris arrangement)
@@ -1593,7 +1623,7 @@ local function meshPanelStack(m, C, s, tCenter)
 	panelCollider(m, C, s, tCenter)
 	boneTiles(m, C, s, tCenter)
 	shelf(m, C, s, tCenter, 5.35)
-	skullBand(m, C, s, tCenter, 6.1, 18, 1.05)
+	skullBand(m, C, s, tCenter, 6.1, PANEL_SKULLS, 1.05)
 end
 
 -- low band of skulls, and a crown of skulls along the top of the stack
@@ -1601,8 +1631,8 @@ local function meshPanelCrown(m, C, s, tCenter)
 	panelCollider(m, C, s, tCenter)
 	boneTiles(m, C, s, tCenter)
 	shelf(m, C, s, tCenter, 2.4)
-	skullBand(m, C, s, tCenter, 3.15, 17, 1)
-	skullBand(m, C, s, tCenter, 10.1, 18, 1.05)
+	skullBand(m, C, s, tCenter, 3.15, PANEL_SKULLS - 1, 1)
+	skullBand(m, C, s, tCenter, 10.1, PANEL_SKULLS, 1.05)
 end
 
 -- a cross of skulls set into the bones
@@ -1611,15 +1641,15 @@ local function meshPanelCross(m, C, s, tCenter)
 	boneTiles(m, C, s, tCenter)
 	tile(m, "BoneWallCross", C, s, tCenter, 4.9, 6.4, 6.6, 0.5)
 	if rng:NextNumber() < 0.5 then
-		skullBand(m, C, s, tCenter, 10.1, 18, 1)
+		skullBand(m, C, s, tCenter, 10.1, PANEL_SKULLS, 1)
 	end
 end
 
 -- carved stone in the middle, bones either side, skulls along the top
 local function meshPanelArcade(m, C, s, tCenter)
 	panelCollider(m, C, s, tCenter)
-	boneTiles(m, C, s, tCenter, { "BoneWallEnds", "CarvedArcade", "CarvedArcade", "BoneWallEnds" })
-	skullBand(m, C, s, tCenter, 10.1, 18, 1)
+	boneTiles(m, C, s, tCenter, { "BoneWallEnds", "CarvedArcade", "BoneWallEnds" })
+	skullBand(m, C, s, tCenter, 10.1, PANEL_SKULLS, 1)
 end
 
 local MESH_PANELS = { meshPanelStack, meshPanelStack, meshPanelCrown, meshPanelCross, meshPanelArcade }
@@ -1746,7 +1776,7 @@ local function wallStructure(m, C, entrance, exit, noPanels, open, first)
 				continue
 			end
 			local pos = C + d * (HALF - 1.2) + t * (sg * 7.8)
-			surface(mk(m, "Pilaster", orient(s, 2.2, H - 3.2, 2.4), CFrame.new(pos + up((H - 3.2) / 2)), STONE, WALL_MATERIAL, { CanCollide = false, CanQuery = false }), "CatacombLimestone")
+			surface(mk(m, "Pilaster", orient(s, 2.2, H - 3.2, 2.4), CFrame.new(pos + up((H - 3.2) / 2)), STONE, WALL_MATERIAL, { CanCollide = false, CanQuery = false }), WALL_STONE)
 			mk(m, "PilasterBase", orient(s, 3, 1.4, 3), CFrame.new(pos - d * 0.1 + up(0.7)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
 			mk(m, "PilasterCap", orient(s, 3, 1.2, 3), CFrame.new(pos - d * 0.1 + up(H - 3.8)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
 		end
@@ -1971,7 +2001,7 @@ local function wallDressing(m, C)
 		local d, t = DIRS[s], tangentOf(s)
 		local off = R(10, 36) * (rng:NextNumber() < 0.5 and -1 or 1)
 		local green = rng:NextNumber() < 0.5
-		deco(m, "Damp", orient(s, R(3, 7), R(2, 6), 0.04), CFrame.new(C + d * (HALF - 0.04) + t * off + up(R(10, 22))), green and Color3.fromRGB(28, 40, 26) or Color3.fromRGB(22, 20, 18), Enum.Material.Slate, { Transparency = 0.3 })
+		stain(m, "Damp", orient(s, R(4, 9), R(3, 8), 0.04), CFrame.new(C + d * (HALF - 0.04) + t * off + up(R(10, 22))), green and Color3.fromRGB(28, 40, 26) or Color3.fromRGB(22, 20, 18), 0.25)
 	end
 end
 
@@ -2320,7 +2350,7 @@ local function decayRoom(model, C, d, open, tintOnly)
 	end
 	for _ = 1, math.round(10 * d) do
 		local p, s = wallFoot(C, 0.03)
-		deco(det, "Grime", orient(s, R(1, 3.5), R(6, 18), 0.05), CFrame.new(p + up(R(5, 14))), Color3.fromRGB(34, 27, 19), Enum.Material.Slate, { Transparency = 0.25 })
+		stain(det, "Grime", orient(s, R(1.5, 4), R(6, 18), 0.05), CFrame.new(p + up(R(5, 14))), Color3.fromRGB(34, 27, 19), 0.2)
 	end
 	-- roots pushing through the ceiling
 	for _ = 1, math.round(10 * d) do

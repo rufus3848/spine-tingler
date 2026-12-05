@@ -37,7 +37,8 @@ running**. Delete the old one in Studio by hand if you rename. (That is why
   `PillarKit` (base/shaft/capital). Room centrepieces: `TombChest` (long along X), `SepulchralLamp`,
   `BoneBarrel`, `FountainBasin`, `StoneUrn`, `StoneCross`, `CandleStand`, `ExpeditionTable`.
   Missing ones fall back to parts. Old room builders reach these through the `Kit` table.
-- `MaterialService`: PBR variants `CatacombLimestone` (Limestone) and `CatacombFloor` (Cobblestone).
+- `MaterialService`: PBR variants `CatacombAshlarC` (Limestone, the wall stone, StudsPerTile 12),
+  `CatacombFloor` (Cobblestone), and the old wall stone `CatacombLimestone` (unused, kept for reference).
 - Mesh generation refuses prompts about human remains; "carved stone skull ornaments" and
   "bone ends stacked like logs" get through.
 - Game settings: HTTP requests on (Glitchless), teleports allowed.
