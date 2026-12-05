@@ -64,6 +64,15 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   shakes the camera and sifts roof dirt off it), then `Burst` (clip DigOut), `Watch`, `Burrow`
   (clip DigIn). Steam breath and claw dirt are client-side in DigClient.
 
+## Graphify first (owner's standing instruction)
+Use Graphify (repo `rufus3848/spine-tingler`) as fully as possible, every session:
+- Start of a task: `recall` with the files/symbols you're about to touch, before relying on
+  chat history or compaction summaries.
+- Finding code: `graphify_find` / `query_graph` / `graphify_callers` / `graphify_file_neighbors`
+  / `graphify_impact` before grep or reading whole files. Grep only for literal strings, and read
+  the current file for anything changed since the index's `commitSha` (compare with `git rev-parse HEAD`).
+- End of a task: `remember` any decision, gotcha or constraint worth keeping (one statement each).
+
 ## Workflow (owner's standing instruction: always do this yourself, every change)
 1. Edit the files in this repo.
 2. Mirror the same code into Studio (ScriptEditorService:UpdateSourceAsync), after a
