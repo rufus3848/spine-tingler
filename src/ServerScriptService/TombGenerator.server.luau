@@ -2554,22 +2554,15 @@ local function archStrand(m, at, normal, k)
 	strand(m, at, (dir + normal * R(0.5, 1)).Unit, b, (dir - nb * R(0.5, 1)).Unit, w, w * R(0.6, 1))
 end
 
--- a stone sticking out of the dirt at `pos` (normal: out of the dirt)
-local function caveRock(m, pos, normal, size)
-	if not prop(m, "CaveRock", CFrame.new(pos - normal * size * 0.25) * CFrame.Angles(R(0, 6.28), R(0, 6.28), R(0, 6.28)), size) then
-		terrain:FillBall(pos - normal * size * 0.2, size * 0.45, Enum.Material.Rock)
-	end
+-- a stone bedded in the dirt at `pos` (normal: out of the dirt): real rock in the terrain, so it
+-- grows out of the soil (the old CaveRock mesh sat on top of it, pale and low-poly)
+local function caveRock(_m, pos, normal, size)
+	terrain:FillBall(pos - normal * size * 0.2, size * 0.45, Enum.Material.Rock)
 end
 
--- an old timber frame propping the roof up, standing on `at`, across the burrow.
--- `fallen`: the broken TimberFrame mesh (its beam hangs low, so only for wrecked ones lying
--- about; standing in a tunnel you'd walk through its beam)
-local function timberFrame(m, at, across, w, h, lean, fallen)
+-- an old timber frame propping the roof up, standing on `at`, across the burrow
+local function timberFrame(m, at, across, w, h, lean)
 	local cf = CFrame.fromMatrix(at, across, Vector3.yAxis) * CFrame.Angles(0, 0, lean)
-	-- (the TimberFrame mesh is modelled side-on: its width runs along Z)
-	if fallen and prop(m, "TimberFrame", cf * CFrame.new(0, h / 2, 0) * CFrame.Angles(0, math.pi / 2, 0), Vector3.new(0.9, h, w)) then
-		return
-	end
 	local t = 0.7 * math.max(1, w / 8) -- (thicker timbers in the bigger tunnels)
 	for _, sx in ipairs({ -1, 1 }) do
 		deco(m, "Timber", Vector3.new(t, h, t), cf * CFrame.new(sx * (w / 2 - t / 2), h / 2, 0) * CFrame.Angles(0, 0, sx * R(0, 0.12)), WOOD, Enum.Material.WoodPlanks)
@@ -2886,18 +2879,11 @@ local function buildTunnel(m, C, entrance, exit)
 	end
 
 	if chamber == "Collapsed Chamber" then
-		-- stones and splintered timbers that came down with it
+		-- stones that came down with it
 		for _ = 1, 6 do
 			local floor = caveHit(chamberSpot(0.8) + up(4), up(-10))
 			if floor then
 				caveRock(m, floor, Vector3.yAxis, R(1.5, 3.5) * ck)
-			end
-		end
-		for _ = 1, 2 do
-			local floor = caveHit(chamberSpot(0.6) + up(4), up(-10))
-			if floor then
-				local ang = R(0, 6.28)
-				timberFrame(m, floor, Vector3.new(math.cos(ang), 0, math.sin(ang)), R(5, 7) * ck, R(5, 6) * ck, R(1.2, 1.5) * (rng:NextNumber() < 0.5 and -1 or 1), true)
 			end
 		end
 	elseif chamber == "Mud Chamber" then

@@ -108,6 +108,42 @@ local function throwDirt(pos, n)
 	dust:Emit(math.ceil(n / 3))
 end
 
+-- a thick cloud of dust that rolls out of the hole and hangs in the air
+local haze = emitter({ Color = ColorSequence.new(Color3.fromRGB(88, 74, 58)), LightInfluence = 0.7, Size = keys(0, 2, 0.4, 6, 1, 9), Transparency = keys(0, 0.45, 0.5, 0.7, 1, 1), Lifetime = NumberRange.new(3, 5), Speed = NumberRange.new(4, 10), SpreadAngle = Vector2.new(80, 80), Drag = 1.4, Acceleration = Vector3.new(0, 0.6, 0), RotSpeed = NumberRange.new(-20, 20) })
+
+-- The floor blowing open as it breaks out: real clods of earth thrown out of the hole (they
+-- bounce and roll, then sink away), a burst of grit and a slow cloud of dust.
+local BURST_CLODS = 18 -- clods of earth thrown out when it breaks out of the floor
+local function burstOpen(at, H)
+	local s = H / 14
+	fxPart.CFrame = CFrame.new(at + Vector3.new(0, 0.5, 0))
+	clods:Emit(40)
+	grit:Emit(80)
+	haze:Emit(18)
+	for _ = 1, BURST_CLODS do
+		local clod = Instance.new("Part")
+		clod.Name = "DigClod"
+		clod.Size = Vector3.new(math.random() + 0.4, math.random() * 0.6 + 0.3, math.random() + 0.4) * 0.8 * s
+		clod.Material = Enum.Material.Ground
+		clod.Color = Color3.fromRGB(58 + math.random(-8, 8), 44 + math.random(-6, 6), 32 + math.random(-5, 5))
+		clod.CanQuery = false
+		clod.CanTouch = false
+		local a = math.random() * math.pi * 2
+		local out = Vector3.new(math.cos(a), 0, math.sin(a))
+		clod.CFrame = CFrame.new(at + out * 0.15 * H + Vector3.new(0, 0.6, 0)) * CFrame.Angles(math.random() * 6, math.random() * 6, math.random() * 6)
+		clod.Parent = workspace
+		clod.AssemblyLinearVelocity = (out * (0.4 + math.random()) + Vector3.new(0, 1.3 + math.random(), 0)).Unit * (14 + math.random() * 22) * math.sqrt(s)
+		clod.AssemblyAngularVelocity = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * 25
+		task.delay(2.5 + math.random(), function()
+			if clod.Parent then
+				clod.Anchored = true
+				game:GetService("TweenService"):Create(clod, TweenInfo.new(1.2), { Transparency = 1, Size = clod.Size * 0.5 }):Play()
+				Debris:AddItem(clod, 1.3)
+			end
+		end)
+	end
+end
+
 -- the steam of its breath, sized to it
 local function steamEmitter(parent, s, wisp)
 	local e = Instance.new("ParticleEmitter")
@@ -183,6 +219,12 @@ local function updateFx(model, bones, now, dt)
 	local state = model:GetAttribute("State")
 	local H = model:GetAttribute("Height") or 14
 	local ground = root.Position.Y
+
+	-- the moment it breaks out of the floor
+	if state == "Burst" and f.state ~= "Burst" then
+		burstOpen(root.Position, H)
+	end
+	f.state = state
 
 	-- dirt flies wherever a claw tears down into, or up out of, the floor
 	if state == "Burst" or state == "Burrow" then

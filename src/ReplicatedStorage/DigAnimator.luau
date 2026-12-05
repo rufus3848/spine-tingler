@@ -375,6 +375,7 @@ C.Approach = {
 -- rears back and throws itself forward, claws splayed, mouth gaping
 C.Lunge = {
 	length = 0.55,
+	showTeeth = true, -- (an attack: the mouth may open)
 	keys = {
 		{ 0.0, { spine = 0.5, sL = 0.6, sR = 0.6 } },
 		{ 0.18, { spine = 0.2, sL = 2.2, sR = 2.3, eL = -0.6, eR = -0.6, jaw = 0.6, neck1P = 0.3 }, "out" },
@@ -398,6 +399,7 @@ C.Attack = {
 	exact = true, -- (no random speed: the camera, the sounds and the kill are timed to it)
 	fadeIn = 0.06, -- (no slow blend: suddenly it is there)
 	lockLook = true, -- (its eyes never leave you)
+	showTeeth = true, -- (the only time its mouth opens)
 	keys = {
 		{ 0.0, { spine = 0.3, neck1P = -0.1, sL = 0.9, sR = 0.9 } },
 		-- 1. the head leads...
@@ -557,7 +559,7 @@ local function rigOf(model)
 			end
 		elseif d:IsA("Beam") and d.Name == "Feeler" then
 			table.insert(r.feelers, { beam = d, c0 = d.CurveSize0, c1 = d.CurveSize1 })
-		elseif d:IsA("BasePart") and d:GetAttribute("Mouth") then
+		elseif d:IsA("BasePart") and (d:GetAttribute("Mouth") or d.Name:match("^Fang")) then
 			table.insert(r.mouth, d)
 		end
 	end
@@ -859,6 +861,11 @@ function Anim.update(model, clipName, t0, now, rootCF, look)
 	local sniffing = now < st.sniffUntil or (clip.sniff or 0) >= 1
 	if sniffing then
 		p.neck2P += math.sin(now * 55) * 0.035
+	end
+
+	-- the mouth stays shut, its teeth and fangs hidden, until the jumpscare (clips with showTeeth)
+	if not clip.showTeeth then
+		p.jaw = 0
 	end
 
 	local res = Anim.apply(model, rootCF, p, now * (sniffing and 4 or 1))

@@ -20,7 +20,8 @@ catacomb, chopping through plank barricades while a monster hunts them. Owner: R
 Every service in the project file has `$ignoreUnknownInstances: true`, so syncing only
 adds or updates the scripts listed here and never deletes anything else in the place.
 Because Rojo matches by name, **renaming a script file leaves the old copy in Studio
-running**. Delete the old one in Studio by hand if you rename. (That is why
+running**. Likewise a new script created in Studio by hand (not by Rojo) gets a second copy once
+Rojo syncs the file, and both run: after adding a script, check Studio has exactly one of it. Delete the old one in Studio by hand if you rename. (That is why
 `SpingtinglerFootsteps` keeps its typo.)
 
 ## Not in the repo (lives only in the place file)
@@ -31,9 +32,9 @@ running**. Delete the old one in Studio by hand if you rename. (That is why
 - `ServerStorage.MonsterRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
 - `Workspace.MenuCamera`: optional menu camera part.
 - `ServerStorage.PropModels`: prop meshes the generator clones by name (`prop()`); each is
-  Model > `body` MeshPart. Cave ones: `CaveRock`, (`CaveRootMass`, `CaveRootSide`: no longer used;
-  cave roots are thin Beams built in code),
-  `TimberFrame` (modelled side-on, width along Z), `CaveShovel`. Ossuary kit: `BoneWallEnds`,
+  Model > `body` MeshPart. Cave ones: `CaveShovel`; no longer used in the caves: `CaveRootMass`,
+  `CaveRootSide` (roots are thin Beams built in code), `TimberFrame`, `CaveRock` (cave stones are
+  terrain rock; the catacombs' Collapsed Rubble room still uses `CaveRock`). Ossuary kit: `BoneWallEnds`,
   `BoneWallCross`, `CarvedArcade` (wall tiles, front = +Z), `DoorArch`, `MemorialFrame`,
   `PillarKit` (base/shaft/capital). Room centrepieces: `TombChest` (long along X), `SepulchralLamp`,
   `BoneBarrel`, `FountainBasin`, `StoneUrn`, `StoneCross`, `CandleStand`, `ExpeditionTable`.

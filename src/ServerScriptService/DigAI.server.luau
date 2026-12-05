@@ -31,8 +31,8 @@ local BETWEEN = { 25, 50 } -- seconds between appearances (per player)
 local AHEAD = { 34, 38, 30, 40, 26, 22 } -- studs in front of you it tries to burst out (closer only if the tunnel bends)
 local TRIGGER = 9 -- walk closer than this (studs) and it goes for you
 local MIN_HEIGHT, MAX_HEIGHT = 9, 24 -- it fills the tunnel, within these limits
-local DIRT_SOUND = "rbxassetid://9118770347"
-local THUD_SOUND = "rbxassetid://9120950231"
+-- the floor blowing open when it breaks out (dirt explosions: bang, blast, earth raining down)
+local BURST_SOUNDS = { "rbxassetid://9114086455", "rbxassetid://9114086657", "rbxassetid://9114086583" }
 local SNIFF_SOUND = "rbxassetid://80904932277803"
 local CRUMBLE_SOUND = "rbxassetid://9113218938" -- rock and earth bursting apart (breaking out, digging in)
 local CLAWING_SOUND = "rbxassetid://9120634046" -- claws gouging through wet dirt (looped while it digs)
@@ -66,6 +66,32 @@ local function inCave(plr)
 	local idx = plr:GetAttribute("TombRoom")
 	local room = typeof(idx) == "number" and rooms:FindFirstChild("Room_" .. idx)
 	return room and room:GetAttribute("RoomType") == "Dirt Tunnel" and room or nil
+end
+
+-- Which way is onward (deeper into the caves) from where `plr` stands, whichever way they're
+-- facing: toward the middle of their cave cell, then its exit, then on into the next cell.
+local function flat(v)
+	return Vector3.new(v.X, 0, v.Z)
+end
+local function onward(plr, at)
+	local idx = plr:GetAttribute("TombRoom")
+	local room = typeof(idx) == "number" and rooms:FindFirstChild("Room_" .. idx)
+	local c, exit = room and room:GetAttribute("Center"), room and room:GetAttribute("ExitPos")
+	if typeof(c) ~= "Vector3" or typeof(exit) ~= "Vector3" then
+		return nil
+	end
+	local target
+	if flat(at - c).Magnitude > 12 and flat(at - exit).Magnitude > flat(c - exit).Magnitude then
+		target = c -- (still in the half before the middle)
+	elseif flat(at - exit).Magnitude > 14 then
+		target = exit
+	else
+		local nextRoom = rooms:FindFirstChild("Room_" .. (idx + 1))
+		local nc = nextRoom and nextRoom:GetAttribute("Center")
+		target = typeof(nc) == "Vector3" and nc or exit + flat(exit - c).Unit * 20
+	end
+	local d = flat(target - at)
+	return d.Magnitude > 0.1 and d.Unit or nil
 end
 
 local function sound(id, parent, volume, speed, looped)
@@ -109,10 +135,10 @@ local function dirtBurst(pos, H, amount)
 		e.Parent = holder
 		e:Emit(amount * (k == 1 and 1 or 0.6))
 	end
-	sound(DIRT_SOUND, holder, 3, 0.55)
-	sound(THUD_SOUND, holder, 3, 0.5)
-	sound(CRUMBLE_SOUND, holder, 3.5, 1.1)
-	Debris:AddItem(holder, 4)
+	sound(BURST_SOUNDS[rng:NextInteger(1, #BURST_SOUNDS)], holder, 4, rng:NextNumber(0.85, 1))
+	sound(BURST_SOUNDS[rng:NextInteger(1, #BURST_SOUNDS)], holder, 2.5, 0.6) -- (pitched down underneath: the weight of it)
+	sound(CRUMBLE_SOUND, holder, 3, 1.1)
+	Debris:AddItem(holder, 8)
 end
 
 -- a fountain of dirt out of the hole for `duration` seconds while it digs, with the sound of
@@ -232,12 +258,15 @@ local function trySpawn(plr, room, dryRun)
 	if not head then
 		return false
 	end
-	local fwd = hum.MoveDirection.Magnitude > 0.1 and hum.MoveDirection or hrp.CFrame.LookVector
-	fwd = Vector3.new(fwd.X, 0, fwd.Z)
-	if fwd.Magnitude < 0.1 then
-		return false
+	-- ahead along the way on (not the way they happen to be looking)
+	local fwd = onward(plr, hrp.Position)
+	if not fwd then
+		fwd = flat(hum.MoveDirection.Magnitude > 0.1 and hum.MoveDirection or hrp.CFrame.LookVector)
+		if fwd.Magnitude < 0.1 then
+			return false
+		end
+		fwd = fwd.Unit
 	end
-	fwd = fwd.Unit
 
 	local dirt = RaycastParams.new()
 	dirt.FilterType = Enum.RaycastFilterType.Include
@@ -326,8 +355,7 @@ local function approach(plr)
 			break
 		end
 		local u = (os.clock() - start) / T.approach
-		local fwd = hum.MoveDirection.Magnitude > 0.1 and hum.MoveDirection or hrp.CFrame.LookVector
-		fwd = Vector3.new(fwd.X, 0, fwd.Z)
+		local fwd = onward(plr, hrp.Position) or flat(hrp.CFrame.LookVector)
 		fwd = fwd.Magnitude > 0.1 and fwd.Unit or Vector3.new(0, 0, -1)
 		local side = Vector3.new(-fwd.Z, 0, fwd.X) * math.noise(wobble, u * 3) * 14
 		local goal = hrp.Position + fwd * (APPROACH_FROM + (AHEAD[1] - APPROACH_FROM) * u) + side - Vector3.new(0, 4, 0)
