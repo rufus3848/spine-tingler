@@ -1,0 +1,412 @@
+--[[
+	SPINETINGLER - The Singing Cultist
+	------------------------------------------------------------
+	SETUP: Script in ServerScriptService. Needs ReplicatedStorage > CultistModel (ModuleScript),
+	StarterPlayerScripts > CultistClient (LocalScript) and the meshes in ServerStorage.CultistRig.
+
+	In every stretch of catacombs from room 110 on (110-149, 210-249, ...) one room holds a stone
+	statue of a tall cloaked cultist, head bowed. Once a player has gone past its room it wakes,
+	and after a short grace it hunts. It never moves while anyone can see it: look at it and it is
+	stone-still in some new, horrible pose, breathing quietly. Look away and it runs at you,
+	terribly fast, with a sickening wet patter of feet, singing a cult hymn as it comes.
+
+	When it reaches you it doesn't strike. It slips round behind your back and stays there,
+	silent but for the faintest breath, following you. Turn round and it's in your face: the
+	jumpscare (CultistClient), and you're left on half your health. Then it's gone, and a while
+	later it's a statue again somewhere behind you, waiting to hunt again. When everyone has
+	reached the caves, it's gone for good.
+
+	Remote (made here, in ReplicatedStorage):
+	  CultistScare (server -> client) "you've turned round: it's on you" (the model)
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CollectionService = game:GetService("CollectionService")
+local RunService = game:GetService("RunService")
+
+local CultistModel = require(ReplicatedStorage:WaitForChild("CultistModel"))
+local S = CultistModel.SCARE
+
+--// CONFIG ------------------------------------------------------
+local FIRST_STRETCH = 1 -- the first stretch of catacombs with a statue (1 = rooms 100-149)
+local STATUE_ROOMS = { 10, 40 } -- which room of each stretch holds it: 110-140, 210-240, ...
+local GRACE = 6 -- seconds after it wakes before it starts hunting you
+local SPEED = 80 -- studs a second it runs while nobody is looking
+local VIEW_ANGLE = 62 -- degrees either side of where you face that count as "looking at it"
+local VIEW_RANGE = 220 -- studs; further than this it can't be seen in the dark anyway
+local REACH = 3.2 -- studs; this close and it's on you (it slips behind your back)
+local BEHIND = 2.4 -- how far behind your back it stands
+local HEALTH_LEFT = 0.5 -- the jumpscare leaves you on this share of your max health
+local RETURN_AFTER = 30 -- seconds after a scare before it's a statue again, behind you
+local CHANT_SOUND = "rbxassetid://1845929166" -- the hymn it sings as it runs (Monks' Chant)
+local CHANT_VOLUME = 1.6
+local RUN_SOUNDS = { -- its feet: a fast fleshy patter, and something wet underneath
+	{ "rbxassetid://9113124912", 2.2, 1.9 },
+	{ "rbxassetid://9113536503", 1.4, 1.6 },
+}
+local BREATH_SOUND = "rbxassetid://9120494643" -- slow wet breathing while you look at it
+local BREATH_VOLUME = 0.35
+local BEHIND_BREATH_VOLUME = 0.12 -- the faint breath at your back
+--// END CONFIG --------------------------------------------------
+
+local scareRemote = ReplicatedStorage:FindFirstChild("CultistScare") or Instance.new("RemoteEvent")
+scareRemote.Name = "CultistScare"
+scareRemote.Parent = ReplicatedStorage
+
+local rooms = workspace:WaitForChild("TombRooms")
+local rng = Random.new()
+
+local function flat(v)
+	return Vector3.new(v.X, 0, v.Z)
+end
+local function alive(plr)
+	local char = plr.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local head = char and char:FindFirstChild("Head")
+	if hum and hum.Health > 0 and hrp and head and not plr:GetAttribute("Spectating") then
+		return char, hum, hrp, head
+	end
+	return nil
+end
+local function room(i)
+	return rooms:FindFirstChild("Room_" .. i)
+end
+local function isCave(i)
+	return math.floor(i / 50) % 2 == 1
+end
+local function stretchOf(i)
+	return math.floor(i / 100)
+end
+
+local function sound(id, parent, volume, speed, looped)
+	local s = Instance.new("Sound")
+	s.SoundId = id
+	s.Volume = volume
+	s.PlaybackSpeed = speed or 1
+	s.Looped = looped ~= false
+	s.RollOffMode = Enum.RollOffMode.InverseTapered
+	s.RollOffMinDistance = 8
+	s.RollOffMaxDistance = 160
+	s.Parent = parent
+	return s
+end
+
+-- can any living player see a point? (in front of them, near enough, nothing in the way)
+local sightParams = RaycastParams.new()
+sightParams.FilterType = Enum.RaycastFilterType.Exclude
+local function seenAt(cf, model)
+	local ignore = { model }
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character then
+			table.insert(ignore, plr.Character)
+		end
+	end
+	sightParams.FilterDescendantsInstances = ignore
+	local points = { cf.Position + Vector3.new(0, CultistModel.HEIGHT * 0.85, 0), cf.Position + Vector3.new(0, CultistModel.HEIGHT * 0.4, 0) }
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local _, _, hrp, head = alive(plr)
+		if hrp then
+			local look = flat(hrp.CFrame.LookVector).Unit
+			for _, p in ipairs(points) do
+				local to = p - head.Position
+				local f = flat(to)
+				if to.Magnitude < VIEW_RANGE and (f.Magnitude < 1 or math.deg(math.acos(math.clamp(look:Dot(f.Unit), -1, 1))) < VIEW_ANGLE) then
+					if not workspace:Raycast(head.Position, to, sightParams) then
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+-- where to stand a statue in room `r`: on the floor, clear of props, off the path
+local function statueSpot(r)
+	local C = r:GetAttribute("Center")
+	local entry = r:GetAttribute("SafeSpot")
+	if typeof(C) ~= "Vector3" then
+		return nil
+	end
+	local box = OverlapParams.new()
+	box.FilterType = Enum.RaycastFilterType.Exclude
+	for _ = 1, 30 do
+		local p = C + Vector3.new(rng:NextNumber(-26, 26), 0, rng:NextNumber(-26, 26))
+		local inPath = typeof(entry) == "Vector3" and flat(p - entry).Magnitude < 12
+		if not inPath and flat(p - C).Magnitude > 9 then
+			local floor = workspace:Raycast(p + Vector3.new(0, 5, 0), Vector3.new(0, -10, 0))
+			if floor and floor.Normal.Y > 0.8 then
+				local clear = workspace:GetPartBoundsInBox(CFrame.new(floor.Position + Vector3.new(0, CultistModel.HEIGHT / 2 + 0.3, 0)), Vector3.new(3, CultistModel.HEIGHT, 3), box)
+				if #clear == 0 then
+					local face = flat((typeof(entry) == "Vector3" and entry or C) - floor.Position)
+					return CFrame.lookAt(floor.Position, floor.Position + (face.Magnitude > 0.1 and face or Vector3.new(0, 0, -1)))
+				end
+			end
+		end
+	end
+	return nil
+end
+
+-- the next point along the rooms toward the player: through the doorways, room by room
+local function waypoint(c, at, targetIdx, targetPos)
+	if c.room == targetIdx then
+		return targetPos
+	end
+	local r = c.room < targetIdx and room(c.room) or room(c.room - 1)
+	local door = r and r:GetAttribute("ExitPos")
+	if typeof(door) ~= "Vector3" then
+		return targetPos
+	end
+	if flat(door - at).Magnitude < 1.5 then
+		c.room += c.room < targetIdx and 1 or -1
+		return waypoint(c, at, targetIdx, targetPos)
+	end
+	return door
+end
+
+local cultists = {} -- [stretch] = its cultist (or false once it's done)
+local picks = {} -- [stretch] = the room its statue stands in
+
+local function setSounds(c, mode) -- "hunt": singing + running; "seen": breathing; "behind": the faint breath; nil: silence
+	local s = c.sounds
+	local run = mode == "hunt"
+	for _, k in ipairs({ "chant", "run1", "run2" }) do
+		if run and not s[k].IsPlaying then
+			s[k]:Play()
+		elseif not run and s[k].IsPlaying then
+			s[k]:Stop() -- (abruptly: it has frozen)
+		end
+	end
+	s.breath.Volume = mode == "behind" and BEHIND_BREATH_VOLUME or BREATH_VOLUME
+	if (mode == "seen" or mode == "behind") ~= s.breath.IsPlaying then
+		if mode == "seen" or mode == "behind" then
+			s.breath:Play()
+		else
+			s.breath:Stop()
+		end
+	end
+end
+
+local function place(c, cf)
+	c.cf = cf
+	c.model:PivotTo(cf)
+end
+
+local function makeStatue(stretch, idx, cf)
+	local model = CultistModel.build()
+	if not model then
+		return nil
+	end
+	local c = { model = model, stretch = stretch, room = idx, state = "Statue", sounds = {} }
+	CultistModel.setStone(model, true)
+	model:SetAttribute("Pose", "Statue")
+	model:SetAttribute("State", "Statue")
+	local root = model.PrimaryPart
+	c.sounds.chant = sound(CHANT_SOUND, root, CHANT_VOLUME, 0.92)
+	c.sounds.run1 = sound(RUN_SOUNDS[1][1], root, RUN_SOUNDS[1][2], RUN_SOUNDS[1][3])
+	c.sounds.run2 = sound(RUN_SOUNDS[2][1], root, RUN_SOUNDS[2][2], RUN_SOUNDS[2][3])
+	c.sounds.breath = sound(BREATH_SOUND, root, BREATH_VOLUME, 0.8)
+	c.sounds.breath.RollOffMaxDistance = 40
+	CollectionService:AddTag(model, "Cultist")
+	model.Parent = workspace
+	place(c, cf)
+	print(("[Cultist] a statue stands in Room_%d"):format(idx))
+	return c
+end
+
+local function remove(c)
+	if c.model then
+		c.model:Destroy()
+	end
+	cultists[c.stretch] = false
+end
+
+-- the player it goes for: the nearest living one still in its stretch of catacombs
+local function pickTarget(c)
+	local best, bestD
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local _, _, hrp = alive(plr)
+		local idx = plr:GetAttribute("TombRoom")
+		if hrp and typeof(idx) == "number" and stretchOf(idx) == c.stretch and not isCave(idx) then
+			local d = (hrp.Position - c.cf.Position).Magnitude
+			if not bestD or d < bestD then
+				best, bestD = plr, d
+			end
+		end
+	end
+	return best
+end
+
+local function scare(c, plr)
+	c.state = "Scare"
+	setSounds(c, nil)
+	local t0 = workspace:GetServerTimeNow()
+	c.model:SetAttribute("State", "Scare")
+	c.model:SetAttribute("T0", t0)
+	scareRemote:FireClient(plr, c.model)
+	task.delay(S.strike, function()
+		local _, hum = alive(plr)
+		if hum then
+			local half = hum.MaxHealth * HEALTH_LEFT
+			hum.Health = math.max(1, hum.Health > half and half or hum.Health * HEALTH_LEFT)
+		end
+	end)
+	task.delay(S.vanish, function()
+		if c.model then
+			c.model.Parent = nil -- (gone)
+		end
+		task.delay(RETURN_AFTER, function()
+			if cultists[c.stretch] ~= c then
+				return
+			end
+			-- a statue again, a couple of rooms behind the rearmost player in its stretch
+			local rear
+			for _, p in ipairs(Players:GetPlayers()) do
+				local idx = p:GetAttribute("TombRoom")
+				if alive(p) and typeof(idx) == "number" and stretchOf(idx) == c.stretch and not isCave(idx) then
+					rear = math.min(rear or idx, idx)
+				end
+			end
+			local r = rear and room(math.max(rear - 2, c.stretch * 100))
+			local cf = r and statueSpot(r)
+			if not cf then
+				remove(c)
+				return
+			end
+			c.room = tonumber(r.Name:match("%d+"))
+			c.state, c.woke = "Waking", os.clock()
+			CultistModel.setStone(c.model, true)
+			c.model:SetAttribute("Pose", "Statue")
+			c.model:SetAttribute("State", "Statue")
+			place(c, cf)
+			c.model.Parent = workspace
+		end)
+	end)
+end
+
+local function step(c, dt)
+	local model = c.model
+	if not model.Parent then
+		return
+	end
+	-- everyone has left its stretch (reached the caves, or died): it's gone for good
+	if c.state ~= "Statue" and not pickTarget(c) and c.state ~= "Scare" and c.state ~= "Behind" then
+		remove(c)
+		return
+	end
+
+	if c.state == "Statue" then
+		if not room(c.room) then
+			remove(c) -- (its room has been cleared away behind everyone: nobody woke it)
+			return
+		end
+		-- wakes once a player has gone past its room
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local idx = plr:GetAttribute("TombRoom")
+			if alive(plr) and typeof(idx) == "number" and idx > c.room and stretchOf(idx) == c.stretch then
+				c.state, c.woke = "Waking", os.clock()
+			end
+		end
+	elseif c.state == "Waking" then
+		-- the grace: still stone; then, the first moment nobody is looking, it's alive
+		if os.clock() - c.woke >= GRACE and not seenAt(c.cf, model) then
+			CultistModel.setStone(model, false)
+			model:SetAttribute("Pose", CultistModel.HUNT_POSES[rng:NextInteger(1, #CultistModel.HUNT_POSES)])
+			c.state = "Hunt"
+			model:SetAttribute("State", "Hunt")
+		end
+	elseif c.state == "Hunt" then
+		local target = pickTarget(c)
+		local _, _, hrp = target and alive(target)
+		if not hrp then
+			setSounds(c, nil)
+			return
+		end
+		if seenAt(c.cf, model) then
+			setSounds(c, "seen")
+			c.moving = false
+			return
+		end
+		-- unseen: on the move. A new pose to be caught in next time (set now, while unseen).
+		if not c.moving then
+			c.moving = true
+			model:SetAttribute("Pose", CultistModel.HUNT_POSES[rng:NextInteger(1, #CultistModel.HUNT_POSES)])
+		end
+		setSounds(c, "hunt")
+		local at = c.cf.Position
+		local goal = waypoint(c, at, target:GetAttribute("TombRoom"), hrp.Position - Vector3.new(0, hrp.Size.Y / 2 + 2, 0))
+		local to = goal - at
+		local move = math.min(to.Magnitude, SPEED * dt)
+		local nextPos = to.Magnitude > 0.01 and at + to.Unit * move or at
+		local face = flat(hrp.Position - nextPos)
+		local nextCF = CFrame.lookAt(nextPos, nextPos + (face.Magnitude > 0.1 and face or flat(c.cf.LookVector)))
+		-- never steps into anyone's sight: it stops just out of view instead
+		if not seenAt(nextCF, model) then
+			place(c, nextCF)
+		end
+		if flat(hrp.Position - c.cf.Position).Magnitude < REACH and c.room == target:GetAttribute("TombRoom") then
+			-- it's on you: behind your back it goes, where you can't see it
+			c.state, c.victim = "Behind", target
+			c.back = -flat(hrp.CFrame.LookVector).Unit
+			model:SetAttribute("State", "Behind")
+			model:SetAttribute("Pose", "Reach")
+		end
+	elseif c.state == "Behind" then
+		local _, _, hrp = alive(c.victim)
+		if not hrp then
+			c.state = "Hunt"
+			return
+		end
+		setSounds(c, "behind")
+		local feet = hrp.Position - Vector3.new(0, hrp.Size.Y / 2 + 2, 0)
+		local pos = feet + c.back * BEHIND
+		place(c, CFrame.lookAt(pos, pos - c.back))
+		-- you turned round
+		local look = flat(hrp.CFrame.LookVector).Unit
+		if look:Dot(c.back) > math.cos(math.rad(VIEW_ANGLE)) then
+			scare(c, c.victim)
+		end
+	end
+end
+
+-- statues for each stretch of catacombs, as its rooms are built
+rooms.ChildAdded:Connect(function(r)
+	local idx = tonumber(r.Name:match("^Room_(%d+)$"))
+	if not idx or isCave(idx) then
+		return
+	end
+	local stretch = stretchOf(idx)
+	if stretch < FIRST_STRETCH or cultists[stretch] ~= nil then
+		return
+	end
+	picks[stretch] = picks[stretch] or stretch * 100 + rng:NextInteger(STATUE_ROOMS[1], STATUE_ROOMS[2])
+	local want = picks[stretch]
+	if idx == want then
+		task.wait(0.5) -- (let the room finish building)
+		local cf = statueSpot(r)
+		cultists[stretch] = cf and makeStatue(stretch, idx, cf) or false
+	end
+end)
+
+-- a new game wipes the rooms: start again
+rooms.ChildRemoved:Connect(function()
+	if #rooms:GetChildren() == 0 then
+		for k, c in pairs(cultists) do
+			if type(c) == "table" then
+				c.model:Destroy()
+			end
+			cultists[k] = nil
+		end
+		table.clear(picks)
+	end
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+	for _, c in pairs(cultists) do
+		if type(c) == "table" and c.state ~= "Scare" then
+			step(c, dt)
+		end
+	end
+end)
