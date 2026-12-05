@@ -31,7 +31,8 @@ running**. Delete the old one in Studio by hand if you rename. (That is why
 - `ServerStorage.MonsterRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
 - `Workspace.MenuCamera`: optional menu camera part.
 - `ServerStorage.PropModels`: prop meshes the generator clones by name (`prop()`); each is
-  Model > `body` MeshPart. Cave ones: `CaveRootMass`, `CaveRootSide`, `CaveRock`,
+  Model > `body` MeshPart. Cave ones: `CaveRock`, (`CaveRootMass`, `CaveRootSide`: no longer used;
+  cave roots are thin Beams built in code),
   `TimberFrame` (modelled side-on, width along Z), `CaveShovel`. Ossuary kit: `BoneWallEnds`,
   `BoneWallCross`, `CarvedArcade` (wall tiles, front = +Z), `DoorArch`, `MemorialFrame`,
   `PillarKit` (base/shaft/capital). Room centrepieces: `TombChest` (long along X), `SepulchralLamp`,

@@ -2463,20 +2463,95 @@ local function drip(m, at)
 	})
 end
 
--- a root growing out of the earth at `base`, reaching along `dir`
-local function caveRoot(m, base, dir, len)
-	if not prop(m, "CaveRootSide", CFrame.lookAt(base + dir * len * 0.35, base + dir * len) * CFrame.Angles(0, 0, R(0, 6.28)), len) then
-		hangingRoot(m, base, len, dir)
+-- ---- cave roots: thin, dry and hair-like, each one a single tapering curve (a Beam) that
+-- leaves the soil at an angle and sags under its own weight, often splitting into finer
+-- rootlets. They're scattered by a noise pattern (rootPatch), so there are bare stretches
+-- and loose sprinklings rather than clumps, and most are short with the odd long one.
+local ROOT_DRY = { Color3.fromRGB(104, 86, 66), Color3.fromRGB(86, 70, 54), Color3.fromRGB(122, 106, 88), Color3.fromRGB(70, 57, 45) }
+local ROOT_WIDTH = { 0.05, 0.14 } -- how thick a root is where it leaves the soil (studs)
+local ROOT_DENSITY = -0.15 -- -1..1: higher = more of the cave left bare of roots
+
+local function bezier(a, b, c, d, t)
+	local u = 1 - t
+	return a * (u * u * u) + b * (3 * u * u * t) + c * (3 * u * t * t) + d * (t * t * t)
+end
+
+-- a frame at `p` whose X axis points along `dir` (a beam curves along its attachments' X axes)
+local function alongX(p, dir)
+	return CFrame.lookAt(p, p + dir + Vector3.new(1e-3, 0, 1e-3)) * CFrame.Angles(0, math.rad(90), 0)
+end
+
+-- one strand from `a`, leaving along `da`, to `b`, arriving along `db`; returns its curve
+local function strand(m, a, da, b, db, w0, w1)
+	local holder = m:FindFirstChild("Roots")
+	if not holder then
+		holder = deco(m, "Roots", Vector3.new(0.2, 0.2, 0.2), CFrame.new(a), ROOT, Enum.Material.Wood, { Transparency = 1 })
+	end
+	local len = (b - a).Magnitude
+	local c0, c1 = len * R(0.3, 0.55), len * R(0.2, 0.45)
+	local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+	a0.Parent, a1.Parent = holder, holder
+	a0.WorldCFrame, a1.WorldCFrame = alongX(a, da), alongX(b, db)
+	local beam = Instance.new("Beam")
+	beam.Attachment0, beam.Attachment1 = a0, a1
+	beam.CurveSize0, beam.CurveSize1 = c0, c1
+	beam.Width0, beam.Width1 = w0, w1
+	beam.Color = ColorSequence.new(ROOT_DRY[rng:NextInteger(1, #ROOT_DRY)])
+	beam.Segments = math.clamp(math.round(len * 2), 6, 20)
+	beam.FaceCamera = true
+	beam.Parent = holder
+	return { a, a + da * c0, b - db * c1, b }
+end
+
+-- hair-fine rootlets splitting off a strand partway along it and drooping
+local function rootlets(m, curve, len, w, n)
+	for _ = 1, n do
+		local at = bezier(curve[1], curve[2], curve[3], curve[4], R(0.3, 0.85))
+		local l = len * R(0.15, 0.45)
+		local dir = (Vector3.new(R(-1, 1), R(-0.6, 0.2), R(-1, 1))).Unit
+		local tip = at + dir * l * 0.5 + up(-l * R(0.5, 1))
+		strand(m, at, dir, tip, (up(-1) + dir * 0.4).Unit, w * 0.4, 0.012)
 	end
 end
 
--- a knot of roots hanging from the roof at `top`
-local function rootMass(m, top, len)
-	if not prop(m, "CaveRootMass", CFrame.new(top - up(len * 0.45)) * CFrame.Angles(0, R(0, 6.28), 0), len) then
-		for _ = 1, 3 do
-			hangingRoot(m, top + Vector3.new(R(-0.6, 0.6), 0, R(-0.6, 0.6)), len * R(0.6, 1))
-		end
+-- how long a root is: mostly short, the odd one long (k = the tunnel's size against the usual)
+local function rootLength(k)
+	return k * (0.7 + 5 * rng:NextNumber() ^ 3)
+end
+
+-- whether roots grow at `p`: patches of the cave are bare, others have a few
+local function rootPatch(p)
+	return math.noise(p.X / 13, p.Y / 13, p.Z / 13) > ROOT_DENSITY and rng:NextNumber() < 0.85
+end
+
+-- a root hanging out of the roof (or out of the top of a wall) at `top`, the soil facing `normal`
+local function hangingStrand(m, top, normal, len)
+	local da = (normal * R(0.4, 0.8) + Vector3.new(R(-1, 1), 0, R(-1, 1)) * 0.6).Unit
+	local tip = top + normal * R(0.1, 0.5) + Vector3.new(R(-1, 1), 0, R(-1, 1)) * len * 0.3 + up(-len)
+	local w = R(ROOT_WIDTH[1], ROOT_WIDTH[2])
+	local curve = strand(m, top, da, tip, (up(-1) + Vector3.new(R(-0.5, 0.5), 0, R(-0.5, 0.5))).Unit, w, w * 0.15)
+	rootlets(m, curve, len, w, rng:NextInteger(0, len > 2 and 3 or 1))
+end
+
+-- a root pushing out of the wall at `at` and drooping
+local function wallStrand(m, at, normal, len)
+	local da = (normal + up(R(-0.2, 0.5))).Unit
+	local tip = at + normal * len * R(0.2, 0.45) + up(-len * R(0.5, 0.9))
+	local w = R(ROOT_WIDTH[1], ROOT_WIDTH[2]) * 0.8
+	local curve = strand(m, at, da, tip, (up(-1) + normal * 0.3).Unit, w, w * 0.15)
+	rootlets(m, curve, len, w, rng:NextInteger(0, 2))
+end
+
+-- a root running through the soil: it surfaces at `at`, arches out and dives back in nearby
+local function archStrand(m, at, normal, k)
+	local along = normal:Cross(Vector3.new(R(-1, 1), R(-1, 1), R(-1, 1))).Unit
+	local b, nb = caveHit(at + normal * 1.2 + along * R(1.5, 4.5) * k + up(R(-1, 0.5)), -normal * 4)
+	if not b or (b - at).Magnitude < 1 then
+		return
 	end
+	local dir = (b - at).Unit
+	local w = R(ROOT_WIDTH[1], ROOT_WIDTH[2])
+	strand(m, at, (dir + normal * R(0.5, 1)).Unit, b, (dir - nb * R(0.5, 1)).Unit, w, w * R(0.6, 1))
 end
 
 -- a stone sticking out of the dirt at `pos` (normal: out of the dirt)
@@ -2679,31 +2754,31 @@ local function buildTunnel(m, C, entrance, exit)
 	end
 
 	-- (k: how big the tunnel is here, against the size this dressing was tuned for)
-	-- roots hanging out of the roof
-	for _ = 1, 16 do
+	-- thin dry roots hanging out of the roof
+	for _ = 1, 60 do
 		local pt = tubePoint()
 		local k = pt.r / 3.9
-		local top = caveHit(aside(pt, 0.35) + up(1.5), up(40))
-		if top then
-			if rng:NextNumber() < 0.5 then
-				rootMass(m, top, R(2, 3.5) * k)
-			else
-				hangingRoot(m, top, R(1.5, 3.5) * k)
-			end
+		local top, normal = caveHit(aside(pt, 0.45) + up(1.5), up(40))
+		if top and rootPatch(top) then
+			hangingStrand(m, top, normal, math.min(rootLength(k), 6 * k))
 		end
 	end
-	-- roots pushing out of the walls, and stones bedded in them
-	for i = 1, 24 do
+	-- roots out of the walls: drooping, or arching out of the soil and back in; stones bedded in them
+	for i = 1, 50 do
 		local pt = tubePoint()
 		local k = pt.r / 3.9
 		local side = rng:NextNumber() < 0.5 and -1 or 1
 		local dir = (pt.perp * side + up(R(-0.3, 0.5))).Unit
-		local at, normal = caveHit(pt.p + up(R(1.5, 5) * k), dir * 30)
+		local at, normal = caveHit(pt.p + up(R(1, 5.5) * k), dir * 30)
 		if at then
-			if i <= 15 then
-				caveRoot(m, at, (normal + Vector3.new(R(-0.4, 0.4), R(-0.5, 0.2), R(-0.4, 0.4))).Unit, R(1.5, 3.5) * k)
-			else
+			if i <= 9 then
 				caveRock(m, at, normal, R(1.2, 2.6) * k)
+			elseif rootPatch(at) then
+				if rng:NextNumber() < 0.4 then
+					archStrand(m, at, normal, k)
+				else
+					wallStrand(m, at, normal, rootLength(k) * 0.7)
+				end
 			end
 		end
 	end
@@ -2785,23 +2860,27 @@ local function buildTunnel(m, C, entrance, exit)
 			dirtFall(m, top, R(3, 8))
 		end
 	end
-	local roofRoots = ({ ["Root Chamber"] = 14, ["Collapsed Chamber"] = 3, ["Mud Chamber"] = 5, ["Buried Chamber"] = 9 })[chamber]
+	local roofRoots = ({ ["Root Chamber"] = 90, ["Collapsed Chamber"] = 15, ["Mud Chamber"] = 25, ["Buried Chamber"] = 45 })[chamber]
 	for _ = 1, roofRoots do
-		local top = caveHit(chamberSpot(0.8) + up(2), up(40))
-		if top then
-			rootMass(m, top, (chamber == "Root Chamber" and R(3, 5.5) or R(2, 4)) * ck)
+		local top, normal = caveHit(chamberSpot(0.85) + up(2), up(40))
+		if top and (chamber == "Root Chamber" or rootPatch(top)) then
+			hangingStrand(m, top, normal, math.min(rootLength(ck) * (chamber == "Root Chamber" and 1.4 or 1), 7 * ck))
 		end
 	end
-	local wallBits = chamber == "Root Chamber" and 21 or 9
+	local wallBits = chamber == "Root Chamber" and 60 or 24
 	for i = 1, wallBits do
 		local ang = R(0, math.pi * 2)
 		local dir = Vector3.new(math.cos(ang), R(-0.3, 0.6), math.sin(ang)).Unit
 		local at, normal = caveHit(C + up(R(1, 6) * ck), dir * 35)
 		if at then
-			if chamber == "Root Chamber" or i % 2 == 0 then
-				caveRoot(m, at, (normal + Vector3.new(R(-0.4, 0.4), R(-0.6, 0.2), R(-0.4, 0.4))).Unit, R(2, 4.5) * ck)
-			else
+			if chamber ~= "Root Chamber" and i % 3 == 0 then
 				caveRock(m, at, normal, R(1.5, 3) * ck)
+			elseif chamber == "Root Chamber" or rootPatch(at) then
+				if rng:NextNumber() < 0.4 then
+					archStrand(m, at, normal, ck)
+				else
+					wallStrand(m, at, normal, rootLength(ck) * 0.8)
+				end
 			end
 		end
 	end
