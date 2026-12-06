@@ -3449,17 +3449,18 @@ Players.PlayerRemoving:Connect(function(plr)
 end)
 
 -- ADMIN: SpinetinglerAdmin (which checks who is asking) calls this to send a player straight to
--- the next stretch of caves. The main loop below builds the rooms up to it; then you're put there.
+-- the next stretch of caves, or to room `toRoom` if given (only one not yet deleted behind everyone).
+-- The main loop below builds the rooms up to it; then you're put there.
 local wantRoom = 0 -- the main loop builds at least this far
 local adminTeleport = Instance.new("BindableFunction")
 adminTeleport.Name = "AdminTeleportToCave"
-adminTeleport.OnInvoke = function(plr)
+adminTeleport.OnInvoke = function(plr, toRoom)
 	local char = plr.Character
-	if not char then
+	if not char or (toRoom and toRoom < firstAlive) then
 		return false
 	end
-	local idx = math.max(playerRoom[plr] or firstAlive, firstAlive) + 1
-	while not isTunnel(idx) do
+	local idx = toRoom or math.max(playerRoom[plr] or firstAlive, firstAlive) + 1
+	while not toRoom and not isTunnel(idx) do
 		idx += 1
 	end
 	wantRoom = math.max(wantRoom, idx + 1)
@@ -3473,7 +3474,7 @@ adminTeleport.OnInvoke = function(plr)
 	end
 	sendToTomb(plr.Character, room)
 	playerRoom[plr] = idx -- (so the loop doesn't send you back before it sees where you are)
-	print(("[Tomb] admin: sent %s to the caves (room %d)"):format(plr.Name, idx))
+	print(("[Tomb] admin: sent %s to room %d"):format(plr.Name, idx))
 	return true
 end
 adminTeleport.Parent = game:GetService("ServerStorage")

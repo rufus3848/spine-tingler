@@ -10,6 +10,8 @@
 	Commands:
 	  "Cave"  sends you straight to the next stretch of caves (TombGenerator builds
 	          the rooms up to it first, so it can take a few seconds)
+	  "Room100" sends you to room 100 (just before the first Singing Cultist stretch;
+	          only works while room 100 hasn't been left behind and deleted)
 
 	Remote (made here, in ReplicatedStorage):
 	  AdminCommand (client -> server) the command's name
@@ -33,15 +35,22 @@ remote.Parent = ReplicatedStorage
 
 local last = {} -- [player] = when they last ran a command
 
+local function teleport(plr, toRoom)
+	local tp = ServerStorage:WaitForChild("AdminTeleportToCave", 10)
+	local ok, sent = pcall(function()
+		return tp and tp:Invoke(plr, toRoom)
+	end)
+	if not (ok and sent) then
+		warn("[Admin] couldn't send " .. plr.Name .. " to " .. (toRoom and "room " .. toRoom or "the caves"))
+	end
+end
+
 local COMMANDS = {
 	Cave = function(plr)
-		local teleport = ServerStorage:WaitForChild("AdminTeleportToCave", 10)
-		local ok, sent = pcall(function()
-			return teleport and teleport:Invoke(plr)
-		end)
-		if not (ok and sent) then
-			warn("[Admin] couldn't send " .. plr.Name .. " to the caves")
-		end
+		teleport(plr)
+	end,
+	Room100 = function(plr)
+		teleport(plr, 100)
 	end,
 }
 

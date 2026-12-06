@@ -49,7 +49,7 @@ local open = button(gui, "ADMIN [P]", UDim2.new(0, 12, 0, 12), UDim2.fromOffset(
 
 local panel = Instance.new("Frame")
 panel.Position = UDim2.new(0, 12, 0, 44)
-panel.Size = UDim2.fromOffset(220, 84)
+panel.Size = UDim2.fromOffset(220, 130)
 panel.BackgroundColor3 = Color3.fromRGB(14, 11, 9)
 panel.BackgroundTransparency = 0.1
 panel.BorderSizePixel = 0
@@ -59,7 +59,7 @@ Instance.new("UICorner").Parent = panel
 
 local status = Instance.new("TextLabel")
 status.BackgroundTransparency = 1
-status.Position = UDim2.fromOffset(10, 54)
+status.Position = UDim2.fromOffset(10, 100)
 status.Size = UDim2.new(1, -20, 0, 22)
 status.Font = Enum.Font.Code
 status.TextSize = 14
@@ -68,14 +68,17 @@ status.TextXAlignment = Enum.TextXAlignment.Left
 status.Text = ""
 status.Parent = panel
 
-local cave = button(panel, "Teleport to the caves", UDim2.fromOffset(10, 10), UDim2.new(1, -20, 0, 38))
-cave.Activated:Connect(function()
-	remote:FireServer("Cave")
-	status.Text = "digging the way down..."
-	task.delay(4, function()
-		status.Text = ""
+local function command(text, y, name, wait)
+	button(panel, text, UDim2.fromOffset(10, y), UDim2.new(1, -20, 0, 38)).Activated:Connect(function()
+		remote:FireServer(name)
+		status.Text = wait
+		task.delay(4, function()
+			status.Text = ""
+		end)
 	end)
-end)
+end
+command("Teleport to the caves", 10, "Cave", "digging the way down...")
+command("Teleport to room 100", 56, "Room100", "walking you to room 100...")
 
 local function toggle()
 	panel.Visible = not panel.Visible
