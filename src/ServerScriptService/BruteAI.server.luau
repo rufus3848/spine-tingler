@@ -48,6 +48,9 @@ local CHASE_SPEED = 26
 local GRACE_PERIOD_ENABLED = true
 local FIRST_GRACE_PERIOD = 12 -- seconds, the first brute of the game only
 local GRACE_PERIOD = 4 -- seconds, every brute after that
+-- While a Singing Cultist is hunting (CultistAI), the brute is slower and waits longer:
+local CULTIST_CHASE_SPEED = 18
+local CULTIST_GRACE_PERIOD = 5 -- seconds (instead of GRACE_PERIOD)
 local firstSpawned = false
 
 -- When it notices a player it stops and stares at them before the chase begins.
@@ -159,6 +162,14 @@ end
 local hitRemote = Instance.new("RemoteEvent")
 hitRemote.Name = "BruteHit"
 hitRemote.Parent = ReplicatedStorage
+
+-- (slower while a Singing Cultist is hunting)
+local function cultistActive()
+	return game:GetService("ServerStorage"):GetAttribute("CultistActive") == true
+end
+local function chaseSpeed()
+	return cultistActive() and CULTIST_CHASE_SPEED or CHASE_SPEED
+end
 
 local function dprint(...)
 	if DEBUG then
@@ -409,7 +420,7 @@ local function buildBrute()
 	local hum = Instance.new("Humanoid")
 	hum.RigType = Enum.HumanoidRigType.R15
 	hum.HipHeight = LEG_TOTAL - 1 -- root is 2 studs tall
-	hum.WalkSpeed = CHASE_SPEED
+	hum.WalkSpeed = chaseSpeed()
 	hum.MaxHealth = 1e9
 	hum.Health = 1e9
 	hum.BreakJointsOnDeath = false
@@ -440,7 +451,7 @@ local function buildMeshBrute()
 	end
 	local hum = model:FindFirstChildOfClass("Humanoid")
 	hum.HipHeight = LEG_TOTAL - ROOT_HALF
-	hum.WalkSpeed = CHASE_SPEED
+	hum.WalkSpeed = chaseSpeed()
 	hum.MaxHealth = 1e9
 	hum.Health = 1e9
 	hum.BreakJointsOnDeath = false
@@ -582,6 +593,13 @@ local function addSound(parent, id, volume, looped)
 	return s
 end
 
+-- a cultist starts or stops hunting mid-chase: the brute's speed changes with it
+game:GetService("ServerStorage"):GetAttributeChangedSignal("CultistActive"):Connect(function()
+	if M and M.hum.WalkSpeed > 0 then
+		M.hum.WalkSpeed = chaseSpeed()
+	end
+end)
+
 local function removeBrute()
 	if M then
 		M.model:Destroy()
@@ -605,7 +623,7 @@ local function blind(m)
 	task.delay(BLIND_TIME, function()
 		if M == m and m.model.Parent then
 			m.flashCount = 0
-			m.hum.WalkSpeed = CHASE_SPEED
+			m.hum.WalkSpeed = chaseSpeed()
 			setState(m, "Chase")
 			dprint("can see again: chasing")
 		end
@@ -680,7 +698,7 @@ local function spawnBrute(spot, roomIdx)
 	model:SetAttribute("AttackCount", 0)
 	model:SetAttribute("BreakCount", 0)
 
-	local grace = firstSpawned and GRACE_PERIOD or FIRST_GRACE_PERIOD
+	local grace = not firstSpawned and FIRST_GRACE_PERIOD or cultistActive() and CULTIST_GRACE_PERIOD or GRACE_PERIOD
 	firstSpawned = true
 	if GRACE_PERIOD_ENABLED and grace > 0 then
 		m.graceUntil = os.clock() + grace
@@ -833,7 +851,7 @@ beginAggro = function(m)
 		setState(m, "Stare")
 		dprint("noticed a player: staring for", STARE_TIME, "seconds")
 	else
-		m.hum.WalkSpeed = CHASE_SPEED
+		m.hum.WalkSpeed = chaseSpeed()
 		setState(m, "Chase")
 		dprint("chasing!")
 	end
@@ -1004,7 +1022,7 @@ local function chaseStep(m, now)
 	end
 
 	if m.state ~= "Chase" and m.state ~= "Break" then
-		m.hum.WalkSpeed = CHASE_SPEED
+		m.hum.WalkSpeed = chaseSpeed()
 		setState(m, "Chase")
 	end
 
@@ -1286,7 +1304,7 @@ task.spawn(function()
 						faceTarget(M)
 						if now >= M.stareUntil then
 							M.model:SetAttribute("TargetUserId", nil)
-							M.hum.WalkSpeed = CHASE_SPEED
+							M.hum.WalkSpeed = chaseSpeed()
 							setState(M, "Chase")
 							dprint("chasing!")
 						end

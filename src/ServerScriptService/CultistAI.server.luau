@@ -18,12 +18,15 @@
 
 	Remote (made here, in ReplicatedStorage):
 	  CultistScare (server -> client) "you've turned round: it's on you" (the model)
+	While one is hunting, ServerStorage has the attribute CultistActive = true (BruteAI reads it).
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
 local RunService = game:GetService("RunService")
+local PathfindingService = game:GetService("PathfindingService")
+local ServerStorage = game:GetService("ServerStorage")
 
 local CultistModel = require(ReplicatedStorage:WaitForChild("CultistModel"))
 local S = CultistModel.SCARE
@@ -48,6 +51,16 @@ local RUN_SOUNDS = { -- its feet: a fast fleshy patter, and something wet undern
 local BREATH_SOUND = "rbxassetid://9120494643" -- slow wet breathing while you look at it
 local BREATH_VOLUME = 0.35
 local BEHIND_BREATH_VOLUME = 0.12 -- the faint breath at your back
+
+-- How it finds you (the same way the brute does): straight at you when it has a clear line,
+-- otherwise a route round the walls and through the doorways into your room.
+local DIRECT_RANGE = 90 -- studs: closer than this with a clear line, it runs straight at you
+local PATH_REFRESH = 0.5 -- seconds between route updates
+-- Stuck checking: while it's free to move (nobody looking), it must keep closing in on you.
+local STUCK_CHECK = 0.5 -- how often its progress is checked (seconds)
+local STUCK_PROGRESS = 3 -- studs closer it must get per check
+local STUCK_REROUTE = 1 -- this long without progress: it works out a new route
+local STUCK_SKIP = 3 -- this long: it slips through to the doorway of your room instead (only if nobody can see that doorway)
 --// END CONFIG --------------------------------------------------
 
 local scareRemote = ReplicatedStorage:FindFirstChild("CultistScare") or Instance.new("RemoteEvent")
@@ -69,6 +82,9 @@ local function alive(plr)
 		return char, hum, hrp, head
 	end
 	return nil
+end
+local function dprint(...)
+	print("[Cultist]", ...)
 end
 local function room(i)
 	return rooms:FindFirstChild("Room_" .. i)
@@ -149,21 +165,56 @@ local function statueSpot(r)
 	return nil
 end
 
--- the next point along the rooms toward the player: through the doorways, room by room
-local function waypoint(c, at, targetIdx, targetPos)
-	if c.room == targetIdx then
-		return targetPos
+-- is there a clear line between two points? (walls block it; people and the cultist don't)
+local lineParams = RaycastParams.new()
+lineParams.FilterType = Enum.RaycastFilterType.Exclude
+lineParams.RespectCanCollide = true
+local function clearLine(from, to, model, char)
+	lineParams.FilterDescendantsInstances = { model, char }
+	return workspace:Raycast(from, to - from, lineParams) == nil
+end
+
+-- works out a route to `goal` in the background (the same pathfinding as the brute)
+local function plan(c, goal)
+	if c.planning then
+		return
 	end
-	local r = c.room < targetIdx and room(c.room) or room(c.room - 1)
+	c.planning = true
+	local from = c.cf.Position
+	task.spawn(function()
+		local ok = pcall(function()
+			c.path:ComputeAsync(from, goal)
+		end)
+		c.waypoints = ok and c.path.Status == Enum.PathStatus.Success and c.path:GetWaypoints() or nil
+		c.wpIndex = 2
+		c.lastPlan = os.clock()
+		c.planning = false
+	end)
+end
+
+-- the route may go through plank barricades (it squeezes through the gaps); the same marker
+-- BruteAI puts on them, added here too so this works without the brute
+local function passPlanks(hb)
+	for _, p in ipairs(hb.Parent and hb.Parent:GetChildren() or {}) do
+		if p.Name == "Plank" and not p:FindFirstChildOfClass("PathfindingModifier") then
+			local mod = Instance.new("PathfindingModifier")
+			mod.PassThrough = true
+			mod.Parent = p
+		end
+	end
+end
+for _, hb in ipairs(CollectionService:GetTagged("PlankBarrier")) do
+	passPlanks(hb)
+end
+CollectionService:GetInstanceAddedSignal("PlankBarrier"):Connect(function(hb)
+	task.defer(passPlanks, hb)
+end)
+
+-- the doorway into room `idx` (the exit of the room before it)
+local function doorInto(idx)
+	local r = room(idx - 1)
 	local door = r and r:GetAttribute("ExitPos")
-	if typeof(door) ~= "Vector3" then
-		return targetPos
-	end
-	if flat(door - at).Magnitude < 1.5 then
-		c.room += c.room < targetIdx and 1 or -1
-		return waypoint(c, at, targetIdx, targetPos)
-	end
-	return door
+	return typeof(door) == "Vector3" and door or nil
 end
 
 local cultists = {} -- [stretch] = its cultist (or false once it's done)
@@ -199,7 +250,15 @@ local function makeStatue(stretch, idx, cf)
 	if not model then
 		return nil
 	end
-	local c = { model = model, stretch = stretch, room = idx, state = "Statue", sounds = {} }
+	local c = {
+		model = model,
+		stretch = stretch,
+		room = idx,
+		state = "Statue",
+		sounds = {},
+		path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 9.5, AgentCanJump = false, AgentCanClimb = false, WaypointSpacing = 8 }),
+		lastPlan = 0,
+	}
 	CultistModel.setStone(model, true)
 	model:SetAttribute("Pose", "Statue")
 	model:SetAttribute("State", "Statue")
@@ -212,7 +271,7 @@ local function makeStatue(stretch, idx, cf)
 	CollectionService:AddTag(model, "Cultist")
 	model.Parent = workspace
 	place(c, cf)
-	print(("[Cultist] a statue stands in Room_%d"):format(idx))
+	dprint(("a statue stands in Room_%d"):format(idx))
 	return c
 end
 
@@ -241,6 +300,7 @@ end
 
 local function scare(c, plr)
 	c.state = "Scare"
+	dprint("jumpscare on " .. plr.Name)
 	setSounds(c, nil)
 	local t0 = workspace:GetServerTimeNow()
 	c.model:SetAttribute("State", "Scare")
@@ -277,6 +337,7 @@ local function scare(c, plr)
 			end
 			c.room = tonumber(r.Name:match("%d+"))
 			c.state, c.woke = "Waking", os.clock()
+			dprint(("a statue again in Room_%d"):format(c.room))
 			CultistModel.setStone(c.model, true)
 			c.model:SetAttribute("Pose", "Statue")
 			c.model:SetAttribute("State", "Statue")
@@ -293,6 +354,7 @@ local function step(c, dt)
 	end
 	-- everyone has left its stretch (reached the caves, or died): it's gone for good
 	if c.state ~= "Statue" and not pickTarget(c) and c.state ~= "Scare" and c.state ~= "Behind" then
+		dprint("nobody left in its stretch: gone")
 		remove(c)
 		return
 	end
@@ -307,6 +369,8 @@ local function step(c, dt)
 			local idx = plr:GetAttribute("TombRoom")
 			if alive(plr) and typeof(idx) == "number" and idx > c.room and stretchOf(idx) == c.stretch then
 				c.state, c.woke = "Waking", os.clock()
+				dprint(plr.Name .. " went past it: awake, hunting in " .. GRACE .. " seconds")
+				break
 			end
 		end
 	elseif c.state == "Waking" then
@@ -315,11 +379,13 @@ local function step(c, dt)
 			CultistModel.setStone(model, false)
 			model:SetAttribute("Pose", CultistModel.HUNT_POSES[rng:NextInteger(1, #CultistModel.HUNT_POSES)])
 			c.state = "Hunt"
+			c.waypoints, c.stuckFor, c.lastCheck, c.lastDist = nil, 0, os.clock(), nil
 			model:SetAttribute("State", "Hunt")
+			dprint("hunting")
 		end
 	elseif c.state == "Hunt" then
 		local target = pickTarget(c)
-		local _, _, hrp = target and alive(target)
+		local hrp = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart") -- (pickTarget only returns living players)
 		if not hrp then
 			setSounds(c, nil)
 			return
@@ -327,6 +393,7 @@ local function step(c, dt)
 		if seenAt(c.cf, model) then
 			setSounds(c, "seen")
 			c.moving = false
+			c.lastDist = nil -- (frozen in someone's sight isn't being stuck)
 			return
 		end
 		-- unseen: on the move. A new pose to be caught in next time (set now, while unseen).
@@ -335,23 +402,76 @@ local function step(c, dt)
 			model:SetAttribute("Pose", CultistModel.HUNT_POSES[rng:NextInteger(1, #CultistModel.HUNT_POSES)])
 		end
 		setSounds(c, "hunt")
+		local now = os.clock()
 		local at = c.cf.Position
-		local goal = waypoint(c, at, target:GetAttribute("TombRoom"), hrp.Position - Vector3.new(0, hrp.Size.Y / 2 + 2, 0))
+		local targetIdx = target:GetAttribute("TombRoom")
+		local feet = hrp.Position - Vector3.new(0, hrp.Size.Y / 2 + 2, 0)
+		local dist = flat(feet - at).Magnitude
+		local direct = dist < DIRECT_RANGE and clearLine(at + Vector3.new(0, 3, 0), hrp.Position, model, target.Character)
+
+		-- stuck checking: free to move, but not getting any closer
+		if now - c.lastCheck >= STUCK_CHECK then
+			if c.lastDist and c.lastDist - dist < STUCK_PROGRESS and dist > REACH * 2 then
+				c.stuckFor += now - c.lastCheck
+			else
+				c.stuckFor = 0
+			end
+			c.lastDist, c.lastCheck = dist, now
+			if c.stuckFor >= STUCK_SKIP then
+				local door = doorInto(targetIdx)
+				local cf = door and CFrame.lookAt(door, door + flat(feet - door))
+				if cf and flat(door - at).Magnitude > 4 and not seenAt(cf, model) then
+					dprint("stuck: slipping through to the doorway of Room_" .. targetIdx)
+					place(c, cf)
+				end
+				c.stuckFor, c.waypoints, c.lastPlan = 0, nil, 0
+			elseif c.stuckFor >= STUCK_REROUTE and c.waypoints then
+				dprint("stuck: a new route")
+				c.waypoints, c.lastPlan = nil, 0
+			end
+		end
+
+		local goal
+		if direct then
+			c.waypoints = nil
+			goal = feet
+		else
+			if now - c.lastPlan > PATH_REFRESH then
+				plan(c, feet)
+			end
+			if c.waypoints then
+				while c.wpIndex < #c.waypoints and flat(c.waypoints[c.wpIndex].Position - at).Magnitude < 2 do
+					c.wpIndex += 1
+				end
+				goal = c.waypoints[math.min(c.wpIndex, #c.waypoints)].Position
+			elseif not c.planning then
+				goal = doorInto(targetIdx) or feet -- (no route: straight for the doorway of your room)
+				if flat(goal - at).Magnitude < 2 then
+					goal = feet
+				end
+			end
+		end
+		if not goal then
+			return -- (still working out the first route)
+		end
 		local to = goal - at
 		local move = math.min(to.Magnitude, SPEED * dt)
 		local nextPos = to.Magnitude > 0.01 and at + to.Unit * move or at
 		local face = flat(hrp.Position - nextPos)
 		local nextCF = CFrame.lookAt(nextPos, nextPos + (face.Magnitude > 0.1 and face or flat(c.cf.LookVector)))
-		-- never steps into anyone's sight: it stops just out of view instead
-		if not seenAt(nextCF, model) then
+		-- never steps into anyone's sight: it stops just out of view instead (that isn't being stuck)
+		if seenAt(nextCF, model) then
+			c.lastDist, c.lastCheck = nil, now
+		else
 			place(c, nextCF)
 		end
-		if flat(hrp.Position - c.cf.Position).Magnitude < REACH and c.room == target:GetAttribute("TombRoom") then
+		if dist < REACH and direct then
 			-- it's on you: behind your back it goes, where you can't see it
 			c.state, c.victim = "Behind", target
 			c.back = -flat(hrp.CFrame.LookVector).Unit
 			model:SetAttribute("State", "Behind")
 			model:SetAttribute("Pose", "Reach")
+			dprint("behind " .. target.Name .. "'s back")
 		end
 	elseif c.state == "Behind" then
 		local _, _, hrp = alive(c.victim)
@@ -371,23 +491,31 @@ local function step(c, dt)
 	end
 end
 
--- statues for each stretch of catacombs, as its rooms are built
+-- statues for each stretch of catacombs, as its rooms are built (if the picked room has no
+-- clear spot, a narrow passage say, it goes in the next room that does)
+local placing = {}
 rooms.ChildAdded:Connect(function(r)
 	local idx = tonumber(r.Name:match("^Room_(%d+)$"))
 	if not idx or isCave(idx) then
 		return
 	end
 	local stretch = stretchOf(idx)
-	if stretch < FIRST_STRETCH or cultists[stretch] ~= nil then
+	if stretch < FIRST_STRETCH or cultists[stretch] ~= nil or placing[stretch] then
 		return
 	end
 	picks[stretch] = picks[stretch] or stretch * 100 + rng:NextInteger(STATUE_ROOMS[1], STATUE_ROOMS[2])
-	local want = picks[stretch]
-	if idx == want then
-		task.wait(0.5) -- (let the room finish building)
-		local cf = statueSpot(r)
-		cultists[stretch] = cf and makeStatue(stretch, idx, cf) or false
+	if idx < picks[stretch] then
+		return
 	end
+	placing[stretch] = true
+	task.wait(0.5) -- (let the room finish building)
+	local cf = r.Parent and statueSpot(r)
+	if cf then
+		cultists[stretch] = makeStatue(stretch, idx, cf) or false
+	else
+		dprint(("no room for a statue in Room_%d, trying the next room"):format(idx))
+	end
+	placing[stretch] = nil
 end)
 
 -- a new game wipes the rooms: start again
@@ -400,13 +528,22 @@ rooms.ChildRemoved:Connect(function()
 			cultists[k] = nil
 		end
 		table.clear(picks)
+			table.clear(placing)
 	end
 end)
 
 RunService.Heartbeat:Connect(function(dt)
+	local active = false
 	for _, c in pairs(cultists) do
-		if type(c) == "table" and c.state ~= "Scare" then
-			step(c, dt)
+		if type(c) == "table" then
+			if c.state ~= "Scare" then
+				step(c, dt)
+			end
+			active = active or c.state == "Hunt" or c.state == "Behind" or c.state == "Scare"
 		end
+	end
+	-- BruteAI slows the brute down while a cultist is hunting
+	if ServerStorage:GetAttribute("CultistActive") ~= active then
+		ServerStorage:SetAttribute("CultistActive", active)
 	end
 end)
