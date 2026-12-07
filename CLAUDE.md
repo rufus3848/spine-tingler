@@ -85,18 +85,26 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   PathfindingModifier (added by BruteAI, CultistAI and DemonAI).
 - Revive markers: SpinetinglerRevive tags them `ReviveMarker`; SpinetinglerReviveMarker draws them.
 
-## Stone Maze (rooms 200-249) and the Wall Crawler
-- `ReplicatedStorage.Biomes` sets the maze rooms (MAZE_FROM/MAZE_TO) and which monsters each biome
-  allows. Every monster script asks `Biomes.allows("<Name>", room)` (BruteAI, CultistAI, FrightAI;
+## Stone Maze (room 200) and the Wall Crawler
+- `ReplicatedStorage.Biomes` sets the maze room (MAZE_FROM/MAZE_TO, both 200) and which monsters each
+  biome allows. Every monster script asks `Biomes.allows("<Name>", room)` (BruteAI, CultistAI, FrightAI;
   DemonAI/DigAI are already limited to 150-199 / Dirt Tunnels). New monsters must do the same.
-- TombGenerator builds maze rooms (spec kind "maze"): 7x7 corridor grid, perfect maze plus a few
-  loops, 1-3 shared openings between maze rooms (`mazeExitGaps`), one middle doorway to normal rooms.
-  Rooms get attributes `Biome` ("Maze"/"Tomb") and `Half`; players get `Biome` too. No planks,
-  syringes or flesh walls there. Walls are tagged `MazeWall` (MaterialService `MazeStoneBrick` on Brick).
-- `WallCrawlerAI` (server) picks a fresh wall spot per attack, damages exactly 45 once, and only
-  fires `WallCrawlerEvent` (all) / `WallCrawlerScare` (victim); it never reads client input.
-  `workspace.WallCrawler` carries `State` and `Lurk`. `WallCrawlerModel` builds the arm from parts;
-  `WallCrawlerClient` animates it and runs the victim's camera scare. Admin menu: "Teleport to the stone maze".
+- TombGenerator builds room 200 (spec kind "maze") as ONE big room, MAZE_SIZE x MAZE_SIZE normal rooms
+  (3 = 270 x 270 studs, 21 x 21 corridors): perfect maze plus a few loops. Room 199 is forced to exit
+  north so the block can't overlap earlier rooms (the path never heads south). The way in lines up with
+  199's doorway; the way out is a plain, unmarked gap in the far wall, and room 201 (catacombs again)
+  is placed on it through the room entry's `nextC`. Big rooms carry `half` (room table) and `Half`/`Center`
+  attributes; `clearItemsIn`/`roomIndexAt` use them. The maze has no `ExitPos`, so
+  SpinetinglerExitMarker shows nothing there (it also hides itself whenever the room's `Biome` is "Maze").
+  Players get `Biome` too. No planks, syringes or flesh walls there. Walls are tagged `MazeWall`
+  (MaterialService `MazeStoneBrick` on Brick).
+- `WallCrawlerAI` (server) picks a fresh wall spot per attack (weighted toward walls AHEAD of the
+  player), sweeps the hand out and catches the first player it touches, damages exactly 45 once, and
+  only fires `WallCrawlerEvent` (all) / `WallCrawlerScare` (victim); it never reads client input.
+  `workspace.WallCrawler` carries `State` and `Lurk`. `WallCrawlerModel` builds the arm and the scare
+  face from parts (face ovals are Blocks with a Sphere SpecialMesh: Ball parts can't be stretched).
+  `WallCrawlerClient` animates the arm and runs the victim's scare (face out of the hole, screams).
+  Admin menu: "Teleport to the stone maze".
 - Studio's screen capture does not draw BillboardGuis (check them by reading properties).
 
 ## Graphify first (owner's standing instruction)

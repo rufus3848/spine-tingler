@@ -77,12 +77,13 @@ local BIG_ROOM_CHANCE = 0.2 -- chance that a huge room begins here (long halls a
 local SYRINGE_CHANCE = 0.06 -- chance each new room (after the first) has a stamina syringe: about 1 room in 16
 local LOOSE_BONES = 0.4 -- how many loose bones lie around (floors, piles, tunnels, graves); 1 = the old amount
 
--- The Stone Maze (rooms 200-249: which rooms is set in ReplicatedStorage > Biomes)
-local MAZE_GRID = 7 -- corridors across one room (keep it odd, so the middle one lines up with a normal doorway)
-local MAZE_WALL_T = 2 -- thickness of the maze walls (corridors are about 9.7 studs wide)
+-- The Stone Maze (room 200: which room is set in ReplicatedStorage > Biomes)
+local MAZE_SIZE = 3 -- the maze is this many normal rooms across and deep (3 = 270 x 270 studs)
+local MAZE_GRID = 7 -- corridors across each of those (so 21 x 21 corridors in all)
+local MAZE_WALL_T = 2 -- thickness of the maze walls (corridors are about 10.5 studs wide)
 local MAZE_LOOPS = 0.08 -- share of walls knocked out so there's more than one way round (0 = a perfect maze)
-local MAZE_LINKS_MIN, MAZE_LINKS_MAX = 1, 3 -- openings between two maze rooms
-local MAZE_CANDLES = 2 -- at most this many candles burn in a maze room (at dead ends)
+local MAZE_EXIT_APART = 0.35 -- the way out is at least this share of the maze's width away from the way in
+local MAZE_CANDLES = 2 -- at most this many candles burn per normal-room-sized patch of maze (at dead ends)
 local MAZE_CANDLE_CHANCE = 0.5 -- chance each of those candles is actually there
 local MAZE_DAMAGE = 2 -- chips, missing bricks and cracks per wall (on average)
 local MAZE_STONE = Color3.fromRGB(92, 92, 95) -- the wall stone (dark grey)
@@ -3095,23 +3096,26 @@ local function nextHeading(h)
 end
 
 --// THE STONE MAZE ----------------------------------------------
--- Rooms Biomes.MAZE_FROM..MAZE_TO (200-249) make one huge maze of tall, old stone-brick walls.
--- Each room is a MAZE_GRID x MAZE_GRID grid of corridors carved as a "perfect" maze (every
--- corridor can be reached, no closed-off pockets), with a few extra walls knocked out so there
--- are loops. Two maze rooms side by side share 1-3 openings, so it feels like one big maze
--- rather than a chain of rooms. Every maze wall is tagged MazeWall: the Wall Crawler
--- (WallCrawlerAI) reaches out of those. No planks, syringes, flesh walls or other monsters here.
+-- Room 200 (Biomes.MAZE_FROM) is one huge maze, MAZE_SIZE x MAZE_SIZE normal rooms big, of tall,
+-- old stone-brick walls. The corridors are carved as a "perfect" maze (every corridor can be
+-- reached, no closed-off pockets) with a few extra walls knocked out so there are loops.
+-- You come in through one doorway in the near wall. The way out is a plain, unmarked gap
+-- somewhere in the far wall, well away from the way in, into room 201 (the catacombs again).
+-- Every maze wall is tagged MazeWall: the Wall Crawler (WallCrawlerAI) reaches out of those.
+-- No planks, syringes, flesh walls or other monsters in here.
 local MAZE_TAG = "MazeWall"
-local MAZE_PITCH = (2 * HALF) / MAZE_GRID -- one corridor cell, wall centre to wall centre
-local MAZE_MID = math.ceil(MAZE_GRID / 2) -- the middle slot (lines up with a normal doorway)
-local MAZE_GAP = MAZE_PITCH - MAZE_WALL_T -- how wide an opening is
+local MAZE_OUTER = MAZE_SIZE * CELL -- outside size of the maze (studs)
+local MAZE_HALF = MAZE_OUTER / 2 - WALL_T -- inner half-size
+local MAZE_G = MAZE_GRID * MAZE_SIZE -- corridors across the whole maze
+local MAZE_PITCH = (2 * MAZE_HALF) / MAZE_G -- one corridor cell, wall centre to wall centre
+local MAZE_GAP = MAZE_PITCH - MAZE_WALL_T -- how wide a doorway into the maze is
 
--- grid line k (0..MAZE_GRID) and the middle of corridor slot k (1..MAZE_GRID), from the room centre
+-- grid line k (0..MAZE_G) and the middle of corridor slot k (1..MAZE_G), from the maze centre
 local function mazeLine(k)
-	return -HALF + k * MAZE_PITCH
+	return -MAZE_HALF + k * MAZE_PITCH
 end
 local function slotCentre(k)
-	return -HALF + (k - 0.5) * MAZE_PITCH
+	return -MAZE_HALF + (k - 0.5) * MAZE_PITCH
 end
 
 local function mazeWall(m, name, size, cf)
@@ -3124,7 +3128,7 @@ end
 -- carves the corridors: returns vWall[i][j] (wall between cells (i,j) and (i+1,j), running along Z)
 -- and hWall[i][j] (between (i,j) and (i,j+1), running along X). Cell i counts along X, j along Z.
 local function carveMaze()
-	local G = MAZE_GRID
+	local G = MAZE_G
 	local vWall, hWall, seen = {}, {}, {}
 	for i = 1, G do
 		vWall[i], hWall[i], seen[i] = {}, {}, {}
@@ -3172,11 +3176,11 @@ local function carveMaze()
 	return vWall, hWall
 end
 
--- one outer wall of a maze room, with openings at the given slots ({ [slot] = height })
+-- one outer wall of the maze, with doorways at the given slots ({ [slot] = height })
 local function mazeShellSide(m, C, s, gaps)
 	local d, t = DIRS[s], tangentOf(s)
-	local base = C + d * (CELL / 2 - WALL_T / 2)
-	local half = ((s % 2 == 0) and CELL or (CELL - 2 * WALL_T)) / 2
+	local base = C + d * (MAZE_OUTER / 2 - WALL_T / 2)
+	local half = ((s % 2 == 0) and MAZE_OUTER or (MAZE_OUTER - 2 * WALL_T)) / 2
 	local cuts = {}
 	for k, h in pairs(gaps) do
 		table.insert(cuts, { mazeLine(k - 1) + MAZE_WALL_T / 2, mazeLine(k) - MAZE_WALL_T / 2, h })
@@ -3193,7 +3197,7 @@ local function mazeShellSide(m, C, s, gaps)
 	for _, c in ipairs(cuts) do
 		piece(from, c[1], 0, H)
 		if c[3] < H then
-			piece(c[1], c[2], c[3], H) -- lintel over a low opening
+			piece(c[1], c[2], c[3], H) -- lintel over the doorway
 		end
 		from = c[2]
 	end
@@ -3244,25 +3248,24 @@ local function weatherWall(m, p, C)
 	end
 end
 
--- builds a maze room. entranceGaps / exitGaps: { [slot] = opening height }
-local function buildMaze(m, C, entrance, exit, entranceGaps, exitGaps)
-	local G = MAZE_GRID
-	surface(mk(m, "Floor", Vector3.new(CELL, 2, CELL), CFrame.new(C + up(-1)), MAZE_FLOOR, Enum.Material.Cobblestone), "CatacombFloor")
-	mk(m, "Ceiling", Vector3.new(CELL, 2, CELL), CFrame.new(C + up(H + 1)), Color3.fromRGB(34, 34, 36), Enum.Material.Slate)
+-- builds the maze. gaps = { [side] = { [slot] = doorway height } }
+-- (it yields now and then: the model isn't in the world yet, so nothing sees it half-built)
+local function buildMaze(m, C, gaps)
+	local G = MAZE_G
+	surface(mk(m, "Floor", Vector3.new(MAZE_OUTER, 2, MAZE_OUTER), CFrame.new(C + up(-1)), MAZE_FLOOR, Enum.Material.Cobblestone), "CatacombFloor")
+	mk(m, "Ceiling", Vector3.new(MAZE_OUTER, 2, MAZE_OUTER), CFrame.new(C + up(H + 1)), Color3.fromRGB(34, 34, 36), Enum.Material.Slate)
 
-	-- outer walls
+	-- outer walls (no corner posts: the north and south walls run the full width and close the corners)
 	for s = 0, 3 do
-		local gaps = (s == entrance and entranceGaps) or (s == exit and exitGaps) or {}
-		mazeShellSide(m, C, s, gaps)
+		mazeShellSide(m, C, s, gaps[s] or {})
 	end
-	-- (no corner posts: the north and south walls run the full width and close the corners)
 
 	-- inner walls. Runs along X own the grid points they pass; runs along Z stop at those (and
 	-- split there), so no two walls ever overlap and every corner is closed.
 	local vWall, hWall = carveMaze()
 	local owned = {}
 	local function key(x, z)
-		return x * 100 + z
+		return x * 1000 + z
 	end
 	local walls = {}
 	local MT = MAZE_WALL_T
@@ -3277,8 +3280,8 @@ local function buildMaze(m, C, entrance, exit, entranceGaps, exitGaps)
 				for v = i0 - 1, i do
 					owned[key(v, j)] = true
 				end
-				local x0 = math.max(-HALF, mazeLine(i0 - 1) - MT / 2)
-				local x1 = math.min(HALF, mazeLine(i) + MT / 2)
+				local x0 = math.max(-MAZE_HALF, mazeLine(i0 - 1) - MT / 2)
+				local x1 = math.min(MAZE_HALF, mazeLine(i) + MT / 2)
 				table.insert(walls, mazeWall(m, "MazeWall", Vector3.new(x1 - x0, H, MT), CFrame.new(C + Vector3.new((x0 + x1) / 2, H / 2, mazeLine(j)))))
 			end
 			i += 1
@@ -3293,26 +3296,28 @@ local function buildMaze(m, C, entrance, exit, entranceGaps, exitGaps)
 					j += 1
 				end
 				local a, b = j0 - 1, j
-				local z0 = (a == 0) and -HALF or (mazeLine(a) + (owned[key(i, a)] and MT / 2 or -MT / 2))
-				local z1 = (b == G) and HALF or (mazeLine(b) + (owned[key(i, b)] and -MT / 2 or MT / 2))
+				local z0 = (a == 0) and -MAZE_HALF or (mazeLine(a) + (owned[key(i, a)] and MT / 2 or -MT / 2))
+				local z1 = (b == G) and MAZE_HALF or (mazeLine(b) + (owned[key(i, b)] and -MT / 2 or MT / 2))
 				table.insert(walls, mazeWall(m, "MazeWall", Vector3.new(MT, H, z1 - z0), CFrame.new(C + Vector3.new(mazeLine(i), H / 2, (z0 + z1) / 2))))
 			end
 			j += 1
 		end
 	end
-	for _, p in ipairs(walls) do
+	for n, p in ipairs(walls) do
 		weatherWall(m, p, C)
+		if n % 60 == 0 then
+			task.wait()
+		end
 	end
 
-	-- dead ends (three walls round a cell): a few get a guttering candle, the only light here
+	-- dead ends (three walls round a cell): a few get a guttering candle, the only light in here
 	local function closed(i, j, di, dj)
 		local ni, nj = i + di, j + dj
 		if ni < 1 or ni > G or nj < 1 or nj > G then
-			-- the outer wall, unless there's an opening in it
+			-- the outer wall, unless there's a doorway in it
 			local s = (dj == -1 and 0) or (di == 1 and 1) or (dj == 1 and 2) or 3
 			local slot = (s % 2 == 0) and i or j
-			local gaps = (s == entrance and entranceGaps) or (s == exit and exitGaps) or {}
-			return gaps[slot] == nil
+			return not (gaps[s] and gaps[s][slot])
 		end
 		if di ~= 0 then
 			return vWall[math.min(i, ni)][j]
@@ -3335,29 +3340,29 @@ local function buildMaze(m, C, entrance, exit, entranceGaps, exitGaps)
 			end
 		end
 	end
-	for c = 1, math.min(MAZE_CANDLES, #deadEnds) do
+	for c = 1, math.min(MAZE_CANDLES * MAZE_SIZE * MAZE_SIZE, #deadEnds) do
 		if rng:NextNumber() < MAZE_CANDLE_CHANCE then
 			local de = table.remove(deadEnds, rng:NextInteger(1, #deadEnds))
 			local mid = C + Vector3.new(slotCentre(de.i), 0, slotCentre(de.j))
 			local pos = mid - de.open * (MAZE_PITCH / 2 - MT / 2 - 1.2) + Vector3.new(de.open.Z, 0, de.open.X) * R(-2, 2)
 			candle(m, pos, R(0.6, 1.4), 0.45)
-			if c == 1 then
+			if c % 3 == 1 then
 				candle(m, pos + Vector3.new(R(-1, 1), 0, R(-1, 1)) * 0.9, R(0.3, 0.7), 0.3)
 			end
 		end
 	end
 
 	-- loose stones scattered down the corridors
-	for _ = 1, rng:NextInteger(4, 9) do
+	for _ = 1, rng:NextInteger(4, 9) * MAZE_SIZE * MAZE_SIZE do
 		local mid = C + Vector3.new(slotCentre(rng:NextInteger(1, G)), 0, slotCentre(rng:NextInteger(1, G)))
 		local sz = R(0.6, 1.6)
 		deco(m, "Rubble", Vector3.new(sz * R(1, 1.6), sz * 0.6, sz), CFrame.new(mid + Vector3.new(R(-3, 3), sz * 0.25, R(-3, 3))) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-0.3, 0.3)), MAZE_STONE_DARK, Enum.Material.Slate)
 	end
 end
 
--- the middle of the corridor cell just inside opening `slot` on side `s`
+-- the middle of the corridor cell just inside doorway `slot` on side `s`
 local function mazeDoorCell(C, s, slot)
-	return C + DIRS[s] * (HALF - MAZE_PITCH / 2) + tangentOf(s) * slotCentre(slot)
+	return C + DIRS[s] * (MAZE_HALF - MAZE_PITCH / 2) + tangentOf(s) * slotCentre(slot)
 end
 
 -- Queue of planned rooms for the structure being built (a passage run or a big room)
@@ -3431,6 +3436,14 @@ local function generateNext()
 		else
 			exit = nextHeading(prev.exitSide)
 		end
+		-- the room just before the maze leads north into it, and the maze carries straight on,
+		-- so its big footprint lies clear of every room built so far (the path never goes south)
+		if Biomes.isMaze(lastIndex + 2) and not spec.openExit then
+			exit = 0
+		end
+	end
+	if prev and prev.nextC then
+		C = prev.nextC -- (the room after the maze sits on its way out)
 	end
 
 	local open = {}
@@ -3473,41 +3486,45 @@ local function generateNext()
 	model:SetAttribute("OpenExit", open[exit] or nil)
 	model:SetAttribute("Biome", Biomes.of(lastIndex))
 
-	local entranceGaps, exitGaps, mazeSafe
+	local mazeInfo
 	if spec.kind == "maze" then
-		-- openings: 1-3 between two maze rooms (the same slots on both sides), otherwise one
-		-- normal-sized doorway in the middle
-		entranceGaps = (prev and prev.mazeExitGaps) or { [MAZE_MID] = DH }
-		if Biomes.isMaze(lastIndex + 1) then
-			exitGaps = {}
-			local slots = {}
-			for k2 = 1, MAZE_GRID do
-				table.insert(slots, k2)
-			end
-			slots = shuffled(slots)
-			for n = 1, rng:NextInteger(MAZE_LINKS_MIN, MAZE_LINKS_MAX) do
-				exitGaps[slots[n]] = H
-			end
-		else
-			exitGaps = { [MAZE_MID] = DH }
+		-- the way in: a doorway somewhere along the near wall, lined up with the room before
+		local G = MAZE_G
+		local inSlot = rng:NextInteger(math.ceil(G * 0.3), math.floor(G * 0.7))
+		if prev then
+			exit = prev.exitSide
+			C = prev.C + DIRS[exit] * (CELL / 2 + MAZE_OUTER / 2) - tangentOf(exit) * slotCentre(inSlot)
 		end
-		buildMaze(model, C, entrance, exit, entranceGaps, exitGaps)
-		local firstExit = next(exitGaps)
-		for k2 in pairs(exitGaps) do
-			firstExit = math.min(firstExit, k2)
+		-- the way out: a plain gap in the far wall, well away from the way in (nothing marks it)
+		local outSlot
+		for _ = 1, 30 do
+			outSlot = rng:NextInteger(1, G)
+			if math.abs(outSlot - inSlot) >= G * MAZE_EXIT_APART then
+				break
+			end
 		end
-		model:SetAttribute("ExitPos", C + DIRS[exit] * (CELL / 2 - WALL_T) + tangentOf(exit) * slotCentre(firstExit))
-		model:SetAttribute("Half", CELL / 2)
-		-- (where people are put down in this room: the corridor just inside an opening)
-		local side, slot = entrance, nil
+		local gaps = { [exit] = { [outSlot] = DH } }
 		if entrance then
-			slot = next(entranceGaps)
-		else
-			side, slot = exit, firstExit
+			gaps[entrance] = { [inSlot] = DH }
 		end
+		buildMaze(model, C, gaps)
+		model:SetAttribute("Center", C)
+		model:SetAttribute("Half", MAZE_OUTER / 2)
+		model:SetAttribute("ExitPos", nil) -- (no exit marker in the maze: finding the way out is the point)
+		model:SetAttribute("OpenExit", nil)
+		-- (where people are put down in here: the corridor just inside the way in)
+		local side, slot = entrance or exit, entrance and inSlot or outSlot
 		local spot = mazeDoorCell(C, side, slot)
-		mazeSafe = CFrame.lookAt(spot + up(4), spot + up(4) - DIRS[side])
 		model:SetAttribute("SafeSpot", spot)
+		mazeInfo = {
+			half = MAZE_OUTER / 2,
+			safe = CFrame.lookAt(spot + up(4), spot + up(4) - DIRS[side]),
+			nextC = C + DIRS[exit] * (MAZE_OUTER / 2 + CELL / 2) + tangentOf(exit) * slotCentre(outSlot),
+			seal = entrance and {
+				size = orient(entrance, MAZE_GAP, DH, WALL_T),
+				cf = CFrame.new(C + DIRS[entrance] * (MAZE_OUTER / 2 - WALL_T / 2) + tangentOf(entrance) * slotCentre(inSlot) + up(DH / 2)),
+			},
+		}
 	elseif spec.kind == "tunnel" then
 		buildTunnel(model, C, entrance, exit)
 	else
@@ -3546,9 +3563,10 @@ local function generateNext()
 		passage = spec.kind == "passage",
 		tunnel = spec.kind == "tunnel",
 		maze = spec.kind == "maze",
-		mazeEntranceGaps = entranceGaps,
-		mazeExitGaps = exitGaps,
-		mazeSafe = mazeSafe,
+		half = mazeInfo and mazeInfo.half, -- (nil = a normal CELL-sized room)
+		nextC = mazeInfo and mazeInfo.nextC,
+		mazeSafe = mazeInfo and mazeInfo.safe,
+		mazeSeal = mazeInfo and mazeInfo.seal,
 	}
 
 	-- Stamina syringes turn up at random (not inside the tight passages or the maze)
@@ -3565,9 +3583,9 @@ local function sealEntrance(room)
 	room.sealed = true
 	local s = room.entranceSide
 	if room.maze then
-		-- every opening into the room that was deleted gets bricked up
-		for slot, h in pairs(room.mazeEntranceGaps) do
-			mazeWall(room.model, "Seal", orient(s, MAZE_GAP, h, WALL_T), CFrame.new(room.C + DIRS[s] * (CELL / 2 - WALL_T / 2) + tangentOf(s) * slotCentre(slot) + up(h / 2)))
+		-- the way in gets bricked up
+		if room.mazeSeal then
+			mazeWall(room.model, "Seal", room.mazeSeal.size, room.mazeSeal.cf)
 		end
 		return
 	end
@@ -3598,7 +3616,8 @@ local function clearItemsIn(room)
 		local handle = item:FindFirstChild("Handle")
 		if handle and handle:IsDescendantOf(workspace) and not isHeld(item) then
 			local off = handle.Position - room.C
-			if math.abs(off.X) <= CELL / 2 and math.abs(off.Z) <= CELL / 2 and off.Y > -20 and off.Y < H + 20 then
+			local half = room.half or CELL / 2
+			if math.abs(off.X) <= half and math.abs(off.Z) <= half and off.Y > -20 and off.Y < H + 20 then
 				item:Destroy()
 			end
 		end
@@ -3724,7 +3743,8 @@ local function roomIndexAt(pos)
 		local r = rooms[i]
 		if r then
 			local off = pos - r.C
-			if math.abs(off.X) <= CELL / 2 and math.abs(off.Z) <= CELL / 2 and off.Y > -8 and off.Y < H + 8 then
+			local half = r.half or CELL / 2
+			if math.abs(off.X) <= half and math.abs(off.Z) <= half and off.Y > -8 and off.Y < H + 8 then
 				return i
 			end
 		end

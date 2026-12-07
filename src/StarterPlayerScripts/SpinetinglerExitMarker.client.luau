@@ -123,7 +123,9 @@ RunService.Heartbeat:Connect(function(dt)
 		room = rooms:FindFirstChild("Room_" .. n)
 	end
 	local exitPos = room and room:GetAttribute("ExitPos")
-	local want = alive and not menuOpen and typeof(exitPos) == "Vector3" and (idx < best or os.clock() - enteredAt > LINGER)
+	-- (never in the Stone Maze: finding the way out is the point)
+	local inMaze = room and room:GetAttribute("Biome") == "Maze"
+	local want = alive and not menuOpen and not inMaze and typeof(exitPos) == "Vector3" and (idx < best or os.clock() - enteredAt > LINGER)
 	setShown(want == true)
 	if not want then
 		return

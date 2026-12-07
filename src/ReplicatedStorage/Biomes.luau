@@ -2,8 +2,9 @@
 	Biomes: which stretch of rooms belongs to which biome, and which monsters may hunt there.
 	Shared by the server scripts (TombGenerator, the monster AIs) and the client (ambience).
 
-	THE STONE MAZE: rooms MAZE_FROM..MAZE_TO are built as one huge stone-brick maze by
-	TombGenerator. Only the Wall Crawler hunts in it. Every other monster script asks
+	THE STONE MAZE: room 200 is one huge stone-brick maze (TombGenerator builds it, 3 x 3 normal
+	rooms in size). Its way out leads into room 201, back in the catacombs where you started.
+	Only the Wall Crawler hunts in it. Every other monster script asks
 	`Biomes.allows("<Monster>", roomNumber)` (or `isMaze`) before it spawns, targets a player
 	or walks somewhere, so nothing else ever turns up in the maze, even from timers or
 	random picks. The other monsters keep working everywhere else.
@@ -12,8 +13,8 @@
 local Biomes = {}
 
 --// CONFIG ------------------------------------------------------
-Biomes.MAZE_FROM = 200 -- first room of the maze
-Biomes.MAZE_TO = 249 -- last room of the maze (room 250 is back in the catacombs)
+Biomes.MAZE_FROM = 200 -- the maze's room number
+Biomes.MAZE_TO = 200 -- (the maze is one big room; room 201 is back in the catacombs)
 
 -- the only monsters allowed inside each biome (biomes not listed here allow every monster)
 Biomes.ONLY = {

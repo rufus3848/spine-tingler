@@ -10,8 +10,9 @@
 	  Miss    - the fingers snap shut on nothing
 	  Retract - it drags itself back into the wall, leaving a dark broken hole
 	  Cancel  - it gave up during the warning
-	WallCrawlerScare comes only to the player who was caught: their camera is taken for a
-	moment to look at the arm holding them (shake, red flash, scream), then handed straight back.
+	WallCrawlerScare comes only to the player who was caught: their camera is held looking at the
+	hole while a pale face pushes out of it and screams right in their face, then it's handed
+	straight back.
 ]]
 
 local Players = game:GetService("Players")
@@ -40,13 +41,17 @@ local SOUNDS = {
 	retract = { "rbxassetid://9116327919", 0.9, 0.6 }, -- dragging back into the stone
 	-- the caught player's jumpscare (heard only by them)
 	sting = { "rbxassetid://85438846694496", 1.2, 1 },
-	screech = { "rbxassetid://6929727004", 0.7, 0.75 },
+	screech = { "rbxassetid://6929727004", 0.8, 0.75 },
+	shriek = { "rbxassetid://6929727004", 0.6, 0.55 }, -- (the same screech, lower, under it)
 	breath = { "rbxassetid://9120494643", 0.8, 0.9 },
 }
 local BEHIND_VOLUME = 1.6 -- the warning is louder when it's coming from behind you
-local SCARE_FOV = 52 -- the camera snaps in this tight when you're grabbed
+local SCARE_FOV = 58 -- the camera snaps in this tight when the face screams
 local SHAKE = 0.35 -- how hard the camera shakes when grabbed (studs)
-local RED_FLASH = true -- the screen flashes dark red when grabbed
+local RED_FLASH = true -- the screen flashes dark red when the face screams
+local FACE_EMERGE_AT = 0.35 -- seconds after the grab before the face comes out of the hole
+local FACE_DISTANCE = 3.4 -- how close to your eyes the face stops (studs: smaller = fills more of the screen)
+local HAND_LIGHT = 0.7 -- a faint cold light on the hand so it shows in the dark (0 = none)
 --// END CONFIG --------------------------------------------------
 
 local attacks = {} -- [id] = the attack being drawn
@@ -272,6 +277,14 @@ event.OnClientEvent:Connect(function(msg)
 		play("burstKnock", a.sounds)
 		play("crumble", a.sounds)
 		blowOut(a)
+		if HAND_LIGHT > 0 and a.arm then
+			local l = Instance.new("PointLight")
+			l.Color = Color3.fromRGB(200, 212, 230)
+			l.Range = 12
+			l.Brightness = HAND_LIGHT
+			l.Shadows = false
+			l.Parent = a.arm.palm
+		end
 	elseif msg.kind == "Grab" and typeof(msg.userId) == "number" then
 		a.phase = "Grab"
 		a.victim = Players:GetPlayerByUserId(msg.userId)
@@ -349,9 +362,12 @@ RunService.RenderStepped:Connect(function()
 end)
 
 --// THE JUMPSCARE (only for the player who was caught) ----------
+-- You're held, looking at the hole it came out of. A pale face pushes out of it on a long neck,
+-- rushes right up to your face and screams, mouth opening far too wide. Then it's gone and
+-- your camera and controls come straight back.
 local scared = false
 scareRemote.OnClientEvent:Connect(function(msg)
-	if scared or typeof(msg) ~= "table" or not validVector(msg.pos) or typeof(msg.hold) ~= "number" then
+	if scared or typeof(msg) ~= "table" or not validVector(msg.pos) or not validVector(msg.normal) or typeof(msg.hold) ~= "number" then
 		return
 	end
 	local char = player.Character
@@ -361,9 +377,10 @@ scareRemote.OnClientEvent:Connect(function(msg)
 		return
 	end
 	scared = true
-	local hold = math.clamp(msg.hold, 0.3, 3)
+	local hold = math.clamp(msg.hold, 0.5, 3)
 	local cam = workspace.CurrentCamera
-	local saved = { type = cam.CameraType, fov = cam.FieldOfView }
+	local saved = { fov = cam.FieldOfView }
+	local hole = msg.pos
 
 	-- no moving while it has you
 	local controls
@@ -389,39 +406,43 @@ scareRemote.OnClientEvent:Connect(function(msg)
 	flash.Size = UDim2.fromScale(1, 1)
 	flash.BorderSizePixel = 0
 	flash.BackgroundColor3 = Color3.new(0, 0, 0)
-	flash.BackgroundTransparency = 0
+	flash.BackgroundTransparency = 1
 	flash.Parent = gui
 	gui.Parent = player:WaitForChild("PlayerGui")
 
 	local sfx = Instance.new("Folder")
 	sfx.Name = "WallCrawlerScareSounds"
 	sfx.Parent = SoundService
-	play("sting", sfx)
-	play("screech", sfx)
-	task.delay(0.15, function()
-		play("breath", sfx)
-	end)
+	play("grab", sfx, 0.8)
+	play("breath", sfx)
 
-	-- one black frame, then it's right there
-	task.delay(0.06, function()
-		if RED_FLASH then
-			flash.BackgroundColor3 = Color3.fromRGB(90, 0, 0)
-			flash.BackgroundTransparency = 0.45
-			TweenService:Create(flash, TweenInfo.new(hold * 0.8), { BackgroundTransparency = 1 }):Play()
-		else
-			flash.BackgroundTransparency = 1
-		end
-		grade.TintColor = Color3.fromRGB(255, 170, 165)
-		grade.Contrast = 0.35
-		grade.Saturation = -0.3
-		blur.Size = 10
-		TweenService:Create(blur, TweenInfo.new(hold * 0.7), { Size = 2 }):Play()
-	end)
+	-- the face, with a cold light under it so it can be seen in the dark
+	local face = WallCrawlerModel.buildFace(workspace)
+	local faceLight = Instance.new("PointLight")
+	faceLight.Color = Color3.fromRGB(200, 215, 235)
+	faceLight.Range = 9
+	faceLight.Brightness = 0
+	faceLight.Shadows = false
+	faceLight.Parent = face.skull
 
 	cam.CameraType = Enum.CameraType.Scriptable
 	local start = os.clock()
 	local restored = false
+	local screamed = false
 	local conn
+
+	-- (your own body is hidden while the camera is inside your head)
+	local function hideBody(on)
+		local c = player.Character
+		if not c then
+			return
+		end
+		for _, p in ipairs(c:GetDescendants()) do
+			if p:IsA("BasePart") or p:IsA("Decal") then
+				p.LocalTransparencyModifier = on and 1 or 0
+			end
+		end
+	end
 
 	local function restore()
 		if restored then
@@ -431,6 +452,8 @@ scareRemote.OnClientEvent:Connect(function(msg)
 		if conn then
 			conn:Disconnect()
 		end
+		hideBody(false)
+		WallCrawlerModel.destroy(face)
 		local liveHum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 		cam.FieldOfView = saved.fov
 		if liveHum and liveHum.Health > 0 then
@@ -450,25 +473,60 @@ scareRemote.OnClientEvent:Connect(function(msg)
 		scared = false
 	end
 
+	local EMERGE = FACE_EMERGE_AT -- it holds you this long, staring at the hole, before the face comes
+	local RUSH = 0.22 -- seconds for the face to rush out at you
+	local rollSnap, roll = 0, 0
 	conn = RunService.RenderStepped:Connect(function()
 		local k = os.clock() - start
 		if k >= hold or not head.Parent then
 			restore()
 			return
 		end
-		local a = attacks[msg.id]
-		local hand = a and a.arm and a.arm.palm.Position or (head.Position + (msg.pos - head.Position) * 0.3)
-		-- from just behind your head, looking down the arm at the hole it came out of
-		local toWall = msg.pos - head.Position
-		local away = toWall.Magnitude > 0.1 and -toWall.Unit or Vector3.new(0, 0, 1)
-		local eye = head.Position + away * 1.1 + Vector3.new(0, 0.5, 0)
-		local focus = hand:Lerp(msg.pos, 0.45)
-		local amp = SHAKE * (1 - k / hold) + 0.05
-		local shake = Vector3.new(math.noise(k * 25, 1) * amp, math.noise(k * 25, 2) * amp, math.noise(k * 25, 3) * amp)
-		cam.CFrame = CFrame.lookAt(eye + shake, focus) * CFrame.Angles(0, 0, math.noise(k * 18, 4) * 0.12 * (1 - k / hold))
-		-- the view snaps in tight, then eases a little
-		local punch = math.clamp(k / 0.08, 0, 1)
-		cam.FieldOfView = saved.fov + (SCARE_FOV - saved.fov) * punch + math.max(0, k - 0.3) * 6
+		hideBody(true)
+		-- your eyes, looking at the hole
+		local eye = head.Position + Vector3.new(0, 0.25, 0)
+		local toHole = hole - eye
+		local look = toHole.Magnitude > 0.1 and toHole.Unit or -msg.normal
+		local amp = SHAKE * (k < EMERGE and 0.5 or 1.4) * math.max(0.25, 1 - k / hold)
+		local shake = Vector3.new(math.noise(k * 25, 1), math.noise(k * 25, 2), math.noise(k * 25, 3)) * amp
+		cam.CFrame = CFrame.lookAt(eye + shake * 0.3, eye + look * 10 + shake) * CFrame.Angles(0, 0, math.noise(k * 18, 4) * 0.1)
+
+		-- the face: out of the hole, right up to you, screaming
+		local inside = hole - msg.normal * 2
+		local close = eye + look * FACE_DISTANCE + Vector3.new(0, 0.9, 0) -- (a little high, so its mouth is in the middle of your view)
+		local f = math.clamp((k - EMERGE) / RUSH, 0, 1)
+		f = 1 - (1 - f) ^ 3
+		local lunge = k > EMERGE + RUSH and math.sin((k - EMERGE - RUSH) * 9) * 0.15 or 0
+		local pos = inside:Lerp(close - look * lunge, f)
+		-- it jerks its head in sudden twitches, never smoothly
+		if os.clock() >= rollSnap then
+			rollSnap = os.clock() + 0.06 + math.random() * 0.1
+			roll = (math.random() - 0.5) * 0.5
+		end
+		local headCF = CFrame.lookAt(pos, eye) * CFrame.Angles(0, 0, roll) * CFrame.new(math.noise(k * 30, 7) * 0.05, math.noise(k * 30, 8) * 0.05, 0)
+		local open = math.clamp((k - EMERGE - RUSH * 0.5) / 0.35, 0, 1) * 1.15 + math.max(0, math.sin(k * 40)) * 0.08 * f
+		WallCrawlerModel.poseFace(face, headCF, open, k, hole)
+		faceLight.Brightness = f * 0.9
+
+		if k >= EMERGE and not screamed then
+			screamed = true
+			play("sting", sfx)
+			play("screech", sfx)
+			play("shriek", sfx)
+			grade.TintColor = Color3.fromRGB(255, 175, 170)
+			grade.Contrast = 0.4
+			grade.Saturation = -0.4
+			if RED_FLASH then
+				flash.BackgroundColor3 = Color3.fromRGB(90, 0, 0)
+				flash.BackgroundTransparency = 0.75
+				TweenService:Create(flash, TweenInfo.new(hold - EMERGE), { BackgroundTransparency = 1 }):Play()
+			end
+			blur.Size = 2
+			TweenService:Create(blur, TweenInfo.new(0.8), { Size = 1 }):Play()
+		end
+		-- the view snaps in tight when it screams
+		local punch = math.clamp((k - EMERGE) / 0.08, 0, 1)
+		cam.FieldOfView = saved.fov + (SCARE_FOV - saved.fov) * punch
 	end)
 	-- (always handed back, whatever happens)
 	task.delay(hold + 1, restore)

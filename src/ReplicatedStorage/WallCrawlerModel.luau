@@ -7,13 +7,17 @@
 	`pose` lays it out from the wall: the wrist sits `ext` studs out of the wall along `dir`;
 	everything still inside the wall (behind its face) is hidden, so it looks like it comes
 	straight through the stone.
+
+	`buildFace` / `poseFace`: the thing's face, seen only by the player it catches. Bloodless,
+	too long, sunken black eyes with pinprick lights in them, and a mouth that keeps opening
+	far wider than a mouth should, on a stretched neck that runs back into the hole.
 ]]
 
 local WallCrawlerModel = {}
 
 --// CONFIG (looks) ----------------------------------------------
-WallCrawlerModel.SEGMENTS = 11 -- arm pieces behind the wrist
-WallCrawlerModel.SEG_LEN = 1.7 -- studs each (so the arm is about 19 studs long)
+WallCrawlerModel.SEGMENTS = 15 -- arm pieces behind the wrist
+WallCrawlerModel.SEG_LEN = 1.7 -- studs each (so the arm is about 25 studs long)
 WallCrawlerModel.HAND_LEN = 3.4 -- wrist to fingertips, fingers open
 local WRIST_THICK, SHOULDER_THICK = 0.62, 1.25
 local FINGER_LENGTHS = { 1.25, 1.05, 0.85 } -- each joint of the long fingers
@@ -204,6 +208,137 @@ function WallCrawlerModel.pose(arm, wallPos, wallNormal, dir, ext, grip, t, wris
 
 	workspace:BulkMoveTo(parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
 	return frame
+end
+
+--// THE FACE ----------------------------------------------------
+-- Seen straight on, from very close, for under two seconds, so it's built to read from the front:
+-- a long bloodless head, eyes that don't quite match, wet black hair hanging down its sides, and
+-- a black mouth that keeps stretching down past where its chin should end, ringed with needles.
+local FACE_SKIN = Color3.fromRGB(222, 220, 210) -- paler than the arm, almost white
+local SOCKET = Color3.fromRGB(6, 5, 5)
+local GUM = Color3.fromRGB(64, 16, 22)
+local TOOTH = Color3.fromRGB(200, 190, 156)
+local TEETH = 6 -- in each row
+local HAIR = 9 -- strands
+
+function WallCrawlerModel.buildFace(parent)
+	local face = { parts = {}, cframes = {}, teethTop = {}, teethBottom = {}, hair = {}, model = Instance.new("Model") }
+	face.model.Name = "WallCrawlerFace"
+	local function fpart(name, size, color, shape, material)
+		-- (a Ball part is always a perfect sphere, so ovals are blocks with a sphere mesh in them)
+		local oval = shape == Enum.PartType.Ball
+		local p = part(face, name, size, color, not oval and shape or nil, material)
+		if oval then
+			local mesh = Instance.new("SpecialMesh")
+			mesh.MeshType = Enum.MeshType.Sphere
+			mesh.Parent = p
+		end
+		p.CastShadow = false
+		p.Transparency = 0
+		return p
+	end
+	local ball = Enum.PartType.Ball
+	face.skull = fpart("Skull", Vector3.new(2, 3, 1.9), FACE_SKIN, ball)
+	face.chin = fpart("Chin", Vector3.new(1.6, 1.8, 1.5), FACE_SKIN:Lerp(ROT, 0.1), ball)
+	face.bruises = {
+		fpart("Bruise", Vector3.new(0.95, 0.75, 0.3), FACE_SKIN:Lerp(BRUISE, 0.75), ball),
+		fpart("Bruise", Vector3.new(0.95, 0.75, 0.3), FACE_SKIN:Lerp(BRUISE, 0.75), ball),
+	}
+	face.sockets = {
+		fpart("Socket", Vector3.new(0.62, 0.42, 0.3), SOCKET, ball),
+		fpart("Socket", Vector3.new(0.62, 0.42, 0.3), SOCKET, ball),
+	}
+	face.pupils = {
+		fpart("Pupil", Vector3.new(0.07, 0.07, 0.07), Color3.fromRGB(255, 252, 240), ball),
+		fpart("Pupil", Vector3.new(0.07, 0.07, 0.07), Color3.fromRGB(255, 252, 240), ball),
+	}
+	face.nostrils = {
+		fpart("Nostril", Vector3.new(0.07, 0.13, 0.1), SOCKET, ball),
+		fpart("Nostril", Vector3.new(0.07, 0.13, 0.1), SOCKET, ball),
+	}
+	face.gum = fpart("Gums", Vector3.new(1, 1, 0.3), GUM, ball)
+	face.mouth = fpart("Mouth", Vector3.new(1, 1, 0.35), SOCKET, ball)
+	for i = 1, TEETH do
+		face.teethTop[i] = { part = fpart("Tooth", Vector3.new(0.06, 0.2 + math.random() * 0.14, 0.06), TOOTH), slant = (math.random() - 0.5) * 0.4 }
+	end
+	for i = 1, TEETH do
+		face.teethBottom[i] = { part = fpart("Tooth", Vector3.new(0.06, 0.18 + math.random() * 0.12, 0.06), TOOTH), slant = (math.random() - 0.5) * 0.4 }
+	end
+	face.neck = fpart("Neck", Vector3.new(6, 1.1, 1.1), FACE_SKIN:Lerp(ROT, 0.3), Enum.PartType.Cylinder)
+	for i = 1, HAIR do
+		local side = i % 2 == 0 and 1 or -1
+		face.hair[i] = {
+			part = fpart("Hair", Vector3.new(0.09, 2.2 + math.random() * 1.4, 0.09), Color3.fromRGB(12, 10, 10)),
+			x = side * (0.72 + math.random() * 0.32),
+			z = -0.62 - math.random() * 0.25,
+			swing = math.random() * 6,
+		}
+	end
+	face.model.Parent = parent
+	return face
+end
+
+-- Puts the face at `head` (a CFrame whose front, -Z, looks at the camera), mouth `open` 0..1
+-- (more is wider than a mouth should go), with its neck running back to `holePos`.
+function WallCrawlerModel.poseFace(face, head, open, t, holePos)
+	local i = 0
+	local cframes = face.cframes
+	local function set(cf)
+		i += 1
+		cframes[i] = cf
+	end
+	local mouthW = 0.5 + open * 0.25
+	local mouthH = 0.22 + open * 2
+	local mouthY = -0.72 - open * 1 -- (the middle of the mouth, sliding down as it opens)
+	set(head) -- skull
+	face.chin.Size = Vector3.new(1.6, 1.8 + open * 1.6, 1.5)
+	set(head * CFrame.new(0, -0.9 - open * 0.8, 0)) -- the chin, dragged down with the mouth
+	-- the eyes don't match: one sits higher, and they widen as it screams
+	local eyes = { { -0.42, 0.46 }, { 0.44, 0.37 } }
+	for _, e in ipairs(eyes) do
+		set(head * CFrame.new(e[1], e[2] - 0.05, -0.78)) -- dark hollows round the eyes
+	end
+	for _, s in ipairs(face.sockets) do
+		s.Size = Vector3.new(0.62, 0.42 + open * 0.14, 0.3)
+	end
+	for _, e in ipairs(eyes) do
+		set(head * CFrame.new(e[1], e[2], -0.88))
+	end
+	for k, e in ipairs(eyes) do
+		-- pinprick lights, wandering a little (and not quite together)
+		set(head * CFrame.new(e[1] + math.noise(t * 3, k) * 0.09, e[2] + math.noise(t * 3, k + 5) * 0.06, -1.04))
+	end
+	for _, sx in ipairs({ -1, 1 }) do
+		set(head * CFrame.new(sx * 0.08, -0.18, -0.98))
+	end
+	face.gum.Size = Vector3.new(mouthW + 0.16, mouthH + 0.16, 0.3)
+	set(head * CFrame.new(0, mouthY, -0.92))
+	face.mouth.Size = Vector3.new(mouthW, mouthH, 0.35)
+	set(head * CFrame.new(0, mouthY, -0.97))
+	-- thin crooked needles round the rim of the mouth, pointing in
+	local rx, ry = mouthW / 2, mouthH / 2
+	for k, tooth in ipairs(face.teethTop) do
+		local x = (-0.75 + 1.5 * (k - 1) / (TEETH - 1)) * rx
+		local edge = ry * math.sqrt(math.max(0, 1 - (x / rx) ^ 2))
+		set(head * CFrame.new(x, mouthY + edge - tooth.part.Size.Y * 0.35, -1.13) * CFrame.Angles(0, 0, tooth.slant))
+	end
+	for k, tooth in ipairs(face.teethBottom) do
+		local x = (-0.75 + 1.5 * (k - 1) / (TEETH - 1)) * rx
+		local edge = ry * math.sqrt(math.max(0, 1 - (x / rx) ^ 2))
+		set(head * CFrame.new(x, mouthY - edge + tooth.part.Size.Y * 0.35, -1.13) * CFrame.Angles(0, 0, tooth.slant))
+	end
+	-- the neck, stretched all the way back into the hole
+	local back = holePos or (head * CFrame.new(0, 0, 6)).Position
+	local from = (head * CFrame.new(0, -0.6, 0.5)).Position
+	local len = math.max(1, (back - from).Magnitude + 1)
+	face.neck.Size = Vector3.new(len, 1.1, 1.1)
+	set(CFrame.lookAt((from + back) / 2, back) * CFrame.Angles(0, math.rad(90), 0))
+	-- wet hair hanging down the sides of its face
+	for _, h in ipairs(face.hair) do
+		local sway = math.sin(t * 7 + h.swing) * 0.06
+		set(head * CFrame.new(h.x, 1.25 - h.part.Size.Y / 2, h.z) * CFrame.Angles(sway, 0, -h.x * 0.08))
+	end
+	workspace:BulkMoveTo(face.parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
 end
 
 function WallCrawlerModel.destroy(arm)

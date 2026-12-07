@@ -1,5 +1,5 @@
 --[[
-	WALL CRAWLER - the thing in the walls of the Stone Maze (rooms 200-249, see ReplicatedStorage > Biomes)
+	WALL CRAWLER - the thing in the walls of the Stone Maze (room 200, see ReplicatedStorage > Biomes)
 
 	It is never seen: only one long, pale, decayed arm with sharp, too-long fingers, bursting
 	out of a maze wall to grab someone, then dragging itself back in.
@@ -8,15 +8,16 @@
 	- It lurks inside the walls at a hidden point ("Lurk") that creeps toward the nearest valid
 	  player (alive, not spectating, in the maze, not on their own cooldown).
 	- Once that player is within DETECT_DISTANCE and the cooldowns are over, it looks for a
-	  wall to come out of. Spots are picked fresh every time from the walls around the player
-	  (left, right, behind, ahead round a corner, low, chest or head height), so there are no
-	  fixed attack points. Spots used recently are skipped. Every spot is checked: a real maze
+	  wall to come out of. Spots are picked fresh every time from the walls around the player,
+	  mostly AHEAD of them (where they're walking, or round the next corner) so they see it
+	  coming, sometimes beside or behind, low, chest or head height. There are no fixed attack points. Spots used recently are skipped. Every spot is checked: a real maze
 	  wall, close enough to reach, clear in front, a clear line to the player, not too near
 	  anyone else.
 	- Warning first: scraping inside the wall, cracks and dust (longer when it's behind you).
-	- Then the arm bursts out toward where you are about to be. Get out of the way and it
-	  closes on nothing (a miss). If the hand reaches you: you are grabbed, only YOU get the
-	  jumpscare, you take exactly DAMAGE, and it lets go and pulls back into the wall.
+	- Then the arm bursts out toward where you are about to be. Anyone the hand touches on
+	  the way out is caught. Get out of the way and it closes on nothing (a miss). If it gets
+	  you: only YOU get the jumpscare (a pale face comes out of the hole and screams at you),
+	  you take exactly DAMAGE, and it lets go and pulls back into the wall.
 	- One damaging hit per attack, ever. Then a cooldown (with now and then a long silence).
 
 	Clients only draw it: WallCrawlerEvent (to everyone) and WallCrawlerScare (to the victim)
@@ -25,6 +26,7 @@
 ]]
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
 
@@ -32,33 +34,34 @@ local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 
 --// CONFIG ------------------------------------------------------
 local DAMAGE = 45 -- health taken by one grab (exactly)
-local DETECT_DISTANCE = 45 -- studs from where it lurks to a player before it will attack them
-local LURK_SPEED = 13 -- studs/s it creeps through the walls toward its target (walking is 16)
+local DETECT_DISTANCE = 70 -- studs from where it lurks to a player before it will attack them
+local LURK_SPEED = 20 -- studs/s it moves through the walls toward its target (walking is 16)
 
-local MIN_ATTACK_DISTANCE = 4.5 -- studs from the player to the wall it comes out of
-local MAX_ATTACK_DISTANCE = 13 -- (the arm can't reach further than MAX_REACH anyway)
-local MAX_REACH = 15 -- longest the arm can stretch out of a wall (studs)
-local EXTEND_SPEED = 55 -- studs/s the arm shoots out (higher = harder to dodge)
+local MIN_ATTACK_DISTANCE = 4 -- studs from the player to the wall it comes out of
+local MAX_ATTACK_DISTANCE = 18 -- (the arm can't reach further than MAX_REACH anyway)
+local MAX_REACH = 22 -- longest the arm can stretch out of a wall (studs)
+local EXTEND_SPEED = 70 -- studs/s the arm shoots out (higher = harder to dodge)
 local RETRACT_TIME = 0.55 -- seconds to drag itself back into the wall
-local GRAB_RADIUS = 2.6 -- how close the hand has to get to your body to catch you (the grab hitbox)
-local GRAB_HOLD = 1.25 -- seconds it holds on (the victim's jumpscare lasts this long)
-local MISS_LINGER = 0.5 -- seconds a missed hand stays out, clawing at the air
+local GRAB_RADIUS = 3.6 -- how close the hand has to get to your body to catch you (the grab hitbox)
+local GRAB_HOLD = 1.9 -- seconds it holds on (the victim's jumpscare lasts this long)
+local MISS_LINGER = 0.6 -- seconds a missed hand stays out, clawing at the air
 
-local WARN_TIME = { 1.0, 1.5 } -- seconds of scraping and cracking before it bursts out (random in between)
-local BEHIND_WARN_TIME = { 1.9, 2.4 } -- longer when the wall is behind the player, so it's fair
-local AIM_LOCK = 0.3 -- it decides where to grab this long before bursting out
-local AIM_LEAD = 0.55 -- how much it leads a moving player (0 = where they were, 1 = where they'll be)
+local WARN_TIME = { 0.8, 1.2 } -- seconds of scraping and cracking before it bursts out (random in between)
+local BEHIND_WARN_TIME = { 1.6, 2.0 } -- longer when the wall is behind the player, so it's fair
+local AIM_LOCK = 0.25 -- it decides where to grab this long before bursting out
+local AIM_LEAD = 0.9 -- how much it leads a moving player (0 = where they were, 1 = where they'll be)
 
-local ATTACK_EVERY = { 6, 13 } -- seconds between attacks in the maze (random in between)
-local SILENCE_CHANCE = 0.25 -- chance of a long silence after an attack...
-local SILENCE_TIME = { 10, 20 } -- ...this many extra seconds of nothing
-local PLAYER_COOLDOWN = 16 -- seconds before the same player can be attacked again
-local FIRST_ATTACK_DELAY = 5 -- seconds after someone first walks into the maze
+local ATTACK_EVERY = { 4, 8 } -- seconds between attacks in the maze (random in between)
+local SILENCE_CHANCE = 0.15 -- chance of a long silence after an attack...
+local SILENCE_TIME = { 8, 14 } -- ...this many extra seconds of nothing
+local PLAYER_COOLDOWN = 9 -- seconds before the same player can be attacked again
+local FIRST_ATTACK_DELAY = 3 -- seconds after someone first walks into the maze
 
-local SAMPLE_RAYS = 18 -- wall points tried around the player for each attack
+local SAMPLE_RAYS = 24 -- wall points tried around the player for each attack
 local RECENT_SPOTS = 8 -- how many past spots it remembers...
 local RECENT_SPACING = 12 -- ...and won't come out within this many studs of
-local BEHIND_WEIGHT = 0.35 -- attacks from behind are this much less likely
+local AHEAD_WEIGHT = 4 -- walls ahead of the player (where they're going) are this much likelier
+local BEHIND_WEIGHT = 0.15 -- attacks from behind are this much less likely
 local HEIGHTS = { -- height above the floor the arm comes out at, and how often
 	{ 1.3, 0.3 }, -- low: grabs at the legs
 	{ 3.0, 0.45 }, -- chest
@@ -198,12 +201,12 @@ local function findSpot(plr, char, hum, hrp)
 	local here = Vector3.new(hrp.Position.X, fy, hrp.Position.Z)
 	local vel = flat(hrp.AssemblyLinearVelocity)
 	local look = flat(hrp.CFrame.LookVector).Unit
-	-- search from where they are, where they're heading, and a little ahead (round the next corner)
-	local origins = { here }
+	local heading = vel.Magnitude > 2 and vel.Unit or look -- the way they're going
+	-- search from where they are, where they're heading, and further ahead (round the next corner)
+	local origins = { here, here + heading * 5, here + heading * 9 }
 	if vel.Magnitude > 2 then
 		table.insert(origins, here + vel * 0.7)
 	end
-	table.insert(origins, here + look * 5)
 
 	local candidates = {}
 	for n = 1, SAMPLE_RAYS do
@@ -234,9 +237,12 @@ local function findSpot(plr, char, hum, hrp)
 							end
 						end
 						if not crowded then
-							local behind = flat(p - here).Unit:Dot(look) < -0.4
+							local facing = flat(p - here).Unit:Dot(heading)
+							local behind = facing < -0.4
 							local w = (1 - 0.6 * (d - MIN_ATTACK_DISTANCE) / (MAX_ATTACK_DISTANCE - MIN_ATTACK_DISTANCE)) * R(0.6, 1.4)
-							if behind then
+							if facing > 0.35 then
+								w *= AHEAD_WEIGHT -- in front of them, where they'll see it coming at them
+							elseif behind then
 								w *= BEHIND_WEIGHT
 							end
 							table.insert(candidates, { pos = p, normal = nrm, height = h, behind = behind, weight = w, part = hit.Instance })
@@ -321,7 +327,7 @@ local function runAttack(target, spot)
 	end
 	local fy = floorY(hrp, hum)
 	local now = Vector3.new(hrp.Position.X, fy + math.clamp(spot.height, 1.2, 4.6), hrp.Position.Z)
-	local lead = flat(hrp.AssemblyLinearVelocity) * (AIM_LOCK + 0.2) * AIM_LEAD
+	local lead = flat(hrp.AssemblyLinearVelocity) * (AIM_LOCK + (now - P).Magnitude / EXTEND_SPEED) * AIM_LEAD
 	local aim = now + lead
 	if cast(P + N * 0.3, aim) then
 		aim = now -- (leading them would go through a wall)
@@ -351,19 +357,27 @@ local function runAttack(target, spot)
 		time = extendTime,
 		t0 = workspace:GetServerTimeNow(),
 	})
-	task.wait(extendTime)
 
-	-- 4. HIT OR MISS: whoever the hand reached (only one, only once)
-	local hand = P + dir * length
-	local victim, best = nil, GRAB_RADIUS
-	for _, plr in ipairs(Players:GetPlayers()) do
-		local vc, _, vhrp = validTarget(plr)
-		if vc then
-			local d = bodyDistance(vc, hand)
-			if d <= best and not cast(P + N * 0.3, vhrp.Position) then
-				victim, best = plr, d
+	-- 4. HIT OR MISS: the hand sweeps out; the first player it touches is caught (only one, only once)
+	local victim
+	local start = os.clock()
+	while true do
+		local k = math.clamp((os.clock() - start) / extendTime, 0, 1)
+		local hand = P + dir * (length * (1 - (1 - k) * (1 - k))) -- (the same easing the clients draw)
+		local best = GRAB_RADIUS
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local vc, _, vhrp = validTarget(plr)
+			if vc then
+				local d = bodyDistance(vc, hand)
+				if d <= best and not cast(P + N * 0.3, vhrp.Position) then
+					victim, best = plr, d
+				end
 			end
 		end
+		if victim or k >= 1 then
+			break
+		end
+		RunService.Heartbeat:Wait()
 	end
 
 	if victim then

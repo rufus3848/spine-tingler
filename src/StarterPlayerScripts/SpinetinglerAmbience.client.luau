@@ -13,7 +13,7 @@
 	and turns brown, and the sounds are close by: water dripping, old timbers
 	creaking, earth shifting and settling around you.
 
-	In the Stone Maze (rooms 200-249) cold wind moans down the corridors, the
+	In the Stone Maze (room 200) cold wind moans down the corridors, the
 	fog closes in grey, and the walls creak, settle and scratch. Some of that
 	scratching is just the stone. Some of it is the Wall Crawler, moving
 	through the walls (its real position, from workspace.WallCrawler).
