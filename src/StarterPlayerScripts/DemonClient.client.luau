@@ -33,7 +33,7 @@ local ANIMATE_RANGE = 320 -- studs: demons further from your camera than this ar
 -- angered at you: the red
 local RED_FADE_IN = 0.35 -- seconds (sudden)
 local RED_FADE_OUT = 1.6
-local SIGILS = 7 -- how many sigils can be on screen at once (they come and go)
+local SIGILS = 5 -- how many sigils can be on screen at once (they come and go)
 local COMING_TEXT = "they are coming"
 local COMING_EVERY = { 2.5, 7 } -- seconds between the text appearing (random)
 
@@ -44,6 +44,7 @@ local WHISPER_SOUND = "rbxassetid://9126213995" -- breathy whisper bed under the
 local HIT_SOUNDS = { { "rbxassetid://94263689957700", 2.5, 0.9 }, { "rbxassetid://7385343500", 2, 0.75 } }
 local STING_SOUND = { "rbxassetid://6929727004", 2.2, 0.5 } -- as it lunges
 local KILL_FOV = 48
+local KILL_LIGHT = Color3.fromRGB(200, 212, 255) -- a cold light on its face, so you see it in the dark
 
 -- trapped between it and Dig
 local TRAP_DEMON_RANGE = 45 -- studs: the demon this close...
@@ -225,13 +226,13 @@ for _ = 1, SIGILS do
 	table.insert(sigils, { frame = makeSigil(), born = -math.huge, life = 0 })
 end
 local function placeSigil(s, now)
-	local size = rng:NextInteger(90, 260)
+	local size = rng:NextInteger(80, 200)
 	s.frame.Size = UDim2.fromOffset(size, size)
 	s.frame.Position = UDim2.fromScale(rng:NextNumber(0.06, 0.94), rng:NextNumber(0.08, 0.92))
 	s.frame.Rotation = rng:NextNumber(0, 360)
 	s.born, s.life = now + rng:NextNumber(0, 2.5), rng:NextNumber(2.5, 5)
 	s.spin = rng:NextNumber(-8, 8)
-	s.peak = rng:NextNumber(0.12, 0.3) -- (subtle: never more than faint)
+	s.peak = rng:NextNumber(0.05, 0.14) -- (subtle: never more than faint)
 end
 
 local redAlpha, wasAngry, angrySince = 0, false, 0
@@ -287,13 +288,14 @@ RunService.RenderStepped:Connect(function(dt)
 	-- the red throbs with a heartbeat
 	local beat = math.max(0, math.sin(now * 7.5)) ^ 6
 	local onset = math.max(0, 1 - (now - angrySince) / 0.5) * (angry and 1 or 0) -- (the first hit is hardest)
-	red.BackgroundTransparency = 1 - redAlpha * (0.32 + beat * 0.08 + onset * 0.35)
+	red.BackgroundTransparency = 1 - redAlpha * (0.2 + beat * 0.06 + onset * 0.3)
 	for _, e in ipairs(edges) do
-		e.BackgroundTransparency = 1 - redAlpha * 0.85
+		e.BackgroundTransparency = 1 - redAlpha * 0.6
 	end
-	grade.TintColor = Color3.new(1, 1 - redAlpha * 0.55, 1 - redAlpha * 0.6)
-	grade.Saturation = -0.35 * redAlpha
-	grade.Contrast = 0.25 * redAlpha
+	-- (red, not darker: you still have to be able to see where you're running)
+	grade.TintColor = Color3.new(1, 1 - redAlpha * 0.32, 1 - redAlpha * 0.34)
+	grade.Saturation = -0.25 * redAlpha
+	grade.Contrast = 0.15 * redAlpha
 
 	for _, s in ipairs(sigils) do
 		local t = now - s.born
@@ -372,8 +374,24 @@ local function prepareWhisper(near)
 	end
 end
 
+local faceLight = Instance.new("Part")
+faceLight.Name = "DemonKillLight"
+faceLight.Size = Vector3.new(0.2, 0.2, 0.2)
+faceLight.Transparency = 1
+faceLight.Anchored = true
+faceLight.CanCollide = false
+faceLight.CanQuery = false
+faceLight.CanTouch = false
+local lamp = Instance.new("PointLight")
+lamp.Color = KILL_LIGHT
+lamp.Range = 13
+lamp.Brightness = 2.4
+lamp.Shadows = true
+lamp.Parent = faceLight
+
 local function endKill(cam, oldFov, model)
 	RunService:UnbindFromRenderStep("DemonKillCam")
+	faceLight.Parent = nil
 	cam.FieldOfView = oldFov
 	flash.BackgroundTransparency = 1
 	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
@@ -441,6 +459,7 @@ killRemote.OnClientEvent:Connect(function(model, start)
 		end },
 	}
 	local eye0 = myHead.Position + Vector3.new(0, 0.35, 0)
+	faceLight.Parent = workspace
 	RunService:BindToRenderStep("DemonKillCam", Enum.RenderPriority.Camera.Value + 2, function()
 		local t = os.clock() - start0
 		if killing ~= model or t > KILL.length or not model.Parent then
@@ -466,6 +485,8 @@ killRemote.OnClientEvent:Connect(function(model, start)
 			cf *= CFrame.Angles(0, 0, 0.35 * k) * CFrame.new(0.3 * k, -0.4 * k, 0)
 		end
 		cam.CFrame = cf
+		-- the light hangs just below your eyes, between you and it
+		faceLight.CFrame = CFrame.new(eye + (face - eye).Unit * 1.2 - Vector3.new(0, 0.9, 0))
 		local close = math.clamp((t - KILL.prep) / (KILL.strike - KILL.prep), 0, 1)
 		cam.FieldOfView = oldFov + (KILL_FOV - oldFov) * math.min(1, t / KILL.turn) * 0.5 + (KILL_FOV - oldFov) * 0.5 * close
 		flash.BackgroundTransparency = math.min(1, flash.BackgroundTransparency + 0.025)

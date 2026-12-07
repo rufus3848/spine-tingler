@@ -188,7 +188,7 @@ function DemonModel.build()
 			if p.Name ~= "Blade" then
 				p.Material = Enum.Material.SmoothPlastic
 			end
-			p.Color = Color3.new(0, 0, 0)
+			p.Color = Color3.fromRGB(10, 10, 12) -- (black; not pure 0 so light can still catch its shape)
 			p.Reflectance = 0
 			for _, sa in ipairs(p:GetChildren()) do
 				if sa:IsA("SurfaceAppearance") then
