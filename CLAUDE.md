@@ -21,15 +21,16 @@ Every service in the project file has `$ignoreUnknownInstances: true`, so syncin
 adds or updates the scripts listed here and never deletes anything else in the place.
 Because Rojo matches by name, **renaming a script file leaves the old copy in Studio
 running**. Likewise a new script created in Studio by hand (not by Rojo) gets a second copy once
-Rojo syncs the file, and both run: after adding a script, check Studio has exactly one of it. Delete the old one in Studio by hand if you rename. (That is why
+Rojo syncs the file, and both run: after adding a script, check Studio has exactly one of it (and that it's Enabled: people sometimes disable a
+duplicate instead of deleting it). Delete the old one in Studio by hand if you rename. (That is why
 `SpingtinglerFootsteps` keeps its typo.)
 
 ## Not in the repo (lives only in the place file)
-- `ServerStorage.MonsterRig`: the skinned mesh monster (R15, AnimationConstraints,
+- `ServerStorage.BruteRig`: the skinned mesh monster (R15, AnimationConstraints,
   ~13 studs, attributes `MeshRig`, `RootToSole`, `CrawlHipHeight`, `HasEyes`).
   Its head part is `Head`; the old block monster's is `MonsterSkull`, so code that looks
   for the monster's head must check both.
-- `ServerStorage.MonsterRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
+- `ServerStorage.BruteRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
 - `Workspace.MenuCamera`: optional menu camera part.
 - `ServerStorage.CultistRig` (Hood, Robe, ArmL, ArmR, HandL, HandR) and `ServerStorage.DemonRig`
   (Head, Torso, ArmL, Blade, LegL, LegR): generated meshes, feet on the origin, facing -Z. The
