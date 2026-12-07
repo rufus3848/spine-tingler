@@ -46,6 +46,12 @@ local function twitch(t, seed, rate)
 	return math.abs(n) > 0.32 and math.sign(n) * math.min(1, (math.abs(n) - 0.32) * 6) or 0
 end
 
+-- a joint rotation: pitch (positive = forward/down toward where it faces), yaw, roll. It faces
+-- -Z, and a plain CFrame.Angles pitch tips things backwards (+Z), hence the minus.
+local function A(pitch, yaw, roll)
+	return CFrame.Angles(-pitch, yaw, roll)
+end
+
 -- the pose for a moment: joint name -> CFrame (Transform). `s` = { state, t (seconds in that
 -- state), phase (step cycle), speed, clock }
 function DemonModel.solve(s)
@@ -64,14 +70,14 @@ function DemonModel.solve(s)
 		local headIn = ease((t - K.whisper) / 0.6) * 0.35 -- leaning in to whisper
 		local prep = ease((t - K.prep) / (K.lunge - K.prep))
 		local lunge = ease((t - K.lunge) / (K.strike - K.lunge))
-		local fwd = lunge * 3.2
-		J.Waist = CFrame.new(0, -prep * 0.35, -fwd) * CFrame.Angles(lean + headIn * 0.3 + prep * -0.25 + lunge * 0.75, prep * -0.35 + lunge * 0.5, 0)
-		J.Neck = CFrame.Angles(headIn + lunge * -0.4 + twitch(c, 3, 9) * 0.06, twitch(c, 4, 7) * 0.08, tilt - lunge * 0.4)
-		J.ShoulderL = CFrame.Angles(-0.2 - prep * 0.5 - lunge * 0.9, 0, 0.15 + lunge * 0.3)
-		-- the blade: hanging, drawn back and out, then driven forward through you
-		J.ShoulderR = CFrame.Angles(0.1 + prep * 1.1 - lunge * 2.8, prep * -0.4 + lunge * 0.6, -0.1 - prep * 0.5 + lunge * 0.5)
-		J.HipL = CFrame.Angles(lunge * -0.5, 0, 0)
-		J.HipR = CFrame.Angles(lunge * 0.35, 0, 0)
+		local fwd = lunge * 2.6 -- (the whole body closes in: legs and all)
+		J.Waist = CFrame.new(0, -prep * 0.35, -fwd) * A(lean + headIn * 0.3 + prep * -0.25 + lunge * 0.55, prep * -0.35 + lunge * 0.4, 0)
+		J.Neck = A(headIn + lunge * -0.4 + twitch(c, 3, 9) * 0.06, twitch(c, 4, 7) * 0.08, tilt - lunge * 0.4)
+		J.ShoulderL = A(0.2 + prep * 0.3 + lunge * 1.2, 0, 0.15 + lunge * 0.3)
+		-- the blade: hanging, raised high over its head, then slashed down and forward through you
+		J.ShoulderR = A(0.1 + prep * 2.5 - lunge * 1.7, prep * -0.3 + lunge * 0.3, -0.1 - prep * 0.3 + lunge * 0.3)
+		J.HipL = CFrame.new(0, 0, -fwd) * A(lunge * 0.45, 0, 0)
+		J.HipR = CFrame.new(0, 0, -fwd) * A(lunge * -0.35, 0, 0)
 		return J
 	end
 
@@ -85,9 +91,9 @@ function DemonModel.solve(s)
 	local heave = math.sin(c * (angered and 7 or 1.6)) * (angered and 0.04 or 0.03)
 	local drop = bob * walk * (angered and 0.45 or 0.3) -- heavy: it sinks into each step
 
-	J.Waist = CFrame.new(0, -drop, 0) * CFrame.Angles(lean + heave, swing * 0.12 * walk, swing * 0.05 * walk)
-	J.HipL = CFrame.Angles(swing * amp, 0, 0)
-	J.HipR = CFrame.Angles(-swing * amp, 0, 0)
+	J.Waist = CFrame.new(0, -drop, 0) * A(lean + heave, swing * 0.12 * walk, swing * 0.05 * walk)
+	J.HipL = A(swing * amp, 0, 0)
+	J.HipR = A(-swing * amp, 0, 0)
 
 	local jerk = angered and 0.35 or 0.18
 	local headYaw = twitch(c, 1, angered and 3 or 0.9) * jerk + noise(c * 0.4, 7) * 0.15
@@ -97,11 +103,11 @@ function DemonModel.solve(s)
 		headYaw = 2.1 -- looking back over its shoulder at you as it goes
 		headRoll += 0.35
 	end
-	J.Neck = CFrame.Angles(headPitch, headYaw, headRoll)
+	J.Neck = A(headPitch, headYaw, headRoll)
 
-	J.ShoulderL = CFrame.Angles(-swing * amp * 0.8 - rage * 0.7 - rear * 1.2, 0, 0.12 + rage * 0.35 + noise(c * 2, 5) * 0.1 * rage)
+	J.ShoulderL = A(-swing * amp * 0.8 + rage * 0.7 + rear * 1.4, 0, 0.12 + rage * 0.35 + noise(c * 2, 5) * 0.1 * rage)
 	-- the blade drags low as it walks; angered, it's held up and forward, ready
-	J.ShoulderR = CFrame.Angles(swing * amp * 0.35 - rage * 1.15 - rear * 1.6, rage * 0.3, -0.12 - rage * 0.25)
+	J.ShoulderR = A(swing * amp * 0.35 + rage * 1.15 + rear * 1.9, rage * 0.3, -0.12 - rage * 0.25)
 	return J
 end
 
