@@ -89,12 +89,14 @@ function CultistModel.scarePose(t)
 	return SCARE_LUNGE
 end
 
--- puts `model` in pose `p` (a POSES entry); run on clients (joint Transforms don't replicate)
+-- puts `model` in pose `p` (a POSES entry); run on clients (joint Transforms don't replicate).
+-- (It faces -Z, and a plain CFrame.Angles pitch tips things backwards, so pitch is negated to
+-- make the POSES behave as their notes above say.)
 function CultistModel.pose(model, p)
 	for name, a in pairs(p) do
 		local joint = model:FindFirstChild(name, true)
 		if joint and joint:IsA("Motor6D") then
-			joint.Transform = CFrame.Angles(a[1], a[2], a[3])
+			joint.Transform = CFrame.Angles(-a[1], a[2], a[3])
 		end
 	end
 end
