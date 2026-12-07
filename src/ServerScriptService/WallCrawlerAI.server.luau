@@ -16,7 +16,8 @@
 	- Warning first: scraping inside the wall, cracks and dust (longer when it's behind you).
 	- Then the arm bursts out toward where you are about to be. Anyone the hand touches on
 	  the way out is caught. Get out of the way and it closes on nothing (a miss). If it gets
-	  you: only YOU get the jumpscare (a pale face comes out of the hole and screams at you),
+	  you: it drags you across to the wall (your camera locked on the arm), then only YOU get
+	  the jumpscare (a pale face comes out of the hole and screams at you),
 	  you take exactly DAMAGE, and it lets go and pulls back into the wall.
 	- One damaging hit per attack, ever. Then a cooldown (with now and then a long silence).
 
@@ -34,28 +35,30 @@ local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 
 --// CONFIG ------------------------------------------------------
 local DAMAGE = 45 -- health taken by one grab (exactly)
-local DETECT_DISTANCE = 70 -- studs from where it lurks to a player before it will attack them
+local DETECT_DISTANCE = 55 -- studs from where it lurks to a player before it will attack them
 local LURK_SPEED = 20 -- studs/s it moves through the walls toward its target (walking is 16)
 
 local MIN_ATTACK_DISTANCE = 4 -- studs from the player to the wall it comes out of
-local MAX_ATTACK_DISTANCE = 18 -- (the arm can't reach further than MAX_REACH anyway)
-local MAX_REACH = 22 -- longest the arm can stretch out of a wall (studs)
+local MAX_ATTACK_DISTANCE = 14 -- (the arm can't reach further than MAX_REACH anyway)
+local MAX_REACH = 17 -- longest the arm can stretch out of a wall (studs)
 local EXTEND_SPEED = 70 -- studs/s the arm shoots out (higher = harder to dodge)
 local RETRACT_TIME = 0.55 -- seconds to drag itself back into the wall
-local GRAB_RADIUS = 3.6 -- how close the hand has to get to your body to catch you (the grab hitbox)
-local GRAB_HOLD = 1.9 -- seconds it holds on (the victim's jumpscare lasts this long)
+local GRAB_RADIUS = 3 -- how close the hand has to get to your body to catch you (the grab hitbox)
+local GRAB_HOLD = 2.4 -- seconds it holds on (the victim's jumpscare lasts this long)
+local PULL_TIME = 0.7 -- seconds it takes to drag the victim across to the wall it came out of
+local PULL_STOP = 2.6 -- they end up this many studs from the wall, face to face with the hole
 local MISS_LINGER = 0.6 -- seconds a missed hand stays out, clawing at the air
 
-local WARN_TIME = { 0.8, 1.2 } -- seconds of scraping and cracking before it bursts out (random in between)
-local BEHIND_WARN_TIME = { 1.6, 2.0 } -- longer when the wall is behind the player, so it's fair
+local WARN_TIME = { 1.0, 1.5 } -- seconds of scraping and cracking before it bursts out (random in between)
+local BEHIND_WARN_TIME = { 1.8, 2.3 } -- longer when the wall is behind the player, so it's fair
 local AIM_LOCK = 0.25 -- it decides where to grab this long before bursting out
-local AIM_LEAD = 0.9 -- how much it leads a moving player (0 = where they were, 1 = where they'll be)
+local AIM_LEAD = 0.7 -- how much it leads a moving player (0 = where they were, 1 = where they'll be)
 
-local ATTACK_EVERY = { 4, 8 } -- seconds between attacks in the maze (random in between)
-local SILENCE_CHANCE = 0.15 -- chance of a long silence after an attack...
-local SILENCE_TIME = { 8, 14 } -- ...this many extra seconds of nothing
-local PLAYER_COOLDOWN = 9 -- seconds before the same player can be attacked again
-local FIRST_ATTACK_DELAY = 3 -- seconds after someone first walks into the maze
+local ATTACK_EVERY = { 10, 16 } -- seconds between attacks in the maze (random in between)
+local SILENCE_CHANCE = 0.3 -- chance of a long silence after an attack...
+local SILENCE_TIME = { 10, 18 } -- ...this many extra seconds of nothing
+local PLAYER_COOLDOWN = 22 -- seconds before the same player can be attacked again
+local FIRST_ATTACK_DELAY = 6 -- seconds after someone first walks into the maze
 
 local SAMPLE_RAYS = 24 -- wall points tried around the player for each attack
 local RECENT_SPOTS = 8 -- how many past spots it remembers...
@@ -391,8 +394,8 @@ local function runAttack(target, spot)
 			vhum.Health = math.max(0, vhum.Health - DAMAGE)
 			dprint(("grabbed %s for %d"):format(victim.Name, DAMAGE))
 			event:FireAllClients({ kind = "Grab", id = id, userId = victim.UserId, hold = GRAB_HOLD })
-			scareRemote:FireClient(victim, { id = id, pos = P, normal = N, hold = GRAB_HOLD })
-			-- held in place while it has them
+			scareRemote:FireClient(victim, { id = id, pos = P, normal = N, hold = GRAB_HOLD, pull = PULL_TIME })
+			-- held while it has them, and dragged across to the wall it came out of
 			-- (let go is scheduled first, so they can never be left stuck)
 			if not vhrp.Anchored then
 				vhrp.Anchored = true
@@ -401,6 +404,25 @@ local function runAttack(target, spot)
 						vhrp.Anchored = false
 					end
 				end)
+				local from = vhrp.CFrame
+				local flatN = Vector3.new(N.X, 0, N.Z)
+				local stop = P + N * PULL_STOP
+				local to = Vector3.new(stop.X, from.Position.Y, stop.Z)
+				-- (only along a clear line, so nobody is ever pulled into a wall)
+				if flatN.Magnitude > 0.5 and (to - from.Position).Magnitude > 0.5 and not cast(from.Position, to) then
+					local goal = CFrame.lookAt(to, to - flatN)
+					task.spawn(function()
+						local start = os.clock()
+						while vhrp.Parent and vhrp.Anchored do
+							local k = math.clamp((os.clock() - start) / PULL_TIME, 0, 1)
+							vhrp.CFrame = from:Lerp(goal, 1 - (1 - k) * (1 - k))
+							if k >= 1 then
+								break
+							end
+							RunService.Heartbeat:Wait()
+						end
+					end)
+				end
 			end
 			task.wait(GRAB_HOLD)
 			lastAttacked[victim] = os.clock()

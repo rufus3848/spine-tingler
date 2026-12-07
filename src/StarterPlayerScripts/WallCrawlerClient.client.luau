@@ -41,15 +41,15 @@ local SOUNDS = {
 	retract = { "rbxassetid://9116327919", 0.9, 0.6 }, -- dragging back into the stone
 	-- the caught player's jumpscare (heard only by them)
 	sting = { "rbxassetid://85438846694496", 1.2, 1 },
-	screech = { "rbxassetid://6929727004", 0.8, 0.75 },
-	shriek = { "rbxassetid://6929727004", 0.6, 0.55 }, -- (the same screech, lower, under it)
+	screech = { "rbxassetid://96043144707893", 1, 1 }, -- the face's scream ("short monster scream")
+	shriek = { "rbxassetid://113309977574893", 0.7, 0.85 }, -- a deeper scream under it ("Monster Scream / Horror")
 	breath = { "rbxassetid://9120494643", 0.8, 0.9 },
 }
 local BEHIND_VOLUME = 1.6 -- the warning is louder when it's coming from behind you
 local SCARE_FOV = 58 -- the camera snaps in this tight when the face screams
 local SHAKE = 0.35 -- how hard the camera shakes when grabbed (studs)
 local RED_FLASH = true -- the screen flashes dark red when the face screams
-local FACE_EMERGE_AT = 0.35 -- seconds after the grab before the face comes out of the hole
+local FACE_EMERGE_AT = 0.15 -- seconds after you've been dragged up to the wall before the face comes out
 local FACE_DISTANCE = 3.4 -- how close to your eyes the face stops (studs: smaller = fills more of the screen)
 local HAND_LIGHT = 0.7 -- a faint cold light on the hand so it shows in the dark (0 = none)
 --// END CONFIG --------------------------------------------------
@@ -367,7 +367,7 @@ end)
 -- your camera and controls come straight back.
 local scared = false
 scareRemote.OnClientEvent:Connect(function(msg)
-	if scared or typeof(msg) ~= "table" or not validVector(msg.pos) or not validVector(msg.normal) or typeof(msg.hold) ~= "number" then
+	if scared or typeof(msg) ~= "table" or not validVector(msg.pos) or not validVector(msg.normal) or typeof(msg.hold) ~= "number" or typeof(msg.pull) ~= "number" then
 		return
 	end
 	local char = player.Character
@@ -473,7 +473,8 @@ scareRemote.OnClientEvent:Connect(function(msg)
 		scared = false
 	end
 
-	local EMERGE = FACE_EMERGE_AT -- it holds you this long, staring at the hole, before the face comes
+	local pull = math.clamp(msg.pull, 0, 1.5) -- (you're being dragged across to the wall for this long)
+	local EMERGE = math.min(pull + FACE_EMERGE_AT, hold - 0.6) -- then the face comes
 	local RUSH = 0.22 -- seconds for the face to rush out at you
 	local rollSnap, roll = 0, 0
 	conn = RunService.RenderStepped:Connect(function()
@@ -483,9 +484,15 @@ scareRemote.OnClientEvent:Connect(function(msg)
 			return
 		end
 		hideBody(true)
-		-- your eyes, looking at the hole
+		-- your eyes, locked on the arm dragging you in, then on the hole as the face comes
 		local eye = head.Position + Vector3.new(0, 0.25, 0)
-		local toHole = hole - eye
+		local focus = hole
+		local a = attacks[msg.id]
+		local hand = a and a.arm and a.arm.palm.Position
+		if hand then
+			focus = hole:Lerp(hand, 0.4 * (1 - math.clamp((k - EMERGE) / RUSH, 0, 1)))
+		end
+		local toHole = focus - eye
 		local look = toHole.Magnitude > 0.1 and toHole.Unit or -msg.normal
 		local amp = SHAKE * (k < EMERGE and 0.5 or 1.4) * math.max(0.25, 1 - k / hold)
 		local shake = Vector3.new(math.noise(k * 25, 1), math.noise(k * 25, 2), math.noise(k * 25, 3)) * amp
