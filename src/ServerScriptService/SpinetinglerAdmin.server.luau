@@ -27,6 +27,7 @@ local ServerStorage = game:GetService("ServerStorage")
 -- admins by user ID (IDs never change; usernames can)
 local ADMINS = {
 	[141032777] = true, -- CulturedRufus
+	[2654835011] = true, -- Xincorp
 }
 local COOLDOWN = 3 -- seconds between commands
 --// END CONFIG --------------------------------------------------
