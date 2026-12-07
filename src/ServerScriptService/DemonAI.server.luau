@@ -72,6 +72,12 @@ local SCREAM_SOUNDS = { -- all at once, the moment it snaps (a deep roar under a
 local SCREAM_COOLDOWN = 8 -- seconds before it can scream again (no stacking screams)
 local GROWL_SOUND = { "rbxassetid://76863516153951", 1.6, 0.55 } -- looped while it's angered
 local BREATH_SOUND = { "rbxassetid://76863516153951", 0.5, 0.42 } -- looped while it hunts: low and slow
+-- The moment it appears, every player in its stretch coughs like a dying old man (from their own
+-- head, so anyone near them hears it too): a deep hacking cough, then a slow wet wheeze.
+local COUGH_SOUND = { "rbxassetid://9116461348", 1.5, 0.78 }
+local COUGH_LENGTH = 2.4 -- seconds of the cough clip used (it goes on to other coughs after that)
+local WHEEZE_SOUND = { "rbxassetid://9120494643", 0.9, 0.68 }
+local WHEEZE_LENGTH = 2.6
 --// END CONFIG --------------------------------------------------
 
 local killRemote = ReplicatedStorage:FindFirstChild("DemonKill") or Instance.new("RemoteEvent")
@@ -247,6 +253,22 @@ local function plan(goal)
 	end)
 end
 
+-- one clip, played once from `parent` for `length` seconds, then cleaned up
+local function playFor(spec, parent, length, delay)
+	task.delay(delay or 0, function()
+		if not parent.Parent then
+			return
+		end
+		local s = sound(spec, parent)
+		s.RollOffMinDistance = 6
+		s.RollOffMaxDistance = 70
+		s:Play()
+		task.delay(length, function()
+			s:Destroy()
+		end)
+	end)
+end
+
 local function spawnDemon(at)
 	local model = DemonModel.build()
 	local path = PathfindingService:CreatePath({ AgentRadius = 1.6, AgentHeight = 6.5, AgentCanJump = false, AgentCanClimb = false, WaypointSpacing = 6 })
@@ -261,6 +283,13 @@ local function spawnDemon(at)
 	model.Parent = workspace
 	place(at)
 	dprint(("appeared in Room_%d"):format(roomAt(at.Position) or -1))
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local hrp, _, head = alive(plr)
+		if hrp and inStage(plr:GetAttribute("TombRoom")) then
+			playFor(COUGH_SOUND, head, COUGH_LENGTH, math.random() * 0.4)
+			playFor(WHEEZE_SOUND, head, WHEEZE_LENGTH, COUGH_LENGTH - 0.3)
+		end
+	end
 end
 
 -- which player to go for: the nearest living one in the stretch (sticks with its current one

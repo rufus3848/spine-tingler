@@ -57,6 +57,20 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local rng = Random.new()
 
+-- the sounds DemonAI plays the moment it appears or snaps (the cough, the wheeze, the scream),
+-- loaded now so they aren't late when it happens
+task.spawn(function()
+	local list = {}
+	for _, id in ipairs({ 9116461348, 9120494643, 136542763428450, 6929727004, 76863516153951 }) do
+		local s = Instance.new("Sound")
+		s.SoundId = "rbxassetid://" .. id
+		table.insert(list, s)
+	end
+	pcall(function()
+		game:GetService("ContentProvider"):PreloadAsync(list)
+	end)
+end)
+
 local function oneShot(id, volume, speed, parent)
 	local s = Instance.new("Sound")
 	s.SoundId = id
