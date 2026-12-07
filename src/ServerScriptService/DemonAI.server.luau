@@ -39,8 +39,8 @@ local STAGE_FROM, STAGE_TO = 150, 199 -- the second cave stage
 local ELIGIBLE_FROM = 155 -- every living player must have reached this room (past room 5 of the stage)
 local SPAWN_BEHIND = 3 -- it appears this many rooms behind the rearmost player (out of everyone's sight)
 
--- Speeds (a player sprints at 38: SpinetinglerSprint's SPRINT_SPEED)
-local HUNT_SPEED = 34 -- hunting: a little slower than your sprint
+-- Speeds (a player walks at 12 and sprints at 38: SpinetinglerSprint's WALK_SPEED / SPRINT_SPEED)
+local HUNT_SPEED = 25 -- hunting: halfway between your walk and your sprint
 local ANGER_SPEED = 38 -- angered: exactly your sprint
 local RETREAT_SPEED = 24 -- slinking back after a kill
 

@@ -12,6 +12,8 @@
 	          the rooms up to it first, so it can take a few seconds)
 	  "Room100" sends you to room 100 (just before the first Singing Cultist stretch;
 	          only works while room 100 hasn't been left behind and deleted)
+	  "Cave2"  sends you to room 150, the start of the second stretch of caves (where the
+	          Angered Demon lives; same rule: only while room 150 still exists)
 
 	Remote (made here, in ReplicatedStorage):
 	  AdminCommand (client -> server) the command's name
@@ -51,6 +53,9 @@ local COMMANDS = {
 	end,
 	Room100 = function(plr)
 		teleport(plr, 100)
+	end,
+	Cave2 = function(plr)
+		teleport(plr, 150)
 	end,
 }
 

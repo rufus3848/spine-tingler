@@ -76,7 +76,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   BACKWARDS: both modules negate pitch (`A()` in DemonModel, `pose()` in CultistModel).
 - Cultist: one statue per catacomb stretch (rooms 110-140, 210-240...), weeping angel. Sets
   `ServerStorage` attribute `CultistActive` while hunting (BruteAI then chases at 18, 5 s grace).
-- Demon: cave stage 2 only (150-199), spawns once every living player is in 155+. Normal 34,
+- Demon: cave stage 2 only (150-199), spawns once every living player is in 155+. Normal 25,
   angered 38 (= SpinetinglerSprint SPRINT_SPEED). Kill = `KilledBy = "Demon"` + Health 0, so the
   death screen, spectating and SpinetinglerRevive work as usual; then it retreats 5 rooms.
   Frantic breathing (DemonClient) reads Dig's `Dig` tag + `Root`/`State` attributes; Dig is untouched.
