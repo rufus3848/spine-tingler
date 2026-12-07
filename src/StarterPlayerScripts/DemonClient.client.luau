@@ -39,6 +39,7 @@ local COMING_EVERY = { 2.5, 7 } -- seconds between the text appearing (random)
 
 -- the kill
 local WHISPER_TEXT = "dont move" -- spoken (text to speech, pitched down, whispered)
+local WHISPER_VOICE = "9" -- the text-to-speech voice ("1" to "10")
 local WHISPER_SOUND = "rbxassetid://9126213995" -- breathy whisper bed under the words
 local HIT_SOUNDS = { { "rbxassetid://94263689957700", 2.5, 0.9 }, { "rbxassetid://7385343500", 2, 0.75 } }
 local STING_SOUND = { "rbxassetid://6929727004", 2.2, 0.5 } -- as it lunges
@@ -326,12 +327,14 @@ killGui.DisplayOrder = 62
 killGui.Parent = playerGui
 flash.Parent = killGui
 
--- "dont move", spoken by a voice made from text, pitched down, close and breathy
-local function whisper(near)
-	oneShot(WHISPER_SOUND, 0.35, 0.8)
+-- "dont move", spoken by a voice made from text, pitched down, close and breathy. Made (and
+-- loaded) when the kill starts; returns the function that says it.
+local function prepareWhisper(near)
+	local parts = {}
 	local ok = pcall(function()
 		local tts = Instance.new("AudioTextToSpeech")
 		tts.Text = WHISPER_TEXT
+		tts.VoiceId = WHISPER_VOICE
 		tts.Speed = 0.72
 		tts.Pitch = -6
 		tts.Volume = 1.2
@@ -341,25 +344,31 @@ local function whisper(near)
 		reverb.WetLevel = -8
 		reverb.DecayTime = 0.9
 		local out = Instance.new("AudioDeviceOutput")
+		parts = { tts, pitch, reverb, out }
+		for _, i in ipairs(parts) do
+			i.Parent = near
+		end
 		local function wire(a, b)
 			local w = Instance.new("Wire")
 			w.SourceInstance, w.TargetInstance = a, b
 			w.Parent = near
-		end
-		for _, i in ipairs({ tts, pitch, reverb, out }) do
-			i.Parent = near
+			table.insert(parts, w)
 		end
 		wire(tts, pitch)
 		wire(pitch, reverb)
 		wire(reverb, out)
-		tts:Play()
-		Debris:AddItem(tts, 6)
-		Debris:AddItem(pitch, 6)
-		Debris:AddItem(reverb, 6)
-		Debris:AddItem(out, 6)
 	end)
 	if not ok then
-		warn("[Demon] couldn't speak the whisper (text to speech unavailable)")
+		warn("[Demon] couldn't make the whisper (text to speech unavailable)")
+	end
+	return function()
+		oneShot(WHISPER_SOUND, 0.35, 0.8)
+		if parts[1] then
+			parts[1]:Play()
+		end
+		for _, i in ipairs(parts) do
+			Debris:AddItem(i, 4)
+		end
 	end
 end
 
@@ -408,6 +417,7 @@ killRemote.OnClientEvent:Connect(function(model, start)
 	local cam = workspace.CurrentCamera
 	local from, oldFov = cam.CFrame, cam.FieldOfView
 	cam.CameraType = Enum.CameraType.Scriptable
+	local whisper = prepareWhisper(myHead)
 	local start0 = os.clock()
 	local cues = {
 		{ KILL.whisper, function()
@@ -418,7 +428,7 @@ killRemote.OnClientEvent:Connect(function(model, start)
 					s.Volume *= 0.1
 				end
 			end
-			whisper(myHead)
+			whisper()
 		end },
 		{ KILL.lunge - 0.08, function()
 			oneShot(STING_SOUND[1], STING_SOUND[2], STING_SOUND[3])
