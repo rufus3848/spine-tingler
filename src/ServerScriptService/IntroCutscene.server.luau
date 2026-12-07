@@ -12,23 +12,39 @@
 	  "PlayIntro" in ServerStorage), every player who is in the game is put in a
 	  ring around the hole and frozen.
 	- Every player's screen runs the same shots at the same moment (they all use the
-	  server's clock): a wide shot of the street, a slow circle around the group, a
-	  look straight down the hole, then everyone jumps in, one after another.
+	  server's clock): a wide shot of the street, a slow circle around the group and
+	  a look straight down the hole.
+	- Then "PRESS SPACE TO JUMP" (A on a controller, a big button on a phone). Every
+	  player stands frozen at the edge until THEY press it. Nobody is ever made to
+	  jump. Each player jumps on their own, whenever they like.
+	- The jump: the player's screen asks the server (IntroJump). The server checks
+	  the request and starts that player's jump: it lets go of the character, hands
+	  its physics to that player's computer, turns the body to face the hole and
+	  locks it there (AlignOrientation), and drives it along one smooth path
+	  (LinearVelocity): a small hop forward, into the middle of the hole, then
+	  straight down the shaft. The player's screen keeps it on that path.
 	- The server watches where each player is: when they are below Room 1's ceiling
-	  they have landed. Anyone who hasn't landed in time (slow connection, stuck,
-	  didn't jump) is simply put down in Room 1. Players who leave or die are dropped
-	  from the list. Then everyone is spread out at the bottom of the shaft, the
+	  they have landed. Players who leave or die are dropped from the list. Someone
+	  who never presses jump (gone AFK) is put down in Room 1 behind a black screen
+	  after JUMP_WAIT_LIMIT (they don't jump, they're just moved). Someone who
+	  jumped but never got down (stuck) is put down after LAND_TIMEOUT.
+	- When everyone is down they're spread out at the bottom of the shaft, the
 	  controls come back and the game starts (BruteAI sets GameRunning).
 	- Players who join while it is playing are not part of it: they stay on their
 	  loading screen and start in Room 1 once the game is running.
 
-	HOW THE SCREENS KNOW WHAT TO DO (no RemoteEvents needed, nothing to trust):
+	HOW THE SCREENS KNOW WHAT TO DO:
 	  ReplicatedStorage attributes: IntroState ("Playing" / "Done"), IntroT0 (server
 	  time the first shot starts), IntroHole (centre of the hole at street level),
 	  IntroCeiling (height of the top of Room 1's ceiling), IntroJumpOpen (server time
-	  players may jump).
+	  players may jump), IntroJumpBy (server time AFK players are moved down), and the
+	  jump's shape (IntroJumpUp, IntroJumpTime, IntroFallSpeed) so both sides use the
+	  same numbers.
 	  Player attributes: InIntro (true while in the cutscene), IntroSpot (where they
-	  stand), IntroAutoJump (server time they jump on their own if they haven't).
+	  stand), IntroJumpedAt (server time the server started their jump).
+	  RemoteEvent ReplicatedStorage.IntroJump (screen -> server, no arguments):
+	  "I pressed jump". The server ignores it unless that player is in the cutscene,
+	  alive, hasn't jumped yet and the jump is open; it's rate limited.
 ]]
 
 local Players = game:GetService("Players")
@@ -36,6 +52,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local CollectionService = game:GetService("CollectionService")
 local RunService = game:GetService("RunService")
+local PhysicsService = game:GetService("PhysicsService")
 
 if not RunService:IsServer() then
 	warn("[Intro] This must be a normal Script in ServerScriptService, not a LocalScript.")
@@ -53,12 +70,17 @@ local GATHER_RADIUS = 10.5 -- how far from the middle of the hole the players st
 -- Timeline (seconds). The client script uses the same numbers it reads from here.
 local LEAD_TIME = 1.5 -- between the server saying "go" and the first shot, so slow screens catch up
 local JUMP_OPEN = 10.5 -- seconds into the cutscene when players are told to jump
-local FIRST_AUTO_JUMP = 1.8 -- after that, the first player jumps on their own if they haven't yet
-local JUMP_STAGGER = 0.7 -- gap between players jumping on their own
-local MAX_STAGGER_TOTAL = 4.5 -- (with lots of players the gap shrinks so it never takes longer than this)
-local LAND_TIMEOUT = 7 -- seconds after a player's own jump time: not landed by then = put down in Room 1
-local MAX_INTRO_TIME = 45 -- whatever happens, the game starts this long after the cutscene began
+local JUMP_WAIT_LIMIT = 60 -- seconds after that: anyone who still hasn't pressed jump (AFK) is moved down (not jumped)
+local LAND_TIMEOUT = 7 -- seconds after a player's jump: not landed by then (stuck) = put down in Room 1
 local REVEAL_DELAY = 0.8 -- black pause at the bottom after the last player has landed
+
+-- The jump's shape (the client reads these, so change them only here)
+local JUMP_UP = 30 -- how hard you push off upwards (studs/second): about a 2 stud hop
+local JUMP_TIME = 0.55 -- seconds from the edge to the middle of the hole
+local FALL_SPEED = 70 -- top falling speed down the shaft (studs/second)
+
+local JUMP_EARLY_GRACE = 0.25 -- a press this many seconds before the jump opens still counts (clocks differ a little)
+local JUMP_REQUEST_GAP = 0.25 -- requests from one player closer together than this are ignored
 
 local DEBUG = true
 --// END CONFIG --------------------------------------------------
@@ -391,6 +413,21 @@ end)
 
 --// THE CUTSCENE ------------------------------------------------
 local played = false
+local current = nil -- while it plays: { [Player] = that player's state }
+local jumpOpenAt = math.huge -- server time the jump opens (while it plays)
+local lastRequest = {} -- [Player] = os.clock() of their last jump request
+
+-- Players falling down the shaft never bump into each other: everyone heads for the
+-- middle of the hole, and a knock from another body is what sent them spinning.
+local FALLER_GROUP = "IntroFaller"
+pcall(function()
+	PhysicsService:RegisterCollisionGroup(FALLER_GROUP)
+	PhysicsService:CollisionGroupSetCollidable(FALLER_GROUP, FALLER_GROUP, false)
+end)
+
+local jumpRemote = ReplicatedStorage:FindFirstChild("IntroJump") or Instance.new("RemoteEvent")
+jumpRemote.Name = "IntroJump"
+jumpRemote.Parent = ReplicatedStorage
 
 local function aliveCharacter(plr)
 	local char = plr.Character
@@ -406,7 +443,150 @@ local function clearPlayer(plr)
 	if plr.Parent then
 		plr:SetAttribute("InIntro", nil)
 		plr:SetAttribute("IntroSpot", nil)
-		plr:SetAttribute("IntroAutoJump", nil)
+		plr:SetAttribute("IntroJumpedAt", nil)
+	end
+end
+
+-- Puts a character back to normal: no locks, its own physics, normal collisions,
+-- turning with its movement again, and (restoreLegs) walking and jumping again.
+-- Safe to call more than once.
+local function releaseBody(plr, s, restoreLegs)
+	local hrp = s.char and s.char:FindFirstChild("HumanoidRootPart")
+	if hrp then
+		for _, name in ipairs({ "IntroFacing", "IntroDrive", "IntroAttach" }) do
+			local x = hrp:FindFirstChild(name)
+			if x then
+				x:Destroy()
+			end
+		end
+	end
+	if s.groups then
+		for p, group in pairs(s.groups) do
+			if p.Parent then
+				p.CollisionGroup = group
+			end
+		end
+		s.groups = nil
+	end
+	local hum = s.hum
+	if hum and hum.Parent then
+		if s.autoRotate ~= nil then
+			hum.AutoRotate = s.autoRotate
+		end
+		if restoreLegs then
+			hum.WalkSpeed = s.walk
+			hum.JumpPower = s.jumpPower
+			hum.JumpHeight = s.jumpHeight
+			hum.PlatformStand = false
+		end
+	end
+	if hrp and hrp.Parent then
+		hrp.Anchored = false
+		if plr.Parent == Players then
+			pcall(function()
+				hrp:SetNetworkOwner(plr) -- (a character normally belongs to its own player)
+			end)
+		end
+	end
+end
+
+-- The server starts one player's jump (only ever from a checked IntroJump request).
+local function startJump(plr, s)
+	local char, hum, hrp = aliveCharacter(plr)
+	if not char or char ~= s.char then
+		return
+	end
+	s.jumped = true
+	s.jumpedAt = now()
+	s.deadline = s.jumpedAt + LAND_TIMEOUT
+
+	-- the way the body faces for the whole jump and fall: straight at the hole
+	local from = hrp.Position
+	local facing = CFrame.lookAt(from, Vector3.new(scene.hole.X, from.Y, scene.hole.Z))
+
+	-- 1. the Humanoid must not turn the body towards where it is moving: crossing the
+	--    middle of the hole flipped that direction and spun everyone round
+	--    (already off since they were put on the edge; this makes sure)
+	hum.AutoRotate = false
+
+	-- 2. no bumping into the other fallers
+	s.groups = {}
+	for _, p in ipairs(char:GetDescendants()) do
+		if p:IsA("BasePart") then
+			s.groups[p] = p.CollisionGroup
+			p.CollisionGroup = FALLER_GROUP
+		end
+	end
+
+	-- 3. lock the facing, and drive the body along one smooth path (the player's screen
+	--    keeps the path going; these two decide the body's motion, nothing else does)
+	local att = Instance.new("Attachment")
+	att.Name = "IntroAttach"
+	att.Parent = hrp
+	local align = Instance.new("AlignOrientation")
+	align.Name = "IntroFacing"
+	align.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	align.Attachment0 = att
+	align.CFrame = facing.Rotation
+	align.RigidityEnabled = true
+	align.Parent = hrp
+	local drive = Instance.new("LinearVelocity")
+	drive.Name = "IntroDrive"
+	drive.Attachment0 = att
+	drive.RelativeTo = Enum.ActuatorRelativeTo.World
+	drive.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+	drive.MaxForce = math.huge
+	-- (the path's speed at its very start: see pathAt in IntroCutsceneClient)
+	local flat = Vector3.new(scene.hole.X - from.X, 0, scene.hole.Z - from.Z)
+	drive.VectorVelocity = flat * (2 / JUMP_TIME) + Vector3.new(0, JUMP_UP, 0)
+	drive.Parent = hrp
+
+	-- 4. let go, and hand the body's physics to this player's computer so their own
+	--    screen moves it (no lag, no tug of war between server and player)
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	hrp.AssemblyLinearVelocity = drive.VectorVelocity
+	hrp.Anchored = false
+	pcall(function()
+		hrp:SetNetworkOwner(plr)
+	end)
+	plr:SetAttribute("IntroJumpedAt", s.jumpedAt) -- (last: the screen starts the jump on this)
+	dprint(plr.Name, "jumped")
+end
+
+-- "I pressed jump", from a player's screen. Never trusted: the server checks it all.
+jumpRemote.OnServerEvent:Connect(function(plr)
+	-- (any arguments are ignored: the only thing a player can ask for is their own jump)
+	local t = os.clock()
+	if lastRequest[plr] and t - lastRequest[plr] < JUMP_REQUEST_GAP then
+		return
+	end
+	lastRequest[plr] = t
+	local s = current and current[plr]
+	if not s or s.done or s.jumped then
+		return -- not in the cutscene, already down, or already jumping
+	end
+	if now() < jumpOpenAt - JUMP_EARLY_GRACE then
+		return -- too early
+	end
+	local ok, err = pcall(startJump, plr, s)
+	if not ok then
+		warn("[Intro] couldn't start " .. plr.Name .. "'s jump: " .. tostring(err))
+		-- the watch loop puts them down in Room 1 when their time runs out
+		s.jumped = true
+		s.deadline = now() + 1
+		pcall(releaseBody, plr, s, false)
+	end
+end)
+
+local function putDown(plr, s)
+	local char = aliveCharacter(plr)
+	releaseBody(plr, s, false)
+	if char then
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		end
+		char:PivotTo(CFrame.lookAt(scene.land, scene.land + scene.face))
 	end
 end
 
@@ -460,11 +640,13 @@ local function playIntro(list)
 		end
 	end
 
-	-- put everyone in a ring around the hole, facing it, and freeze them
+	-- put everyone in a ring around the hole, facing it, and hold them there (anchored)
+	-- until each of them presses jump
 	local state = {}
 	local n = #cast
-	local stagger = n > 1 and math.min(JUMP_STAGGER, MAX_STAGGER_TOTAL / (n - 1)) or 0
 	local t0 = now() + LEAD_TIME
+	jumpOpenAt = t0 + JUMP_OPEN
+	local jumpBy = jumpOpenAt + JUMP_WAIT_LIMIT
 	local spin = math.random() * math.pi * 2
 	for i, plr in ipairs(cast) do
 		local char, hum, hrp = aliveCharacter(plr)
@@ -472,45 +654,46 @@ local function playIntro(list)
 			local a = spin + (i - 1) / n * math.pi * 2
 			local radius = GATHER_RADIUS + (n > 10 and (i % 2) * 3 or 0)
 			local spot = scene.hole + Vector3.new(math.cos(a) * radius, 3, math.sin(a) * radius)
-			local autoJump = t0 + JUMP_OPEN + FIRST_AUTO_JUMP + (i - 1) * stagger
 			state[plr] = {
 				char = char,
 				hum = hum,
+				spot = spot,
 				done = false,
-				deadline = autoJump + LAND_TIMEOUT,
+				jumped = false,
+				deadline = jumpBy, -- (until they jump: the AFK limit)
 				walk = hum.WalkSpeed,
 				jumpPower = hum.JumpPower,
 				jumpHeight = hum.JumpHeight,
+				autoRotate = hum.AutoRotate,
 			}
 			plr:SetAttribute("InIntro", true) -- (first, so TombGenerator doesn't pull them back into the tomb)
 			plr:SetAttribute("IntroSpot", spot)
-			plr:SetAttribute("IntroAutoJump", autoJump)
+			plr:SetAttribute("IntroJumpedAt", nil)
 			hum.WalkSpeed = 0
 			hum.JumpPower = 0
 			hum.JumpHeight = 0
+			-- (no turning on its own: with the camera-relative rotation the game uses, the
+			-- Humanoid would turn the body to follow the cinematic camera on the player's screen)
+			hum.AutoRotate = false
 			hrp.AssemblyLinearVelocity = Vector3.zero
-			hrp.Anchored = true -- (held still on the server until the jump opens: nobody slips or gets pushed in early)
+			hrp.Anchored = true -- (stands still on the edge until their own jump: nobody slips or gets pushed in)
 			char:PivotTo(CFrame.lookAt(spot, Vector3.new(scene.hole.X, spot.Y, scene.hole.Z)))
 		end
 	end
-	-- let go of everyone just before they're told to jump
-	task.delay(math.max(t0 + JUMP_OPEN - 0.3 - now(), 0), function()
-		for plr, s in pairs(state) do
-			local hrp = s.char and s.char:FindFirstChild("HumanoidRootPart")
-			if hrp and not s.done then
-				hrp.Anchored = false
-			end
-		end
-	end)
+	current = state
 
 	ReplicatedStorage:SetAttribute("IntroHole", scene.hole)
 	ReplicatedStorage:SetAttribute("IntroCeiling", scene.ceilingTop)
 	ReplicatedStorage:SetAttribute("IntroT0", t0)
-	ReplicatedStorage:SetAttribute("IntroJumpOpen", t0 + JUMP_OPEN)
+	ReplicatedStorage:SetAttribute("IntroJumpOpen", jumpOpenAt)
+	ReplicatedStorage:SetAttribute("IntroJumpBy", jumpBy)
+	ReplicatedStorage:SetAttribute("IntroJumpUp", JUMP_UP)
+	ReplicatedStorage:SetAttribute("IntroJumpTime", JUMP_TIME)
+	ReplicatedStorage:SetAttribute("IntroFallSpeed", FALL_SPEED)
 	ReplicatedStorage:SetAttribute("IntroState", "Playing") -- (last: screens start on this)
 
 	-- watch everyone until they have all landed (or left, or died, or run out of time)
-	local hardStop = t0 + MAX_INTRO_TIME
+	local hardStop = jumpBy + LAND_TIMEOUT + 5 -- (a last safety net: nothing can keep the game from starting)
 	local landLine = scene.ceilingBottom - 1.5
 	while true do
 		local pending = 0
@@ -521,15 +704,17 @@ local function playIntro(list)
 				if not char or char ~= s.char then
 					s.done = true
 					dprint(plr.Name, "left or died during the cutscene")
-				elseif hrp.Position.Y < landLine and tNow >= t0 + JUMP_OPEN - 0.5 then
+				elseif s.jumped and hrp.Position.Y < landLine then
 					s.done = true
 					dprint(plr.Name, "landed")
 				elseif tNow > s.deadline or tNow > hardStop then
 					s.done = true
-					dprint(plr.Name, "didn't make it down in time: putting them in Room 1")
-					hrp.Anchored = false
-					hrp.AssemblyLinearVelocity = Vector3.zero
-					char:PivotTo(CFrame.lookAt(scene.land, scene.land + scene.face))
+					if s.jumped then
+						dprint(plr.Name, "jumped but didn't get down in time: putting them in Room 1")
+					else
+						dprint(plr.Name, "never pressed jump: moving them to Room 1")
+					end
+					putDown(plr, s)
 				else
 					pending += 1
 				end
@@ -550,35 +735,33 @@ local function playIntro(list)
 			table.insert(landed, { plr = plr, hum = hum, hrp = hrp, s = s })
 		end
 	end
+	table.sort(landed, function(a, b)
+		return a.plr.UserId < b.plr.UserId
+	end)
 	local right = scene.face:Cross(Vector3.yAxis)
 	for i, e in ipairs(landed) do
 		local k = i - (#landed + 1) / 2
 		local spot = scene.land + right * k * 3.2 + scene.face * (i % 2 == 0 and 1.5 or 0)
-		e.hrp.Anchored = false
+		releaseBody(e.plr, e.s, true)
 		e.hrp.AssemblyLinearVelocity = Vector3.zero
+		e.hrp.AssemblyAngularVelocity = Vector3.zero
 		e.plr.Character:PivotTo(CFrame.lookAt(spot, spot + scene.face))
-		e.hum.WalkSpeed = e.s.walk
-		e.hum.JumpPower = e.s.jumpPower
-		e.hum.JumpHeight = e.s.jumpHeight
-		e.hum.PlatformStand = false
 	end
 	task.wait(REVEAL_DELAY)
-	for plr, s in pairs(state) do
-		-- (also gives back the legs of anyone who was put down by the timeout but is still here)
-		local _, hum = aliveCharacter(plr)
-		if hum and hum.WalkSpeed == 0 then
-			hum.WalkSpeed = s.walk
-			hum.JumpPower = s.jumpPower
-			hum.JumpHeight = s.jumpHeight
-		end
+	for plr in pairs(state) do
 		clearPlayer(plr)
 	end
+	current = nil
+	jumpOpenAt = math.huge
 	ReplicatedStorage:SetAttribute("IntroState", "Done")
 	dprint("cutscene finished:", #landed, "player(s) in Room 1")
 	return true
 end
 
-Players.PlayerRemoving:Connect(clearPlayer)
+Players.PlayerRemoving:Connect(function(plr)
+	lastRequest[plr] = nil
+	clearPlayer(plr)
+end)
 
 -- BruteAI calls this when the game should start. It returns when the players are
 -- standing in Room 1 (or straight away if there is no cutscene). It never throws.
@@ -589,9 +772,16 @@ playFunction.OnInvoke = function(list)
 	if not ok then
 		warn("[Intro] the cutscene broke, starting the game anyway: " .. tostring(result))
 		-- put everybody back on their feet in Room 1, wherever they ended up
+		local state = current or {}
+		current = nil
+		jumpOpenAt = math.huge
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if plr:GetAttribute("InIntro") then
 				local char, hum, hrp = aliveCharacter(plr)
+				local s = state[plr]
+				if s then
+					pcall(releaseBody, plr, s, true)
+				end
 				if char and hum and hrp then
 					hrp.Anchored = false
 					if scene then
@@ -603,6 +793,7 @@ playFunction.OnInvoke = function(list)
 						hum.JumpPower = game:GetService("StarterPlayer").CharacterJumpPower
 						hum.JumpHeight = game:GetService("StarterPlayer").CharacterJumpHeight
 					end
+					hum.AutoRotate = true
 				end
 				clearPlayer(plr)
 			end

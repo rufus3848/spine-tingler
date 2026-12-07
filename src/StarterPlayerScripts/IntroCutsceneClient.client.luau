@@ -9,12 +9,22 @@
 	  0.0 s  fade in on a wide shot of the dark street, everyone around the hole
 	  4.0 s  the camera circles slowly round the group
 	  7.5 s  a look straight down the hole into the dark
-	 10.5 s  "JUMP" - press SPACE / A / tap the button, or you jump on your own a
-	         moment later (players go one after another). You watch the others go
-	         until it is your turn.
+	 10.5 s  "PRESS SPACE TO JUMP" (A on a controller, a big TAP TO JUMP button on a
+	         phone). You stay standing at the edge until YOU press it; nothing
+	         makes you jump. Everyone jumps when they like and you watch the others.
+	         Your press goes to the server (IntroJump), which checks it and starts
+	         your jump. Only then does your body hop forward into the hole.
 	         The camera follows you over the edge and down the shaft, the screen goes
 	         black just before the bottom, and comes back up in Room 1 when the
 	         server has everyone down. Then your controls come back.
+
+	THE FALL (why it doesn't spin): the server locks your body's facing with an
+	AlignOrientation and moves it with a LinearVelocity, and hands its physics to
+	this computer. Every physics step this script sets that velocity from one smooth
+	path (pathAt: hop, ease into the middle of the hole, fall). The Humanoid doesn't
+	turn the body (AutoRotate off), can't trip (FallingDown/Ragdoll off), and
+	nothing else touches the body's velocity or rotation. Roblox's own jump and fall
+	animations play as normal.
 
 	Every screen counts from the server's clock, so a player with a slow connection
 	just joins in at the right shot instead of holding anyone up. Whatever happens
@@ -43,13 +53,14 @@ local SHOT_ORBIT = 4.0
 local SHOT_DOWN = 7.5
 local JUMP_OPEN = 10.5
 
-local JUMP_UP_SPEED = 44 -- how hard you push off the edge (upwards)
-local JUMP_TIME = 0.55 -- seconds to reach the middle of the hole
-local FALL_SPEED = 70 -- top falling speed down the shaft (studs/second)
+-- (the jump's shape - how high, how fast - comes from IntroCutscene's CONFIG)
+local PATH_CORRECTION = 8 -- how firmly the body is kept on the path (higher = tighter)
+local LANDING_SPEED = 30 -- below Room 1's ceiling the fall slows to this for a soft landing
 local FADE_ABOVE_CEILING = 14 -- the screen goes black this far above Room 1's ceiling
+local REQUEST_RETRY = 2 -- seconds: if the server hasn't started the jump by then, the prompt comes back
 
 local FIELD_OF_VIEW = 70
-local MAX_TIME = 70 -- the screen gives up and hands control back after this long, no matter what
+local MAX_TIME = 100 -- the screen gives up and hands control back after this long, no matter what
 
 -- The street's night air (the tomb's thick dust comes back once the screen is black)
 local STREET_AMBIENT = Color3.fromRGB(16, 18, 24) -- a little moonlight on everything
@@ -200,19 +211,27 @@ local function run()
 		bars[i] = b
 	end
 
+	-- the jump prompt: words on PC and controller, a big button on a phone (it is a
+	-- button everywhere, so clicking it works too)
 	local prompt = Instance.new("TextButton")
 	prompt.AnchorPoint = Vector2.new(0.5, 0.5)
-	prompt.Position = UDim2.fromScale(0.5, 0.78)
-	prompt.Size = UDim2.fromOffset(320, 70)
+	prompt.Position = UDim2.fromScale(0.5, 0.76)
+	prompt.Size = UDim2.fromOffset(420, 70)
+	prompt.BackgroundColor3 = Color3.fromRGB(12, 10, 10)
 	prompt.BackgroundTransparency = 1
 	prompt.Text = ""
 	prompt.Font = Enum.Font.GothamBlack
-	prompt.TextSize = 34
+	prompt.TextSize = 30
 	prompt.TextColor3 = Color3.fromRGB(205, 200, 195)
 	prompt.TextTransparency = 1
 	prompt.AutoButtonColor = false
+	prompt.Active = false
+	prompt.Selectable = false
 	prompt.ZIndex = 6
 	prompt.Parent = gui
+	local promptCorner = Instance.new("UICorner")
+	promptCorner.CornerRadius = UDim.new(0, 18)
+	promptCorner.Parent = prompt
 	local promptStroke = Instance.new("UIStroke")
 	promptStroke.Color = Color3.new(0, 0, 0)
 	promptStroke.Thickness = 2
@@ -221,16 +240,69 @@ local function run()
 	promptStroke.Parent = prompt
 	local hint = Instance.new("TextLabel")
 	hint.AnchorPoint = Vector2.new(0.5, 0)
-	hint.Position = UDim2.new(0.5, 0, 1, 0)
-	hint.Size = UDim2.fromOffset(320, 20)
+	hint.Position = UDim2.new(0.5, 0, 1, 4)
+	hint.Size = UDim2.fromOffset(420, 20)
 	hint.BackgroundTransparency = 1
 	hint.Font = Enum.Font.Gotham
 	hint.TextSize = 15
 	hint.TextColor3 = Color3.fromRGB(150, 145, 140)
 	hint.TextTransparency = 1
-	hint.Text = UserInputService.TouchEnabled and "tap here" or (UserInputService.GamepadEnabled and "press A or SPACE" or "press SPACE")
+	hint.Text = ""
 	hint.ZIndex = 6
 	hint.Parent = prompt
+
+	-- which words to show: follows whatever the player last touched
+	local function inputKind()
+		local last = UserInputService:GetLastInputType()
+		if last == Enum.UserInputType.Touch then
+			return "touch"
+		elseif string.sub(last.Name, 1, 7) == "Gamepad" then
+			return "pad"
+		elseif last == Enum.UserInputType.Keyboard or string.sub(last.Name, 1, 5) == "Mouse" then
+			return "pc"
+		end
+		if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+			return "touch"
+		elseif UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled then
+			return "pad"
+		end
+		return "pc"
+	end
+	local promptBg = 1 -- background see-through-ness when shown (the phone button has one)
+	local function dressPrompt()
+		local kind = inputKind()
+		if kind == "touch" then
+			prompt.Text = "TAP TO JUMP"
+			prompt.Size = UDim2.fromOffset(300, 96)
+			promptBg = 0.35
+			hint.Text = ""
+		elseif kind == "pad" then
+			prompt.Text = "PRESS  A  TO JUMP"
+			prompt.Size = UDim2.fromOffset(420, 70)
+			promptBg = 1
+			hint.Text = "(SPACE on a keyboard)"
+		else
+			prompt.Text = "PRESS SPACE TO JUMP"
+			prompt.Size = UDim2.fromOffset(420, 70)
+			promptBg = 1
+			hint.Text = "(A on a controller)"
+		end
+	end
+	dressPrompt()
+
+	-- a line on the black screen while you wait at the bottom for the others
+	local waitLabel = Instance.new("TextLabel")
+	waitLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	waitLabel.Position = UDim2.fromScale(0.5, 0.86)
+	waitLabel.Size = UDim2.fromOffset(420, 24)
+	waitLabel.BackgroundTransparency = 1
+	waitLabel.Font = Enum.Font.Gotham
+	waitLabel.TextSize = 16
+	waitLabel.TextColor3 = Color3.fromRGB(130, 125, 120)
+	waitLabel.TextTransparency = 1
+	waitLabel.Text = "waiting for the others to jump..."
+	waitLabel.ZIndex = 12
+	waitLabel.Parent = gui
 
 	local title = Instance.new("TextLabel")
 	title.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -290,20 +362,26 @@ local function run()
 			hole = ReplicatedStorage:GetAttribute("IntroHole"),
 			ceiling = ReplicatedStorage:GetAttribute("IntroCeiling"),
 			jumpOpen = ReplicatedStorage:GetAttribute("IntroJumpOpen"),
+			jumpBy = ReplicatedStorage:GetAttribute("IntroJumpBy"),
+			jumpUp = ReplicatedStorage:GetAttribute("IntroJumpUp") or 30,
+			jumpTime = ReplicatedStorage:GetAttribute("IntroJumpTime") or 0.55,
+			fallSpeed = ReplicatedStorage:GetAttribute("IntroFallSpeed") or 70,
 			spot = player:GetAttribute("IntroSpot"),
-			autoJump = player:GetAttribute("IntroAutoJump"),
 		}
+	end
+	local function complete(i)
+		return i.t0 and i.hole and i.ceiling and i.spot and i.jumpOpen and i.jumpBy
 	end
 	local info = read()
 	local started = os.clock()
-	while not (info.t0 and info.hole and info.ceiling and info.spot and info.autoJump) do
+	while not complete(info) do
 		if os.clock() - started > 10 or not player:GetAttribute("InIntro") then
 			break
 		end
 		task.wait(0.05)
 		info = read()
 	end
-	local ok = info.t0 and info.hole and info.ceiling and info.spot and info.autoJump
+	local ok = complete(info)
 	local hole = ok and info.hole or Vector3.zero
 	local spot = ok and info.spot or Vector3.zero
 	local lookAt = hole + Vector3.new(0, 2, 0)
@@ -311,15 +389,29 @@ local function run()
 	outward = outward.Magnitude > 0.1 and outward.Unit or Vector3.new(0, 0, 1)
 
 	local jumped = false
-	local jumpAt = nil
+	local jumpAt = nil -- os.clock() of the jump's start (the server's moment, not when we heard)
+	local jumpedAt = nil -- the same moment on the server's clock
+	local requested = false
+	local requestedAt = 0
+	local landing = false
+	local gaveUp = false -- (never pressed jump: the server moves us down behind a black screen)
 	local fadingOut = false
 	local finished = false
 	local camPos, camLook = nil, nil
 	local shake = 0
+	local savedStates = nil
+	local pathConn, jumpedConn = nil, nil
 
 	local function character()
 		local char = player.Character
 		return char, char and char:FindFirstChildOfClass("Humanoid"), char and char:FindFirstChild("HumanoidRootPart")
+	end
+	-- Keep the body facing the hole while you stand there: with camera-relative rotation
+	-- (UserGameSettings.RotationType) the Humanoid turns your body to follow the camera,
+	-- so as the cinematic camera circled, your body turned with it on your own screen.
+	local _, startHum = character()
+	if startHum then
+		startHum.AutoRotate = false
 	end
 
 	local function startSounds()
@@ -329,8 +421,39 @@ local function run()
 		end
 	end
 
-	local function doJump()
-		if jumped or not ok then
+	local function hidePrompt()
+		prompt.Active = false
+		tween(prompt, 0.2, { TextTransparency = 1, BackgroundTransparency = 1 })
+		tween(hint, 0.2, { TextTransparency = 1 })
+		tween(promptStroke, 0.2, { Transparency = 1 })
+	end
+
+	-- The jump's path, the same one the server started: from the edge, a small hop
+	-- that eases into the middle of the hole, then straight down at a steady speed.
+	-- Returns where the body should be t seconds into the jump, and how fast it moves.
+	local g = workspace.Gravity
+	local function pathAt(t)
+		local T = info.jumpTime
+		local flat = Vector3.new(hole.X - spot.X, 0, hole.Z - spot.Z)
+		local u = math.clamp(t / T, 0, 1)
+		local pos = spot + flat * (1 - (1 - u) * (1 - u))
+		local vel = u < 1 and flat * (2 * (1 - u) / T) or Vector3.zero
+		local up, fall = info.jumpUp, info.fallSpeed
+		local tc = (up + fall) / g -- when the fall reaches top speed
+		local y, vy
+		if t < tc then
+			y = spot.Y + up * t - 0.5 * g * t * t
+			vy = up - g * t
+		else
+			y = spot.Y + up * tc - 0.5 * g * tc * tc - fall * (t - tc)
+			vy = -fall
+		end
+		return Vector3.new(pos.X, y, pos.Z), Vector3.new(vel.X, vy, vel.Z)
+	end
+
+	-- the server said yes: our body is ours to move, start the jump
+	local function beginJump(serverJumpTime)
+		if jumped or finished or not ok then
 			return
 		end
 		local _, hum, hrp = character()
@@ -338,14 +461,53 @@ local function run()
 			return
 		end
 		jumped = true
-		jumpAt = os.clock()
-		tween(prompt, 0.2, { TextTransparency = 1 })
-		tween(hint, 0.2, { TextTransparency = 1 })
-		tween(promptStroke, 0.2, { Transparency = 1 })
-		prompt.Active = false
+		jumpedAt = serverJumpTime
+		jumpAt = os.clock() - math.max(serverNow() - serverJumpTime, 0)
+		hidePrompt()
+		-- the Humanoid must not turn the body or trip over: only the path moves it
+		hum.AutoRotate = false -- (off since the start; this makes sure)
+		savedStates = {}
+		for _, st in ipairs({ Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll }) do
+			savedStates[st] = hum:GetStateEnabled(st)
+			hum:SetStateEnabled(st, false)
+		end
+		-- (only the animation: the Humanoid's own jump has no power here, JumpPower is 0)
 		hum:ChangeState(Enum.HumanoidStateType.Jumping)
-		local flat = Vector3.new(hole.X - hrp.Position.X, 0, hole.Z - hrp.Position.Z)
-		hrp.AssemblyLinearVelocity = flat / JUMP_TIME + Vector3.new(0, JUMP_UP_SPEED, 0)
+
+		-- every physics step, keep the body on the path (before the physics runs, so
+		-- nothing fights it; a correction pulls it back if it drifts or lags)
+		pathConn = RunService.Stepped:Connect(function()
+			local _, h, root = character()
+			if not (h and root) or h.Health <= 0 then
+				return
+			end
+			local drive = root:FindFirstChild("IntroDrive")
+			if not drive then
+				return -- (not arrived yet, or the server has let go)
+			end
+			if landing then
+				if h.FloorMaterial ~= Enum.Material.Air then
+					drive.Enabled = false -- on the floor: stand on it normally
+				end
+				return
+			end
+			if root.Position.Y < info.ceiling - 2 then
+				-- through Room 1's ceiling: slow down and let the floor catch you (a limited
+				-- push, so it can never force the body through the floor)
+				landing = true
+				drive.MaxForce = root.AssemblyMass * g * 3
+				drive.VectorVelocity = Vector3.new(0, -LANDING_SPEED, 0)
+				return
+			end
+			local want, vel = pathAt(serverNow() - jumpedAt)
+			local fix = (want - root.Position) * PATH_CORRECTION
+			if fix.Magnitude > 25 then
+				fix = fix.Unit * 25
+			end
+			drive.VectorVelocity = vel + fix
+			root.AssemblyAngularVelocity = Vector3.zero
+		end)
+
 		fallSound.TimePosition = 0
 		fallSound.Volume = 0
 		fallSound:Play()
@@ -354,18 +516,47 @@ local function run()
 		SoundService.AmbientReverb = Enum.ReverbType.SewerPipe
 	end
 
+	-- you pressed jump: ask the server (it checks everything and starts the jump)
+	local jumpRemote = ReplicatedStorage:FindFirstChild("IntroJump")
+	local function requestJump()
+		if not ok or jumped or requested or gaveUp or finished then
+			return
+		end
+		if serverNow() < info.jumpOpen then
+			return
+		end
+		requested = true
+		requestedAt = os.clock()
+		hidePrompt()
+		if jumpRemote then
+			jumpRemote:FireServer()
+		end
+	end
+
+	jumpedConn = player:GetAttributeChangedSignal("IntroJumpedAt"):Connect(function()
+		local at = player:GetAttribute("IntroJumpedAt")
+		if typeof(at) == "number" then
+			beginJump(at)
+		end
+	end)
+
 	local inputConn = UserInputService.InputBegan:Connect(function(input)
+		if UserInputService:GetFocusedTextBox() then
+			return -- (typing in the chat)
+		end
 		if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.ButtonA then
-			if ok and serverNow() >= info.jumpOpen then
-				doJump()
+			requestJump()
+		end
+	end)
+	local typeConn = UserInputService.LastInputTypeChanged:Connect(function()
+		if not requested and not jumped then
+			dressPrompt()
+			if prompt.Active then
+				prompt.BackgroundTransparency = promptBg
 			end
 		end
 	end)
-	prompt.MouseButton1Click:Connect(function()
-		if ok and serverNow() >= info.jumpOpen then
-			doJump()
-		end
-	end)
+	prompt.Activated:Connect(requestJump)
 
 	--// one frame of the camera
 	local promptShown = false
@@ -414,14 +605,33 @@ local function run()
 			pos = myPos + outward * 7.5 + Vector3.new(0, 4.2, 0) + outward:Cross(Vector3.yAxis) * 2.2
 			look = lookAt - Vector3.new(0, 3, 0)
 			fov = 64
-			if not promptShown then
+			local showIt = not requested and not gaveUp
+			if requested and os.clock() - requestedAt > REQUEST_RETRY then
+				requested = false -- (the server didn't take it, e.g. pressed a moment too early: ask again)
+				showIt = true
+				promptShown = false
+			end
+			if showIt and not promptShown then
 				promptShown = true
-				prompt.Text = "JUMP"
+				dressPrompt()
 				prompt.Active = true
-				tween(prompt, 0.4, { TextTransparency = 0 })
+				tween(prompt, 0.4, { TextTransparency = 0, BackgroundTransparency = promptBg })
 				tween(hint, 0.4, { TextTransparency = 0.2 })
 				tween(promptStroke, 0.4, { Transparency = 0 })
 				tween(holeSound, 1, { Volume = holeVol * 0.8 })
+			end
+			if showIt and promptShown and t > JUMP_OPEN + 0.5 then
+				-- a slow pulse so it is hard to miss
+				prompt.TextTransparency = 0.25 - 0.25 * math.cos(os.clock() * 3)
+			end
+			-- never pressed it (gone AFK): black screen, the server moves you down without a jump
+			if not gaveUp and serverNow() >= info.jumpBy then
+				gaveUp = true
+				hidePrompt()
+				tween(black, 0.6, { BackgroundTransparency = 0 }).Completed:Connect(tombAir)
+				for _, s in ipairs({ rain, drone, holeSound }) do
+					tween(s, 0.6, { Volume = 0 })
+				end
 			end
 		end
 
@@ -444,17 +654,16 @@ local function run()
 		cam.FieldOfView = cam.FieldOfView + (fov - cam.FieldOfView) * (1 - math.exp(-4 * dt))
 		dof.FocusDistance = math.max((camPos - (jumped and myPos or lookAt)).Magnitude, 4)
 
-		-- your body during the fall: steer it into the middle of the hole, then keep the fall slow enough to see
+		-- (the body itself is moved by the physics step in beginJump, not here)
 		if jumped and hrp and hum and hum.Health > 0 then
-			local v = hrp.AssemblyLinearVelocity
-			local since = os.clock() - jumpAt
-			if since > JUMP_TIME then
-				local pull = Vector3.new(hole.X - myPos.X, 0, hole.Z - myPos.Z) * 4
-				hrp.AssemblyLinearVelocity = Vector3.new(pull.X, math.max(v.Y, -FALL_SPEED), pull.Z)
-			end
 			if not fadingOut and myPos.Y < info.ceiling + FADE_ABOVE_CEILING then
 				fadingOut = true
-				tween(black, 0.35, { BackgroundTransparency = 0 }).Completed:Connect(tombAir)
+				tween(black, 0.35, { BackgroundTransparency = 0 }).Completed:Connect(function()
+					tombAir()
+					if not finished then
+						tween(waitLabel, 1, { TextTransparency = 0.2 })
+					end
+				end)
 				tween(fallSound, 0.6, { Volume = 0 })
 				for _, s in ipairs({ rain, drone, holeSound }) do
 					tween(s, 0.6, { Volume = 0 })
@@ -471,12 +680,26 @@ local function run()
 		finished = true
 		tombAir()
 		inputConn:Disconnect()
+		typeConn:Disconnect()
+		jumpedConn:Disconnect()
+		if pathConn then
+			pathConn:Disconnect()
+			pathConn = nil
+		end
 		pcall(function()
 			RunService:UnbindFromRenderStep("SpinetinglerIntro")
 		end)
 		SoundService.AmbientReverb = oldReverb
 
 		local char, hum = character()
+		-- the Humanoid back to normal (the server also gives back turning and legs)
+		if hum then
+			hum.AutoRotate = true
+			for st, was in pairs(savedStates or {}) do
+				hum:SetStateEnabled(st, was)
+			end
+		end
+		tween(waitLabel, 0.4, { TextTransparency = 1 })
 		if handBack and hum and hum.Health > 0 then
 			-- the real game: normal third-person camera on your body, controls back
 			cam.CameraType = Enum.CameraType.Custom
@@ -550,10 +773,6 @@ local function run()
 				end
 			end
 			shotAt(math.max(t, 0), math.min(dt, 0.1))
-			-- your turn (or a bit past it, if this screen arrived late)
-			if not jumped and serverNow() >= info.autoJump then
-				doJump()
-			end
 		end)
 		if not good then
 			warn("[IntroClient] camera error: " .. tostring(err))
@@ -599,6 +818,9 @@ local function onFlag()
 				if hum then
 					cam.CameraType = Enum.CameraType.Custom
 					cam.CameraSubject = hum
+					hum.AutoRotate = true
+					hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
+					hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, true)
 				end
 				local controls = getControls()
 				if controls then
