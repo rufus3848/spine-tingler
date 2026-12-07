@@ -73,6 +73,20 @@ local function tween(obj, time, props, style, dir)
 	return t
 end
 
+-- A revive respawns the body (SpinetinglerRevive sets ReviveAt first, then LoadCharacter), and
+-- this script is copied in again on every spawn. A revived player is mid-run: no menu, or it
+-- would take the camera and cover the screen, so they couldn't see themselves.
+if typeof(player:GetAttribute("ReviveAt")) == "Vector3" then
+	camera.CameraType = Enum.CameraType.Custom
+	pcall(function()
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true)
+		-- the custom HUD replaces these two
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
+	end)
+	return
+end
+
 --// Scene setup: freeze controls, hide core UI, blur, scriptable camera
 pcall(function()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, false)

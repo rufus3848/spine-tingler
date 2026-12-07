@@ -85,6 +85,21 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   PathfindingModifier (added by BruteAI, CultistAI and DemonAI).
 - Revive markers: SpinetinglerRevive tags them `ReviveMarker`; SpinetinglerReviveMarker draws them.
 
+## Death, revive and the round start
+- Death is server-side: on `Died` SpinetinglerRevive takes the body's network ownership. A revive sets
+  the player's `ReviveAt` attribute, then `LoadCharacter()` (fresh body for everyone, old one destroyed),
+  health = REVIVE_HEALTH x MaxHealth. Never disable the humanoid's Dead state on a client: an old
+  `SpinetinglerDowned` client did that (dead on the server, walking on its own screen). It now sits
+  disabled in `ServerStorage.RemovedScripts`; don't put it back.
+- `StarterCharacterScripts.Health` (Studio only) is a custom regen that never heals at 0 HP. Keep it.
+- LocalScripts directly in StarterGui re-run on every spawn: the menu returns early when `ReviveAt` is set.
+- BruteAI sets `ReplicatedStorage.RoundStartedAt` (server time) when the game starts running;
+  `SpinetinglerRoundWarning` shows "RUN. DON'T LET IT CATCH YOU." once per value of it.
+- The first Brute waits FIRST_SPAWN_DELAY (60 s) after that, then spawns FIRST_SPAWN_ROOMS_BEHIND (5)
+  rooms behind the rearmost player (falls back to the furthest-back room it can).
+- Studio solo tests: when everyone is dead the round ends after 8 s, so test revives with 2+ players
+  (Test tab > Clients and Servers).
+
 ## Stone Maze (room 200) and the Wall Crawler
 - `ReplicatedStorage.Biomes` sets the maze room (MAZE_FROM/MAZE_TO, both 200) and which monsters each
   biome allows. Every monster script asks `Biomes.allows("<Name>", room)` (BruteAI, CultistAI, FrightAI;

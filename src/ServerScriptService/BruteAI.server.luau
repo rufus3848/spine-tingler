@@ -10,8 +10,10 @@
 	THE BRUTE:
 	- Huge, starved, completely black, with a hinged jaw full of teeth,
 	  glowing white eyes, trailing tendrils and claws that reach the floor.
-	- It appears out of sight behind you, stands still for the GRACE PERIOD
-	  (12 seconds for the first one of the game, 4 after that), then hunts the nearest player.
+	- The first one waits FIRST_SPAWN_DELAY seconds (60) after the game starts, then appears
+	  FIRST_SPAWN_ROOMS_BEHIND rooms (5) behind the rearmost player and hunts its way up to you.
+	- After that it appears out of sight behind you, stands still for the GRACE PERIOD
+	  (4 seconds), then hunts the nearest player.
 	- It re-appears every 2-3 rooms (random). See the config below.
 	- Sometimes it waits for you in the NEXT room, behind the planks.
 	- It tears planks off one at a time (1 per second) to reach you,
@@ -47,7 +49,7 @@ local CHASE_SPEED = 26
 -- TESTING HELPER: the brute stands still for this long after appearing.
 -- Set GRACE_PERIOD_ENABLED = false for the real game (it chases instantly).
 local GRACE_PERIOD_ENABLED = true
-local FIRST_GRACE_PERIOD = 12 -- seconds, the first brute of the game only
+local FIRST_GRACE_PERIOD = 2 -- seconds, the first brute of the game only (it starts rooms away anyway)
 local GRACE_PERIOD = 4 -- seconds, every brute after that
 -- While a Singing Cultist is hunting (CultistAI), the brute is slower and waits longer:
 local CULTIST_CHASE_SPEED = 18
@@ -60,7 +62,14 @@ local STARE_ENABLED = true
 local STARE_TIME = 3 -- seconds
 
 -- When it appears
-local FIRST_SPAWN_ROOM = 1 -- first appearance when you reach this room (1 = right as the game starts; use 2-3 for the real game)
+-- The first one: nothing hunts you for FIRST_SPAWN_DELAY seconds after the game starts (the
+-- intro has finished and everyone is in Room 1). Then it appears FIRST_SPAWN_ROOMS_BEHIND rooms
+-- behind the player furthest back (so behind everyone), and hunts its way up to you.
+-- If there aren't that many rooms behind yet, it uses the furthest-back room it can, never
+-- closer than MIN_SPAWN_DISTANCE to anyone.
+local FIRST_SPAWN_DELAY = 60 -- seconds
+local FIRST_SPAWN_ROOMS_BEHIND = 5
+local FIRST_SPAWN_ROOM = 1 -- (the later ones count rooms from where the first appeared)
 local SPAWN_EVERY_MIN = 1 -- after that it appears again every 2-3 rooms (random)
 local SPAWN_EVERY_MAX = 8
 local REPLACE_EXISTING = false -- if one is still alive when the next is due, it is replaced by a fresh one behind you
@@ -469,6 +478,7 @@ end
 --// PLAYERS: WHO COUNTS AS "IN THE GAME" ------------------------
 local ready = {} -- players who pressed Play (or started walking)
 local gameRunning = false
+local gameStartedAt = nil -- os.clock() when the game started running (the first brute's timer)
 
 -- The game starts once every player in the server has pressed Play (the menu only
 -- lets them after their loading screen, so pressed Play = loaded in).
@@ -505,7 +515,10 @@ local function startGame()
 			end
 		end
 		gameRunning = true
+		gameStartedAt = os.clock() -- (the first brute's timer starts now)
 		ReplicatedStorage:SetAttribute("GameRunning", true)
+		-- (StarterPlayerScripts > SpinetinglerRoundWarning shows "RUN. DON'T LET IT CATCH YOU." once per round)
+		ReplicatedStorage:SetAttribute("RoundStartedAt", workspace:GetServerTimeNow())
 		dprint("the game is running")
 	end)
 end
@@ -615,6 +628,21 @@ local function furthestActiveRoom(rooms)
 		end
 	end
 	return furthest
+end
+
+-- the room of the player furthest BACK (nil if nobody is in a room it can go in)
+local function rearmostActiveRoom(rooms)
+	local rear
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local _, _, hrp = activeCharacter(plr)
+		if hrp then
+			local idx = roomIndexAt(rooms, hrp.Position)
+			if idx and (not rear or idx < rear) then
+				rear = idx
+			end
+		end
+	end
+	return rear
 end
 
 --// BRUTE STATE -----------------------------------------------
@@ -785,7 +813,9 @@ end
 
 -- Picks a spot in the current room or any room behind the furthest player,
 -- at least MIN_SPAWN_DISTANCE from everyone, preferring spots nobody can see.
-local function pickSpawnSpot(rooms, furthest)
+-- With behindIdx (the first brute): a room behind `rear` (the rearmost player's room),
+-- as close to room behindIdx as there is.
+local function pickSpawnSpot(rooms, furthest, behindIdx, rear)
 	local positions, ignore = {}, {}
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local char, _, hrp = activeCharacter(plr)
@@ -831,7 +861,9 @@ local function pickSpawnSpot(rooms, furthest)
 		local out = {}
 		for _, r in ipairs(rooms) do
 			local roomOk
-			if wantAhead then
+			if behindIdx then
+				roomOk = r.idx < rear or (wantAhead and r.idx <= rear) -- (wantAhead here: nothing behind yet)
+			elseif wantAhead then
 				roomOk = r.idx == furthest + 1
 			else
 				roomOk = r.idx <= furthest
@@ -856,6 +888,27 @@ local function pickSpawnSpot(rooms, furthest)
 			end
 		end
 		return out
+	end
+
+	if behindIdx then
+		local candidates = collect(false)
+		if #candidates == 0 then
+			candidates = collect(true) -- not enough rooms behind everyone yet: the rearmost one
+		end
+		if #candidates == 0 then
+			return nil
+		end
+		table.sort(candidates, function(a, b)
+			local da, db = math.abs(a.room - behindIdx), math.abs(b.room - behindIdx)
+			if da ~= db then
+				return da < db -- as near the wanted room as possible
+			end
+			if a.seen ~= b.seen then
+				return not a.seen -- then out of sight
+			end
+			return a.dist > b.dist -- then as far from everyone as possible
+		end)
+		return candidates[1].spot, candidates[1].room
 	end
 
 	local ahead = CAN_SPAWN_AHEAD and rng:NextNumber() < SPAWN_AHEAD_CHANCE
@@ -1379,8 +1432,27 @@ task.spawn(function()
 				end
 			end
 
+			-- The first brute: only once FIRST_SPAWN_DELAY has passed since the game started
+			if not firstSpawned and furthest > 0 then
+				local started = gameStartedAt or (not WAIT_FOR_PLAYER_START and startTime) or nil
+				if started and now >= started + FIRST_SPAWN_DELAY and now >= nextSpawnCheck then
+					nextSpawnCheck = now + 1
+					local rear = rearmostActiveRoom(rooms) or furthest
+					local want = math.max(1, rear - FIRST_SPAWN_ROOMS_BEHIND)
+					local spot, roomIdx = pickSpawnSpot(rooms, furthest, want, rear)
+					if spot then
+						dprint(("the first brute: rearmost player is in room %d, it appears in room %d"):format(rear, roomIdx))
+						spawnBrute(spot, roomIdx)
+						nextSpawnRoom = furthest + rollInterval()
+						respawnAt = nil
+						dprint("next one is due in room", nextSpawnRoom)
+					elseif now - lastWaitMessage > 5 then
+						lastWaitMessage = now
+						dprint("the first brute is due but found no spot behind everyone yet")
+					end
+				end
 			-- Decide whether a brute should appear
-			if furthest > 0 and now >= nextSpawnCheck then
+			elseif furthest > 0 and now >= nextSpawnCheck then
 				local due = furthest >= nextSpawnRoom
 				local respawnDue = M == nil and respawnAt ~= nil and now >= respawnAt
 

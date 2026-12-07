@@ -6,12 +6,15 @@
 	SpinetinglerGlitch, and paste this whole file in (replace the old one).
 
 	WHAT IT DOES:
-	Like an old analogue TV losing its signal. As the brute gets closer:
-	- grainy black-and-white snow fades in and gets thicker,
-	- scanlines and a dark vignette creep in,
-	- a bright rolling bar drifts down the screen,
-	- the picture tears (bright lines, red / cyan fringes, jumping rows),
-	- right next to it the signal drops out in bursts of solid static.
+	Like an old analogue TV losing its signal: a WARNING that the brute is near, not a wall
+	in front of your eyes. As the brute gets closer:
+	- faint black-and-white snow fades in, mostly round the edges of the screen (the middle
+	  stays clear so you can still see corridors, doors and the brute itself),
+	- faint scanlines and a soft dark vignette creep in,
+	- a faint rolling bar drifts down the screen,
+	- now and then a thin line tears across the picture.
+	It builds up slowly as it comes closer and dies away slowly as it leaves.
+	STATIC_STRENGTH scales all of it at once (0.5 = half, 2 = double).
 	- a static hiss gets louder (upload tv_static.wav and put its id in
 	  STATIC_SOUND_ID; leave "" for no hiss).
 ]]
@@ -25,10 +28,17 @@ local ContentProvider = game:GetService("ContentProvider")
 local player = Players.LocalPlayer
 
 --// CONFIG ------------------------------------------------------
-local START_DISTANCE = 85 -- studs: the first faint snow appears here
-local FULL_DISTANCE = 10 -- studs: as bad as it gets
-local MAX_STATIC = 0.32 -- how opaque the snow gets at full strength (0-1)
-local DROPOUTS = true -- bursts of solid static / black when it is right on top of you
+local STATIC_STRENGTH = 1 -- overall strength of the whole effect (0 = off, 1 = normal, 2 = double)
+local START_DISTANCE = 70 -- studs: the first faint snow appears here
+local FULL_DISTANCE = 8 -- studs: as strong as it gets
+local MAX_STATIC = 0.14 -- how opaque the snow gets at full strength (0-1; it was 0.32)
+local CLEAR_CENTRE = 0.3 -- how much snow there is in the middle of the screen compared to the edges (0 = none)
+local VIGNETTE = 0.3 -- how dark the edges get at full strength (0-1)
+local SCANLINES_DARK = 0.1 -- how dark the scanlines get at full strength (0-1)
+local MAX_TEARS = 3 -- most tear lines across the picture at once
+local RISE_SPEED = 1.2 -- how fast it builds up as the brute comes closer (higher = faster)
+local FALL_SPEED = 0.8 -- how fast it fades as the brute moves away
+local DROPOUTS = false -- bursts of solid static / black when it is right on top of you (off: too much)
 local ROWS = 80 -- grain rows (lower = cheaper, coarser)
 local COLUMNS = 4 -- grain strips per row
 local UPDATE_RATE = 24 -- times per second the snow changes (old TVs ~ 25-30)
@@ -114,7 +124,10 @@ local cells = {}
 for r = 0, ROWS - 1 do
 	for c = 0, COLUMNS - 1 do
 		local f = frame(snow, Color3.new(1, 1, 1), 1)
-		f.BackgroundTransparency = 0
+		-- less snow towards the middle of the screen
+		local cx, cy = (c + 0.5) / COLUMNS, (r + 0.5) / ROWS
+		local edgeness = math.max(math.abs(cx - 0.5), math.abs(cy - 0.5)) * 2
+		f.BackgroundTransparency = 1 - (CLEAR_CENTRE + (1 - CLEAR_CENTRE) * edgeness ^ 1.5)
 		f.Position = UDim2.fromScale(c / COLUMNS, r / ROWS)
 		f.Size = UDim2.fromScale(1 / COLUMNS + 0.002, 1 / ROWS + 0.002)
 		local g = Instance.new("UIGradient")
@@ -255,10 +268,11 @@ RunService.RenderStepped:Connect(function(dt)
 	local target = 0
 	if d and d < START_DISTANCE then
 		target = math.clamp((START_DISTANCE - d) / (START_DISTANCE - FULL_DISTANCE), 0, 1)
-		target = target ^ 1.4
+		target = target ^ 1.6
 	end
-	intensity += (target - intensity) * math.min(1, dt * 3)
-	local k = intensity
+	-- (eases toward the target: never a sudden jump in either direction)
+	intensity += (target - intensity) * math.min(1, dt * (target > intensity and RISE_SPEED or FALL_SPEED))
+	local k = math.min(1, intensity * STATIC_STRENGTH)
 
 	if hiss then
 		if hissOk and k > 0.02 then
@@ -309,25 +323,25 @@ RunService.RenderStepped:Connect(function(dt)
 	-- scanlines and vignette only update when the strength changes noticeably
 	if math.abs(k - lastScan) > 0.02 then
 		lastScan = k
-		local st = 1 - 0.25 * k
+		local st = 1 - SCANLINES_DARK * k
 		for _, l in ipairs(scanLines) do
 			l.BackgroundTransparency = st
 		end
 		for _, v in ipairs(vignette) do
-			v.BackgroundTransparency = 1 - 0.6 * k
+			v.BackgroundTransparency = 1 - VIGNETTE * k
 		end
 	end
 
 	-- rolling bar drifts down the screen
 	barY = (barY + dt * (0.08 + 0.25 * k)) % 1.3
 	bar.Position = UDim2.fromScale(0, barY - 0.15)
-	bar.BackgroundTransparency = 1 - 0.1 * k
+	bar.BackgroundTransparency = 1 - 0.05 * k
 
 	-- tearing
 	tearLeft -= dt
 	if tearLeft <= 0 then
 		tearLeft = rng:NextNumber(0.03, 0.09)
-		local active = rng:NextNumber() < (0.15 + 0.8 * k) and math.floor(1 + k * #tears) or 0
+		local active = rng:NextNumber() < (0.08 + 0.4 * k) and math.min(MAX_TEARS, math.floor(1 + k * MAX_TEARS)) or 0
 		for i, t in ipairs(tears) do
 			if i <= active then
 				local h = rng:NextNumber(0.002, 0.006 + 0.03 * k)
@@ -335,13 +349,13 @@ RunService.RenderStepped:Connect(function(dt)
 				t.Position = UDim2.fromScale(rng:NextNumber() < 0.5 and 0 or rng:NextNumber(0, 1 - w), rng:NextNumber(0, 1))
 				t.Size = UDim2.fromScale(w, h)
 				t.BackgroundColor3 = TEAR_COLORS[rng:NextInteger(1, #TEAR_COLORS)]
-				t.BackgroundTransparency = rng:NextNumber(0.55, 0.9)
+				t.BackgroundTransparency = rng:NextNumber(0.75, 0.95)
 				t.Visible = true
 			else
 				t.Visible = false
 			end
 		end
 		-- the whole picture of snow jumps sideways now and then (horizontal hold slipping)
-		snow.Position = UDim2.fromScale(rng:NextNumber() < 0.2 * k and rng:NextNumber(-0.02, 0.02) or 0, 0)
+		snow.Position = UDim2.fromScale(rng:NextNumber() < 0.1 * k and rng:NextNumber(-0.01, 0.01) or 0, 0)
 	end
 end)
