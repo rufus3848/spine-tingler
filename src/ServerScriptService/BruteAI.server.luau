@@ -31,6 +31,7 @@ local Players = game:GetService("Players")
 local PathfindingService = game:GetService("PathfindingService")
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local RunService = game:GetService("RunService")
 local Debris = game:GetService("Debris")
 local PhysicsService = game:GetService("PhysicsService")
@@ -556,6 +557,10 @@ local function activeCharacter(plr)
 	if WAIT_FOR_PLAYER_START and not (gameRunning and ready[plr]) then
 		return nil
 	end
+	-- players in the Stone Maze are out of its reach (only the Wall Crawler hunts there)
+	if not Biomes.allows("Brute", plr:GetAttribute("TombRoom")) then
+		return nil
+	end
 	local char = plr.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -575,7 +580,8 @@ local function getRooms()
 	for _, room in ipairs(folder:GetChildren()) do
 		local idx = tonumber(string.match(room.Name, "^Room_(%d+)$"))
 		local floor = room:FindFirstChild("Floor")
-		if idx and floor and floor:IsA("BasePart") then
+		-- (the Stone Maze is left out: it never appears, walks or hunts in there)
+		if idx and floor and floor:IsA("BasePart") and Biomes.allows("Brute", idx) then
 			table.insert(list, {
 				idx = idx,
 				-- the floor is 2 studs thick and centred 1 below the walking surface
@@ -1338,7 +1344,19 @@ task.spawn(function()
 					local _, _, nearestDist = nearestPlayer(M)
 					local fell = M.root.Position.Y < M.spawnY - 40
 					local tooFar = nearestDist ~= math.huge and nearestDist > MAX_DISTANCE
-					if fell or tooFar then
+					-- it may never set foot in the Stone Maze, and leaves if everyone it could chase went in
+					local mazeRoom = Biomes.mazeRoomAt(M.root.Position)
+					local nobody = false
+					if nearestDist == math.huge then
+						for _, plr in ipairs(Players:GetPlayers()) do
+							nobody = nobody or Biomes.playerInMaze(plr)
+						end
+					end
+					if mazeRoom or nobody then
+						dprint(mazeRoom and "it wandered into the Stone Maze, removing it" or "nobody left it can reach, removing it")
+						removeBrute()
+						respawnAt = now + RESPAWN_DELAY
+					elseif fell or tooFar then
 						dprint("it got lost, removing it. A new one will appear soon")
 						removeBrute()
 						respawnAt = now + RESPAWN_DELAY
@@ -1386,7 +1404,7 @@ task.spawn(function()
 						dprint("wants to appear but found no spot at least", MIN_SPAWN_DISTANCE, "studs away yet")
 					end
 				end
-			elseif furthest == 0 and WAIT_FOR_PLAYER_START and now - lastWaitMessage > 10 and now - startTime > 10 then
+			elseif furthest == 0 and WAIT_FOR_PLAYER_START and not gameRunning and now - lastWaitMessage > 10 and now - startTime > 10 then
 				lastWaitMessage = now
 				dprint("waiting for every player to press Play:", ReplicatedStorage:GetAttribute("ReadyCount"), "/", ReplicatedStorage:GetAttribute("PlayerCount"))
 			end

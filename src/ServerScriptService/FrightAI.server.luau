@@ -17,6 +17,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local CollectionService = game:GetService("CollectionService")
 
 local FrightModel = require(ReplicatedStorage:WaitForChild("FrightModel"))
@@ -95,7 +96,8 @@ end
 local rooms = workspace:WaitForChild("TombRooms")
 rooms.ChildAdded:Connect(function(room)
 	local n = tonumber(string.match(room.Name, "^Room_(%d+)$"))
-	if not n or n < FIRST_ROOM or room:GetAttribute("RoomType") == "Narrow Passage" then
+	-- (never in the Stone Maze: only the Wall Crawler hunts there)
+	if not n or n < FIRST_ROOM or room:GetAttribute("RoomType") == "Narrow Passage" or not Biomes.allows("Fright", n) then
 		return
 	end
 	if rng:NextInteger(1, CHANCE) == 1 then

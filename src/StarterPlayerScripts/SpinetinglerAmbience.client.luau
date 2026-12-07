@@ -12,6 +12,11 @@
 	In the dirt caves that fades out and the air closes in: the fog comes nearer
 	and turns brown, and the sounds are close by: water dripping, old timbers
 	creaking, earth shifting and settling around you.
+
+	In the Stone Maze (rooms 200-249) cold wind moans down the corridors, the
+	fog closes in grey, and the walls creak, settle and scratch. Some of that
+	scratching is just the stone. Some of it is the Wall Crawler, moving
+	through the walls (its real position, from workspace.WallCrawler).
 ]]
 
 local Players = game:GetService("Players")
@@ -63,6 +68,29 @@ local CAVE_AIR = {
 	tint = Color3.fromRGB(238, 224, 205),
 }
 
+-- the Stone Maze { id, volume, slowest, fastest playback }
+local MAZE_GAP = { 5, 12 }
+local MAZE_BED = {
+	{ id = "rbxassetid://9114625552", volume = 0.22, speed = 0.8 }, -- eerie wind down the corridors
+	{ id = "rbxassetid://9113586681", volume = 0.06, speed = 0.7 }, -- a low breathing tone
+}
+local MAZE_SHOTS = {
+	{ "rbxassetid://9113926672", 0.2, 0.5, 0.7 }, -- distant scratching on stone
+	{ "rbxassetid://9120634046", 0.14, 0.5, 0.65 }, -- something clawing, far off
+	{ "rbxassetid://9116327919", 0.3, 0.55, 0.75 }, -- stone creaking and settling
+	{ "rbxassetid://9118690959", 0.25, 0.5, 0.7 }, -- a loose stone dropping somewhere
+	{ "rbxassetid://9126239755", 0.25, 0.4, 0.55 }, -- something heavy settling
+}
+local MAZE_AIR = {
+	fogEnd = 55,
+	density = 0.5,
+	haze = 2.6,
+	color = Color3.fromRGB(24, 25, 28),
+	tint = Color3.fromRGB(218, 224, 236), -- cold and grey
+}
+local CRAWLER_SCRATCH_GAP = { 6, 14 } -- seconds between scratches from where the Wall Crawler really is
+local CRAWLER_SCRATCH_RANGE = 60 -- only heard within this many studs
+
 local beds = {}
 for _, b in ipairs(BED) do
 	local s = Instance.new("Sound")
@@ -74,6 +102,18 @@ for _, b in ipairs(BED) do
 	s.Parent = game:GetService("SoundService") -- (not PlayerGui: that is emptied on every respawn)
 	s:Play()
 	table.insert(beds, { sound = s, volume = b.volume })
+end
+local mazeBeds = {}
+for _, b in ipairs(MAZE_BED) do
+	local s = Instance.new("Sound")
+	s.Name = "MazeAmbienceBed"
+	s.SoundId = b.id
+	s.Looped = true
+	s.PlaybackSpeed = b.speed
+	s.Volume = 0
+	s.Parent = game:GetService("SoundService")
+	s:Play()
+	table.insert(mazeBeds, { sound = s, volume = b.volume })
 end
 
 -- where is the player? "stone" (a catacomb room), "cave", or nil (dead, menu open)
@@ -88,15 +128,18 @@ local function zone()
 	if not room then
 		return nil
 	end
+	if room:GetAttribute("Biome") == "Maze" then
+		return "maze"
+	end
 	return room:GetAttribute("RoomType") == "Dirt Tunnel" and "cave" or "stone"
 end
 
 -- the air: tweened between the catacombs and the caves
 local Lighting = game:GetService("Lighting")
 local stoneAir
-local inCave = false
-local function setCaveAir(on)
-	if on == inCave then
+local airNow = "stone"
+local function setAir(kind) -- "stone", "cave" or "maze"
+	if kind == airNow then
 		return
 	end
 	local atmo, grade = Lighting:FindFirstChild("TombAtmosphere"), Lighting:FindFirstChild("TombGrade")
@@ -104,9 +147,9 @@ local function setCaveAir(on)
 		return
 	end
 	stoneAir = stoneAir or { fogEnd = Lighting.FogEnd, density = atmo.Density, haze = atmo.Haze, color = atmo.Color, tint = grade.TintColor }
-	inCave = on
-	local a = on and CAVE_AIR or stoneAir
-	local info = TweenInfo.new(on and 3 or 4)
+	airNow = kind
+	local a = (kind == "cave" and CAVE_AIR) or (kind == "maze" and MAZE_AIR) or stoneAir
+	local info = TweenInfo.new(kind ~= "stone" and 3 or 4)
 	TweenService:Create(Lighting, info, { FogEnd = a.fogEnd }):Play()
 	TweenService:Create(atmo, info, { Density = a.density, Haze = a.haze, Color = a.color }):Play()
 	TweenService:Create(grade, info, { TintColor = a.tint }):Play()
@@ -122,16 +165,27 @@ local function setActive(on)
 		TweenService:Create(b.sound, TweenInfo.new(on and 4 or 2.5), { Volume = on and b.volume * BED_VOLUME or 0 }):Play()
 	end
 end
+local mazeActive = false
+local function setMazeActive(on)
+	if on == mazeActive then
+		return
+	end
+	mazeActive = on
+	for _, b in ipairs(mazeBeds) do
+		TweenService:Create(b.sound, TweenInfo.new(on and 4 or 2.5), { Volume = on and b.volume * BED_VOLUME or 0 }):Play()
+	end
+end
 
 -- a sound from somewhere in the dark, in a random direction:
 -- 18-40 studs away in the catacombs, close by (5-17) in the caves
-local function oneShot(cave)
-	local list = cave and CAVE_SHOTS or ONE_SHOTS
-	local pick = list[math.random(#list)]
+local function oneShot(z, at, pickOverride)
+	local cave = z == "cave"
+	local list = (cave and CAVE_SHOTS) or (z == "maze" and MAZE_SHOTS) or ONE_SHOTS
+	local pick = pickOverride or list[math.random(#list)]
 	local cam = workspace.CurrentCamera
 	local a = math.random() * math.pi * 2
-	local dist = cave and 5 + math.random() * 12 or 18 + math.random() * 22
-	local pos = cam.CFrame.Position + Vector3.new(math.cos(a), 0, math.sin(a)) * dist + Vector3.new(0, math.random() * 8 - 2, 0)
+	local dist = (cave and 5 + math.random() * 12) or (z == "maze" and 14 + math.random() * 22) or 18 + math.random() * 22
+	local pos = at or cam.CFrame.Position + Vector3.new(math.cos(a), 0, math.sin(a)) * dist + Vector3.new(0, math.random() * 8 - 2, 0)
 	local holder = Instance.new("Part")
 	holder.Name = "AmbienceSource"
 	holder.Anchored = true
@@ -155,13 +209,25 @@ local function oneShot(cave)
 end
 
 local nextShot = os.clock() + GAP[1]
+local nextScratch = 0
 RunService.Heartbeat:Connect(function()
 	local z = zone()
 	setActive(z == "stone")
-	setCaveAir(z == "cave")
+	setMazeActive(z == "maze")
+	setAir((z == "cave" and "cave") or (z == "maze" and "maze") or "stone")
 	if z and os.clock() >= nextShot then
-		local gap = z == "cave" and CAVE_GAP or GAP
+		local gap = (z == "cave" and CAVE_GAP) or (z == "maze" and MAZE_GAP) or GAP
 		nextShot = os.clock() + gap[1] + math.random() * (gap[2] - gap[1])
-		oneShot(z == "cave")
+		oneShot(z)
+	end
+	-- the Wall Crawler scratching its way through the walls toward you
+	if z == "maze" and os.clock() >= nextScratch then
+		nextScratch = os.clock() + CRAWLER_SCRATCH_GAP[1] + math.random() * (CRAWLER_SCRATCH_GAP[2] - CRAWLER_SCRATCH_GAP[1])
+		local crawler = workspace:FindFirstChild("WallCrawler")
+		local lurk = crawler and crawler:GetAttribute("Lurk")
+		local cam = workspace.CurrentCamera
+		if typeof(lurk) == "Vector3" and crawler:GetAttribute("State") == "Lurking" and (lurk - cam.CFrame.Position).Magnitude < CRAWLER_SCRATCH_RANGE then
+			oneShot(z, lurk + Vector3.new(0, 3, 0), MAZE_SHOTS[math.random(1, 2)])
+		end
 	end
 end)

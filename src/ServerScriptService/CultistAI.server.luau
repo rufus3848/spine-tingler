@@ -8,7 +8,7 @@
 	statue of a tall cloaked cultist, head bowed. Once a player has gone past its room it wakes,
 	and after a short grace it hunts. It never moves while anyone can see it: look at it and it is
 	stone-still in some new, horrible pose, breathing quietly. Look away and it runs at you,
-	terribly fast, with a sickening wet patter of feet, singing a cult hymn as it comes.
+	with a sickening wet patter of feet, singing a cult hymn as it comes.
 
 	When it reaches you it doesn't strike. It slips round behind your back and stays there,
 	silent but for the faintest breath, following you. Turn round and it's in your face: the
@@ -23,6 +23,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local CollectionService = game:GetService("CollectionService")
 local RunService = game:GetService("RunService")
 local PathfindingService = game:GetService("PathfindingService")
@@ -35,7 +36,7 @@ local S = CultistModel.SCARE
 local FIRST_STRETCH = 1 -- the first stretch of catacombs with a statue (1 = rooms 100-149)
 local STATUE_ROOMS = { 10, 40 } -- which room of each stretch holds it: 110-140, 210-240, ...
 local GRACE = 6 -- seconds after it wakes before it starts hunting you
-local SPEED = 80 -- studs a second it runs while nobody is looking
+local SPEED = 24 -- studs a second it runs while nobody is looking (was 80; your walk is 12, sprint 38)
 local VIEW_ANGLE = 62 -- degrees either side of where you face that count as "looking at it"
 local VIEW_RANGE = 220 -- studs; further than this it can't be seen in the dark anyway
 local REACH = 3.2 -- studs; this close and it's on you (it slips behind your back)
@@ -44,9 +45,9 @@ local HEALTH_LEFT = 0.5 -- the jumpscare leaves you on this share of your max he
 local RETURN_AFTER = 30 -- seconds after a scare before it's a statue again, behind you
 local CHANT_SOUND = "rbxassetid://1845929166" -- the hymn it sings as it runs (Monks' Chant)
 local CHANT_VOLUME = 1.6
-local RUN_SOUNDS = { -- its feet: a fast fleshy patter, and something wet underneath
-	{ "rbxassetid://9113124912", 2.2, 1.9 },
-	{ "rbxassetid://9113536503", 1.4, 1.6 },
+local RUN_SOUNDS = { -- its feet: a fleshy patter, and something wet underneath (pitched to its slower run)
+	{ "rbxassetid://9113124912", 2.2, 1.3 },
+	{ "rbxassetid://9113536503", 1.4, 1.15 },
 }
 local BREATH_SOUND = "rbxassetid://9120494643" -- slow wet breathing while you look at it
 local BREATH_VOLUME = 0.35
@@ -89,8 +90,9 @@ end
 local function room(i)
 	return rooms:FindFirstChild("Room_" .. i)
 end
+-- rooms it never goes in: the caves, and the Stone Maze (only the Wall Crawler hunts there)
 local function isCave(i)
-	return math.floor(i / 50) % 2 == 1
+	return math.floor(i / 50) % 2 == 1 or not Biomes.allows("Cultist", i)
 end
 local function stretchOf(i)
 	return math.floor(i / 100)
@@ -367,7 +369,7 @@ local function step(c, dt)
 		-- wakes once a player has gone past its room
 		for _, plr in ipairs(Players:GetPlayers()) do
 			local idx = plr:GetAttribute("TombRoom")
-			if alive(plr) and typeof(idx) == "number" and idx > c.room and stretchOf(idx) == c.stretch then
+			if alive(plr) and typeof(idx) == "number" and idx > c.room and stretchOf(idx) == c.stretch and not isCave(idx) then
 				c.state, c.woke = "Waking", os.clock()
 				dprint(plr.Name .. " went past it: awake, hunting in " .. GRACE .. " seconds")
 				break

@@ -58,6 +58,9 @@ local COMMANDS = {
 	Cave2 = function(plr)
 		teleport(plr, 150)
 	end,
+	Maze = function(plr)
+		teleport(plr, require(ReplicatedStorage:WaitForChild("Biomes")).MAZE_FROM)
+	end,
 }
 
 remote.OnServerEvent:Connect(function(plr, command)

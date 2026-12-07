@@ -32,6 +32,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Debris = game:GetService("Debris")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
+local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 
 if not RunService:IsServer() then
 	warn("[Tomb] This must be a normal Script in ServerScriptService, not a LocalScript (and not inside another script).")
@@ -75,6 +76,19 @@ local CAVE_CHAMBER_CHANCE = 0.8 -- chance a cave cell opens into a small chamber
 local BIG_ROOM_CHANCE = 0.2 -- chance that a huge room begins here (long halls and 2x2 grand halls)
 local SYRINGE_CHANCE = 0.06 -- chance each new room (after the first) has a stamina syringe: about 1 room in 16
 local LOOSE_BONES = 0.4 -- how many loose bones lie around (floors, piles, tunnels, graves); 1 = the old amount
+
+-- The Stone Maze (rooms 200-249: which rooms is set in ReplicatedStorage > Biomes)
+local MAZE_GRID = 7 -- corridors across one room (keep it odd, so the middle one lines up with a normal doorway)
+local MAZE_WALL_T = 2 -- thickness of the maze walls (corridors are about 9.7 studs wide)
+local MAZE_LOOPS = 0.08 -- share of walls knocked out so there's more than one way round (0 = a perfect maze)
+local MAZE_LINKS_MIN, MAZE_LINKS_MAX = 1, 3 -- openings between two maze rooms
+local MAZE_CANDLES = 2 -- at most this many candles burn in a maze room (at dead ends)
+local MAZE_CANDLE_CHANCE = 0.5 -- chance each of those candles is actually there
+local MAZE_DAMAGE = 2 -- chips, missing bricks and cracks per wall (on average)
+local MAZE_STONE = Color3.fromRGB(92, 92, 95) -- the wall stone (dark grey)
+local MAZE_STONE_DARK = Color3.fromRGB(58, 58, 62) -- the darkest blocks
+local MAZE_FLOOR = Color3.fromRGB(56, 56, 58)
+local MAZE_VARIANT = "MazeStoneBrick" -- MaterialService variant on Brick (lives in the place file)
 
 local STONE = Color3.fromRGB(150, 138, 114) -- pale catacomb limestone
 local DARK_STONE = Color3.fromRGB(88, 80, 68)
@@ -3080,6 +3094,272 @@ local function nextHeading(h)
 	return r < 0.5 and 3 or 0
 end
 
+--// THE STONE MAZE ----------------------------------------------
+-- Rooms Biomes.MAZE_FROM..MAZE_TO (200-249) make one huge maze of tall, old stone-brick walls.
+-- Each room is a MAZE_GRID x MAZE_GRID grid of corridors carved as a "perfect" maze (every
+-- corridor can be reached, no closed-off pockets), with a few extra walls knocked out so there
+-- are loops. Two maze rooms side by side share 1-3 openings, so it feels like one big maze
+-- rather than a chain of rooms. Every maze wall is tagged MazeWall: the Wall Crawler
+-- (WallCrawlerAI) reaches out of those. No planks, syringes, flesh walls or other monsters here.
+local MAZE_TAG = "MazeWall"
+local MAZE_PITCH = (2 * HALF) / MAZE_GRID -- one corridor cell, wall centre to wall centre
+local MAZE_MID = math.ceil(MAZE_GRID / 2) -- the middle slot (lines up with a normal doorway)
+local MAZE_GAP = MAZE_PITCH - MAZE_WALL_T -- how wide an opening is
+
+-- grid line k (0..MAZE_GRID) and the middle of corridor slot k (1..MAZE_GRID), from the room centre
+local function mazeLine(k)
+	return -HALF + k * MAZE_PITCH
+end
+local function slotCentre(k)
+	return -HALF + (k - 0.5) * MAZE_PITCH
+end
+
+local function mazeWall(m, name, size, cf)
+	local p = mk(m, name, size, cf, MAZE_STONE:Lerp(MAZE_STONE_DARK, R(0, 0.55)), Enum.Material.Brick)
+	surface(p, MAZE_VARIANT)
+	CollectionService:AddTag(p, MAZE_TAG)
+	return p
+end
+
+-- carves the corridors: returns vWall[i][j] (wall between cells (i,j) and (i+1,j), running along Z)
+-- and hWall[i][j] (between (i,j) and (i,j+1), running along X). Cell i counts along X, j along Z.
+local function carveMaze()
+	local G = MAZE_GRID
+	local vWall, hWall, seen = {}, {}, {}
+	for i = 1, G do
+		vWall[i], hWall[i], seen[i] = {}, {}, {}
+		for j = 1, G do
+			vWall[i][j] = i < G
+			hWall[i][j] = j < G
+		end
+	end
+	-- depth-first "recursive backtracker" (done with a list, not recursion)
+	local stack = { { rng:NextInteger(1, G), rng:NextInteger(1, G) } }
+	seen[stack[1][1]][stack[1][2]] = true
+	while #stack > 0 do
+		local top = stack[#stack]
+		local i, j = top[1], top[2]
+		local options = {}
+		for _, o in ipairs({ { i - 1, j }, { i + 1, j }, { i, j - 1 }, { i, j + 1 } }) do
+			if o[1] >= 1 and o[1] <= G and o[2] >= 1 and o[2] <= G and not seen[o[1]][o[2]] then
+				table.insert(options, o)
+			end
+		end
+		if #options == 0 then
+			table.remove(stack)
+		else
+			local n = options[rng:NextInteger(1, #options)]
+			if n[1] ~= i then
+				vWall[math.min(i, n[1])][j] = false
+			else
+				hWall[i][math.min(j, n[2])] = false
+			end
+			seen[n[1]][n[2]] = true
+			table.insert(stack, n)
+		end
+	end
+	-- knock a few more out, for loops
+	for i = 1, G do
+		for j = 1, G do
+			if vWall[i][j] and rng:NextNumber() < MAZE_LOOPS then
+				vWall[i][j] = false
+			end
+			if hWall[i][j] and rng:NextNumber() < MAZE_LOOPS then
+				hWall[i][j] = false
+			end
+		end
+	end
+	return vWall, hWall
+end
+
+-- one outer wall of a maze room, with openings at the given slots ({ [slot] = height })
+local function mazeShellSide(m, C, s, gaps)
+	local d, t = DIRS[s], tangentOf(s)
+	local base = C + d * (CELL / 2 - WALL_T / 2)
+	local half = ((s % 2 == 0) and CELL or (CELL - 2 * WALL_T)) / 2
+	local cuts = {}
+	for k, h in pairs(gaps) do
+		table.insert(cuts, { mazeLine(k - 1) + MAZE_WALL_T / 2, mazeLine(k) - MAZE_WALL_T / 2, h })
+	end
+	table.sort(cuts, function(a, b)
+		return a[1] < b[1]
+	end)
+	local function piece(a, b, y0, y1)
+		if b - a > 0.05 then
+			mazeWall(m, "MazeShell", orient(s, b - a, y1 - y0, WALL_T), CFrame.new(base + t * ((a + b) / 2) + up((y0 + y1) / 2)))
+		end
+	end
+	local from = -half
+	for _, c in ipairs(cuts) do
+		piece(from, c[1], 0, H)
+		if c[3] < H then
+			piece(c[1], c[2], c[3], H) -- lintel over a low opening
+		end
+		from = c[2]
+	end
+	piece(from, half, 0, H)
+end
+
+-- age and damage on one face of a wall: missing bricks, chips, cracks, damp and a little rubble
+local CHIP = Color3.fromRGB(30, 30, 32)
+local function weatherWall(m, p, C)
+	local alongX = p.Size.X > p.Size.Z
+	local len = alongX and p.Size.X or p.Size.Z
+	for _ = 1, rng:NextInteger(0, MAZE_DAMAGE * 2) do
+		local side = rng:NextNumber() < 0.5 and 1 or -1
+		local n = alongX and Vector3.new(0, 0, side) or Vector3.new(side, 0, 0)
+		local a = alongX and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1)
+		local depth = (alongX and p.Size.Z or p.Size.X) / 2
+		local at = Vector3.new(p.Position.X, C.Y, p.Position.Z) + a * R(-len / 2 + 1.2, len / 2 - 1.2) + n * depth
+		local y = R(0.8, H - 2)
+		local kind = rng:NextNumber()
+		if kind < 0.45 then
+			-- a missing brick: a dark hole where it fell out (it lies at the foot of the wall)
+			local w, h = R(1.4, 2.4), R(0.6, 0.9)
+			deco(m, "MissingBrick", Vector3.new(w, h, 0.06), CFrame.lookAt(at + up(y) + n * 0.03, at + up(y) + n), CHIP, Enum.Material.Slate)
+			if y < 9 and rng:NextNumber() < 0.6 then
+				local foot = at + n * R(0.8, 2.2) + a * R(-1.5, 1.5)
+				deco(m, "FallenBrick", Vector3.new(w * 0.8, h * 0.9, 0.9), CFrame.new(foot + up(h * 0.4)) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-0.3, 0.3)), MAZE_STONE_DARK, Enum.Material.Brick)
+			end
+		elseif kind < 0.75 then
+			-- a crack running up the stone
+			local l = R(2.5, 7)
+			deco(m, "Crack", Vector3.new(0.16, l, 0.05), CFrame.lookAt(at + up(y) + n * 0.03, at + up(y) + n) * CFrame.Angles(0, 0, R(-0.5, 0.5)), CHIP, Enum.Material.Slate)
+		else
+			-- damp running down from a seam
+			stain(m, "Damp", Vector3.new(R(2, 4), R(4, 9), 0.05), CFrame.lookAt(at + up(y) + n * 0.04, at + up(y) + n), Color3.fromRGB(16, 18, 16), 0.35)
+		end
+	end
+	-- loose grit along the foot of the wall
+	if rng:NextNumber() < 0.5 then
+		local side = rng:NextNumber() < 0.5 and 1 or -1
+		local n = alongX and Vector3.new(0, 0, side) or Vector3.new(side, 0, 0)
+		local a = alongX and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1)
+		local depth = (alongX and p.Size.Z or p.Size.X) / 2
+		local foot = Vector3.new(p.Position.X, C.Y, p.Position.Z) + n * (depth + 0.6) + a * R(-len / 2 + 1, len / 2 - 1)
+		for _ = 1, rng:NextInteger(2, 5) do
+			local s = R(0.3, 0.8)
+			deco(m, "Grit", Vector3.new(s, s * 0.6, s), CFrame.new(foot + a * R(-1.5, 1.5) + n * R(-0.3, 0.8) + up(s * 0.3)) * CFrame.Angles(R(0, 3), R(0, 6), R(0, 3)), MAZE_STONE_DARK, Enum.Material.Slate)
+		end
+	end
+end
+
+-- builds a maze room. entranceGaps / exitGaps: { [slot] = opening height }
+local function buildMaze(m, C, entrance, exit, entranceGaps, exitGaps)
+	local G = MAZE_GRID
+	surface(mk(m, "Floor", Vector3.new(CELL, 2, CELL), CFrame.new(C + up(-1)), MAZE_FLOOR, Enum.Material.Cobblestone), "CatacombFloor")
+	mk(m, "Ceiling", Vector3.new(CELL, 2, CELL), CFrame.new(C + up(H + 1)), Color3.fromRGB(34, 34, 36), Enum.Material.Slate)
+
+	-- outer walls
+	for s = 0, 3 do
+		local gaps = (s == entrance and entranceGaps) or (s == exit and exitGaps) or {}
+		mazeShellSide(m, C, s, gaps)
+	end
+	-- (no corner posts: the north and south walls run the full width and close the corners)
+
+	-- inner walls. Runs along X own the grid points they pass; runs along Z stop at those (and
+	-- split there), so no two walls ever overlap and every corner is closed.
+	local vWall, hWall = carveMaze()
+	local owned = {}
+	local function key(x, z)
+		return x * 100 + z
+	end
+	local walls = {}
+	local MT = MAZE_WALL_T
+	for j = 1, G - 1 do
+		local i = 1
+		while i <= G do
+			if hWall[i][j] then
+				local i0 = i
+				while i + 1 <= G and hWall[i + 1][j] do
+					i += 1
+				end
+				for v = i0 - 1, i do
+					owned[key(v, j)] = true
+				end
+				local x0 = math.max(-HALF, mazeLine(i0 - 1) - MT / 2)
+				local x1 = math.min(HALF, mazeLine(i) + MT / 2)
+				table.insert(walls, mazeWall(m, "MazeWall", Vector3.new(x1 - x0, H, MT), CFrame.new(C + Vector3.new((x0 + x1) / 2, H / 2, mazeLine(j)))))
+			end
+			i += 1
+		end
+	end
+	for i = 1, G - 1 do
+		local j = 1
+		while j <= G do
+			if vWall[i][j] then
+				local j0 = j
+				while j + 1 <= G and vWall[i][j + 1] and not owned[key(i, j)] do
+					j += 1
+				end
+				local a, b = j0 - 1, j
+				local z0 = (a == 0) and -HALF or (mazeLine(a) + (owned[key(i, a)] and MT / 2 or -MT / 2))
+				local z1 = (b == G) and HALF or (mazeLine(b) + (owned[key(i, b)] and -MT / 2 or MT / 2))
+				table.insert(walls, mazeWall(m, "MazeWall", Vector3.new(MT, H, z1 - z0), CFrame.new(C + Vector3.new(mazeLine(i), H / 2, (z0 + z1) / 2))))
+			end
+			j += 1
+		end
+	end
+	for _, p in ipairs(walls) do
+		weatherWall(m, p, C)
+	end
+
+	-- dead ends (three walls round a cell): a few get a guttering candle, the only light here
+	local function closed(i, j, di, dj)
+		local ni, nj = i + di, j + dj
+		if ni < 1 or ni > G or nj < 1 or nj > G then
+			-- the outer wall, unless there's an opening in it
+			local s = (dj == -1 and 0) or (di == 1 and 1) or (dj == 1 and 2) or 3
+			local slot = (s % 2 == 0) and i or j
+			local gaps = (s == entrance and entranceGaps) or (s == exit and exitGaps) or {}
+			return gaps[slot] == nil
+		end
+		if di ~= 0 then
+			return vWall[math.min(i, ni)][j]
+		end
+		return hWall[i][math.min(j, nj)]
+	end
+	local deadEnds = {}
+	for i = 1, G do
+		for j = 1, G do
+			local n, back = 0, nil
+			for _, dd in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+				if closed(i, j, dd[1], dd[2]) then
+					n += 1
+				else
+					back = dd -- the open side
+				end
+			end
+			if n == 3 and back then
+				table.insert(deadEnds, { i = i, j = j, open = Vector3.new(back[1], 0, back[2]) })
+			end
+		end
+	end
+	for c = 1, math.min(MAZE_CANDLES, #deadEnds) do
+		if rng:NextNumber() < MAZE_CANDLE_CHANCE then
+			local de = table.remove(deadEnds, rng:NextInteger(1, #deadEnds))
+			local mid = C + Vector3.new(slotCentre(de.i), 0, slotCentre(de.j))
+			local pos = mid - de.open * (MAZE_PITCH / 2 - MT / 2 - 1.2) + Vector3.new(de.open.Z, 0, de.open.X) * R(-2, 2)
+			candle(m, pos, R(0.6, 1.4), 0.45)
+			if c == 1 then
+				candle(m, pos + Vector3.new(R(-1, 1), 0, R(-1, 1)) * 0.9, R(0.3, 0.7), 0.3)
+			end
+		end
+	end
+
+	-- loose stones scattered down the corridors
+	for _ = 1, rng:NextInteger(4, 9) do
+		local mid = C + Vector3.new(slotCentre(rng:NextInteger(1, G)), 0, slotCentre(rng:NextInteger(1, G)))
+		local sz = R(0.6, 1.6)
+		deco(m, "Rubble", Vector3.new(sz * R(1, 1.6), sz * 0.6, sz), CFrame.new(mid + Vector3.new(R(-3, 3), sz * 0.25, R(-3, 3))) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-0.3, 0.3)), MAZE_STONE_DARK, Enum.Material.Slate)
+	end
+end
+
+-- the middle of the corridor cell just inside opening `slot` on side `s`
+local function mazeDoorCell(C, s, slot)
+	return C + DIRS[s] * (HALF - MAZE_PITCH / 2) + tangentOf(s) * slotCentre(slot)
+end
+
 -- Queue of planned rooms for the structure being built (a passage run or a big room)
 local plan = {}
 
@@ -3120,16 +3400,20 @@ end
 
 local function generateNext()
 	local prev = rooms[lastIndex]
-	local deep = isTunnel(lastIndex + 1)
-	if prev and #plan == 0 and not deep then
+	local maze = Biomes.isMaze(lastIndex + 1)
+	local deep = not maze and isTunnel(lastIndex + 1)
+	if prev and #plan == 0 and not deep and not maze then
 		planStructure(prev)
-		-- (a passage run or hall that wouldn't finish before the caves begin isn't started:
-		-- its last rooms would be built as brick rooms with no dirt, inside the caves)
-		if isTunnel(lastIndex + #plan) then
+		-- (a passage run or hall that wouldn't finish before the caves or the maze begin isn't
+		-- started: its last rooms would be built as brick rooms inside them)
+		if isTunnel(lastIndex + #plan) or Biomes.isMaze(lastIndex + #plan) then
 			table.clear(plan)
 		end
 	end
-	local spec = table.remove(plan, 1) or (deep and { kind = "tunnel", straight = rng:NextNumber() < 0.5 } or { kind = "normal" })
+	local spec = table.remove(plan, 1)
+		or (maze and { kind = "maze" })
+		or (deep and { kind = "tunnel", straight = rng:NextNumber() < 0.5 })
+		or { kind = "normal" }
 	local decay = decayAt(lastIndex + 1)
 
 	local C, entrance, exit
@@ -3162,8 +3446,8 @@ local function generateNext()
 
 	lastIndex += 1
 	local typeIdx = -1
-	local typeName = spec.kind == "tunnel" and "Dirt Tunnel" or "Narrow Passage"
-	if spec.kind ~= "passage" and spec.kind ~= "tunnel" then
+	local typeName = (spec.kind == "tunnel" and "Dirt Tunnel") or (spec.kind == "maze" and "Stone Maze") or "Narrow Passage"
+	if spec.kind ~= "passage" and spec.kind ~= "tunnel" and spec.kind ~= "maze" then
 		-- (the newer room types only turn up once the place has started falling apart)
 		repeat
 			typeIdx = rng:NextInteger(1, #ROOM_TYPES)
@@ -3187,14 +3471,50 @@ local function generateNext()
 	model:SetAttribute("ExitPos", C + DIRS[exit] * (CELL / 2 - WALL_T))
 	-- in a big hall the exit is just the open seam into the next cell (the exit marker skips past these)
 	model:SetAttribute("OpenExit", open[exit] or nil)
+	model:SetAttribute("Biome", Biomes.of(lastIndex))
 
-	if spec.kind == "tunnel" then
+	local entranceGaps, exitGaps, mazeSafe
+	if spec.kind == "maze" then
+		-- openings: 1-3 between two maze rooms (the same slots on both sides), otherwise one
+		-- normal-sized doorway in the middle
+		entranceGaps = (prev and prev.mazeExitGaps) or { [MAZE_MID] = DH }
+		if Biomes.isMaze(lastIndex + 1) then
+			exitGaps = {}
+			local slots = {}
+			for k2 = 1, MAZE_GRID do
+				table.insert(slots, k2)
+			end
+			slots = shuffled(slots)
+			for n = 1, rng:NextInteger(MAZE_LINKS_MIN, MAZE_LINKS_MAX) do
+				exitGaps[slots[n]] = H
+			end
+		else
+			exitGaps = { [MAZE_MID] = DH }
+		end
+		buildMaze(model, C, entrance, exit, entranceGaps, exitGaps)
+		local firstExit = next(exitGaps)
+		for k2 in pairs(exitGaps) do
+			firstExit = math.min(firstExit, k2)
+		end
+		model:SetAttribute("ExitPos", C + DIRS[exit] * (CELL / 2 - WALL_T) + tangentOf(exit) * slotCentre(firstExit))
+		model:SetAttribute("Half", CELL / 2)
+		-- (where people are put down in this room: the corridor just inside an opening)
+		local side, slot = entrance, nil
+		if entrance then
+			slot = next(entranceGaps)
+		else
+			side, slot = exit, firstExit
+		end
+		local spot = mazeDoorCell(C, side, slot)
+		mazeSafe = CFrame.lookAt(spot + up(4), spot + up(4) - DIRS[side])
+		model:SetAttribute("SafeSpot", spot)
+	elseif spec.kind == "tunnel" then
 		buildTunnel(model, C, entrance, exit)
 	else
 		buildShell(model, C, entrance, exit, open)
 	end
-	if spec.kind == "tunnel" then
-		-- (dug out above)
+	if spec.kind == "tunnel" or spec.kind == "maze" then
+		-- (dug out / built above)
 	elseif spec.kind == "passage" then
 		buildPassage(model, C, entrance, exit, R(PASSAGE_MIN_WIDTH, PASSAGE_MAX_WIDTH))
 		decayRoom(model, C, decay, open, true)
@@ -3209,7 +3529,7 @@ local function generateNext()
 		end
 		decayRoom(model, C, decay, open)
 	end
-	if not spec.openExit and spec.kind ~= "passage" and spec.kind ~= "tunnel" then -- (no barricades in the tight passages or the caves)
+	if not spec.openExit and spec.kind ~= "passage" and spec.kind ~= "tunnel" and spec.kind ~= "maze" then -- (no barricades in the tight passages, the caves or the maze)
 		buildPlanks(model, C, exit)
 	end
 	model.Parent = container
@@ -3225,10 +3545,14 @@ local function generateNext()
 		open = open,
 		passage = spec.kind == "passage",
 		tunnel = spec.kind == "tunnel",
+		maze = spec.kind == "maze",
+		mazeEntranceGaps = entranceGaps,
+		mazeExitGaps = exitGaps,
+		mazeSafe = mazeSafe,
 	}
 
-	-- Stamina syringes turn up at random (not inside the tight passages)
-	if lastIndex > 1 and spec.kind ~= "passage" and rng:NextNumber() < SYRINGE_CHANCE then
+	-- Stamina syringes turn up at random (not inside the tight passages or the maze)
+	if lastIndex > 1 and spec.kind ~= "passage" and spec.kind ~= "maze" and rng:NextNumber() < SYRINGE_CHANCE then
 		spawnSyringe(rooms[lastIndex])
 	end
 end
@@ -3240,6 +3564,13 @@ local function sealEntrance(room)
 	end
 	room.sealed = true
 	local s = room.entranceSide
+	if room.maze then
+		-- every opening into the room that was deleted gets bricked up
+		for slot, h in pairs(room.mazeEntranceGaps) do
+			mazeWall(room.model, "Seal", orient(s, MAZE_GAP, h, WALL_T), CFrame.new(room.C + DIRS[s] * (CELL / 2 - WALL_T / 2) + tangentOf(s) * slotCentre(slot) + up(h / 2)))
+		end
+		return
+	end
 	if room.openEntrance then
 		-- the whole side is open (part of a big room), so close all of it
 		local len = (s % 2 == 0) and CELL or (CELL - 2 * WALL_T)
@@ -3350,7 +3681,7 @@ local FLESH_AFTER = 5
 local FleshWall = require(ReplicatedStorage:WaitForChild("FleshWall"))
 local function growFleshWall(room)
 	local s = room.entranceSide
-	if room.flesh or s == nil then
+	if room.flesh or s == nil or room.maze then -- (nothing but the Wall Crawler in the maze)
 		return
 	end
 	local d = DIRS[s]
@@ -3380,6 +3711,9 @@ end
 local lost = {}
 
 local function safeSpot(room)
+	if room.mazeSafe then
+		return room.mazeSafe
+	end
 	local side = room.entranceSide or ((room.exitSide + 2) % 4)
 	local spot = room.C + DIRS[side] * (HALF * 0.5) + up(4)
 	return CFrame.lookAt(spot, spot + DIRS[room.exitSide])
@@ -3495,6 +3829,7 @@ task.spawn(function()
 					playerRoom[plr] = idx
 					lost[plr] = 0
 					plr:SetAttribute("TombRoom", idx)
+					plr:SetAttribute("Biome", Biomes.of(idx))
 				else
 					lost[plr] = (lost[plr] or 0) + 1
 					if lost[plr] >= 12 then -- about 3 seconds outside the tomb

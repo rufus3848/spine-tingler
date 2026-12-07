@@ -84,6 +84,19 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Both route with PathfindingService; routes between rooms need the planks' PassThrough
   PathfindingModifier (added by BruteAI, CultistAI and DemonAI).
 - Revive markers: SpinetinglerRevive tags them `ReviveMarker`; SpinetinglerReviveMarker draws them.
+
+## Stone Maze (rooms 200-249) and the Wall Crawler
+- `ReplicatedStorage.Biomes` sets the maze rooms (MAZE_FROM/MAZE_TO) and which monsters each biome
+  allows. Every monster script asks `Biomes.allows("<Name>", room)` (BruteAI, CultistAI, FrightAI;
+  DemonAI/DigAI are already limited to 150-199 / Dirt Tunnels). New monsters must do the same.
+- TombGenerator builds maze rooms (spec kind "maze"): 7x7 corridor grid, perfect maze plus a few
+  loops, 1-3 shared openings between maze rooms (`mazeExitGaps`), one middle doorway to normal rooms.
+  Rooms get attributes `Biome` ("Maze"/"Tomb") and `Half`; players get `Biome` too. No planks,
+  syringes or flesh walls there. Walls are tagged `MazeWall` (MaterialService `MazeStoneBrick` on Brick).
+- `WallCrawlerAI` (server) picks a fresh wall spot per attack, damages exactly 45 once, and only
+  fires `WallCrawlerEvent` (all) / `WallCrawlerScare` (victim); it never reads client input.
+  `workspace.WallCrawler` carries `State` and `Lurk`. `WallCrawlerModel` builds the arm from parts;
+  `WallCrawlerClient` animates it and runs the victim's camera scare. Admin menu: "Teleport to the stone maze".
 - Studio's screen capture does not draw BillboardGuis (check them by reading properties).
 
 ## Graphify first (owner's standing instruction)
