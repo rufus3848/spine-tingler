@@ -165,6 +165,7 @@ local function line(parent, a, b, thick, color)
 	f.Rotation = math.deg(math.atan2(d.Y, d.X))
 	f.BackgroundColor3 = color
 	f.BorderSizePixel = 0
+	f.BackgroundTransparency = 1
 	f.Parent = parent
 	return f
 end
@@ -179,15 +180,15 @@ local function ring(parent, scale, thick, color)
 	local s = Instance.new("UIStroke")
 	s.Thickness = thick
 	s.Color = color
+	s.Transparency = 1
 	s.Parent = f
 	return s
 end
 local function makeSigil()
 	local color = Color3.fromRGB(150, 8, 8)
-	local holder = Instance.new("CanvasGroup")
+	local holder = Instance.new("Frame")
 	holder.AnchorPoint = Vector2.new(0.5, 0.5)
 	holder.BackgroundTransparency = 1
-	holder.GroupTransparency = 1
 	local aspect = Instance.new("UIAspectRatioConstraint")
 	aspect.Parent = holder
 	ring(holder, 1, 2, color)
@@ -215,15 +216,28 @@ local function makeSigil()
 		l.TextScaled = true
 		l.Font = Enum.Font.Garamond
 		l.TextColor3 = color
+		l.TextTransparency = 1
 		l.Parent = holder
 	end
 	holder.Parent = sigilLayer
-	return holder
+	-- everything in it, to fade together (each one's own transparency)
+	local fade = {}
+	for _, d in ipairs(holder:GetDescendants()) do
+		if d:IsA("UIStroke") then
+			table.insert(fade, { d, "Transparency" })
+		elseif d:IsA("TextLabel") then
+			table.insert(fade, { d, "TextTransparency" })
+		elseif d:IsA("Frame") and d.Parent == holder and not d:FindFirstChildOfClass("UIStroke") then
+			table.insert(fade, { d, "BackgroundTransparency" })
+		end
+	end
+	return holder, fade
 end
 
-local sigils = {} -- { frame, born, life, spin, peak }
+local sigils = {} -- { frame, fade, born, life, spin, peak }
 for _ = 1, SIGILS do
-	table.insert(sigils, { frame = makeSigil(), born = -math.huge, life = 0 })
+	local frame, fade = makeSigil()
+	table.insert(sigils, { frame = frame, fade = fade, born = -math.huge, life = 0, shown = -1 })
 end
 local function placeSigil(s, now)
 	local size = rng:NextInteger(80, 200)
@@ -304,7 +318,13 @@ RunService.RenderStepped:Connect(function(dt)
 			t = now - s.born
 		end
 		local k = (t >= 0 and t <= s.life) and math.sin(math.pi * t / s.life) or 0
-		s.frame.GroupTransparency = 1 - k * s.peak * redAlpha
+		local tr = 1 - k * s.peak * redAlpha
+		if math.abs(tr - s.shown) > 0.004 then -- (only touch the ~30 pieces when it visibly changes)
+			s.shown = tr
+			for _, f in ipairs(s.fade) do
+				f[1][f[2]] = tr
+			end
+		end
 		s.frame.Rotation += s.spin * dt
 	end
 	if angry and now >= nextText then
