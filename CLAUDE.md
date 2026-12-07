@@ -28,8 +28,8 @@ duplicate instead of deleting it). Delete the old one in Studio by hand if you r
 ## Not in the repo (lives only in the place file)
 - `ServerStorage.BruteRig`: the skinned mesh monster (R15, AnimationConstraints,
   ~13 studs, attributes `MeshRig`, `RootToSole`, `CrawlHipHeight`, `HasEyes`).
-  Its head part is `Head`; the old block monster's is `MonsterSkull`, so code that looks
-  for the monster's head must check both.
+  Its head part is `BruteSkull` (no `Head`), the same name the block fallback built in
+  BruteAI uses, so code that looks for the monster's head should look for `BruteSkull`.
 - `ServerStorage.BruteRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
 - `Workspace.MenuCamera`: optional menu camera part.
 - `ServerStorage.CultistRig` (Hood, Robe, ArmL, ArmR, HandL, HandR) and `ServerStorage.DemonRig`

@@ -326,7 +326,9 @@ local function stopSpectating()
 	local cam = workspace.CurrentCamera
 	cam.CameraType = Enum.CameraType.Custom
 	cam.FieldOfView = 75
-	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	-- the new body's Humanoid may not exist yet, so wait for it (else the camera stays on the old body)
+	local char = player.Character
+	local hum = char and (char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5))
 	if hum then
 		cam.CameraSubject = hum
 	end
