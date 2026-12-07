@@ -31,6 +31,9 @@ Rojo syncs the file, and both run: after adding a script, check Studio has exact
   for the monster's head must check both.
 - `ServerStorage.MonsterRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
 - `Workspace.MenuCamera`: optional menu camera part.
+- `ServerStorage.CultistRig` (Hood, Robe, ArmL, ArmR, HandL, HandR) and `ServerStorage.DemonRig`
+  (Head, Torso, ArmL, Blade, LegL, LegR): generated meshes, feet on the origin, facing -Z. The
+  `CultistModel` / `DemonModel` modules add joints, eyes and root in code (the demon falls back to parts).
 - `ServerStorage.PropModels`: prop meshes the generator clones by name (`prop()`); each is
   Model > `body` MeshPart. Cave ones: `CaveShovel`; no longer used in the caves: `CaveRootMass`,
   `CaveRootSide` (roots are thin Beams built in code), `TimberFrame`, `CaveRock` (cave stones are
@@ -49,7 +52,7 @@ Rojo syncs the file, and both run: after adding a script, check Studio has exact
 All RemoteEvents/BindableEvents are created at runtime by the scripts (nothing to make by hand):
 `GameStarted`, `FlashlightFlash` (BruteAI), `DigScare` (DigAI), `SpinetinglerSFX`, `DropItem`,
 `ServerStorage.PlankBreakSound` (TombGenerator), `ReturnToMenu` (SpinetinglerSession).
-`AdminCommand` (SpinetinglerAdmin: admins by UserId in its CONFIG; the menu is
+`CultistScare` (CultistAI), `DemonKill` (DemonAI), `AdminCommand` (SpinetinglerAdmin: admins by UserId in its CONFIG; the menu is
 `SpinetinglerAdminMenu`, key P), `ServerStorage.AdminTeleportToCave` (TombGenerator).
 Monster state is shared through attributes on the monster model (`State`, `FlashCount`,
 `AttackCount`, `BreakCount`, `Crawl`, `TargetUserId`, `Jumpscare`). `Room_1` carries a
@@ -66,6 +69,21 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `Strength` 0..1 attribute and looped rumble/claw sounds moves toward the player; DigClient
   shakes the camera and sifts roof dirt off it), then `Burst` (clip DigOut), `Watch`, `Burrow`
   (clip DigIn). Steam breath and claw dirt are client-side in DigClient.
+
+## Singing Cultist (catacombs) and Angered Demon (caves)
+- Both are anchored models moved by the server with PivotTo; clients pose the Motor6Ds from
+  attributes (`State`, `T0`, `Pose`). They face -Z, so a plain `CFrame.Angles` pitch tips a joint
+  BACKWARDS: both modules negate pitch (`A()` in DemonModel, `pose()` in CultistModel).
+- Cultist: one statue per catacomb stretch (rooms 110-140, 210-240...), weeping angel. Sets
+  `ServerStorage` attribute `CultistActive` while hunting (BruteAI then chases at 18, 5 s grace).
+- Demon: cave stage 2 only (150-199), spawns once every living player is in 155+. Normal 34,
+  angered 38 (= SpinetinglerSprint SPRINT_SPEED). Kill = `KilledBy = "Demon"` + Health 0, so the
+  death screen, spectating and SpinetinglerRevive work as usual; then it retreats 5 rooms.
+  Frantic breathing (DemonClient) reads Dig's `Dig` tag + `Root`/`State` attributes; Dig is untouched.
+- Both route with PathfindingService; routes between rooms need the planks' PassThrough
+  PathfindingModifier (added by BruteAI, CultistAI and DemonAI).
+- Revive markers: SpinetinglerRevive tags them `ReviveMarker`; SpinetinglerReviveMarker draws them.
+- Studio's screen capture does not draw BillboardGuis (check them by reading properties).
 
 ## Graphify first (owner's standing instruction)
 Use Graphify (repo `rufus3848/spine-tingler`) as fully as possible, every session:
