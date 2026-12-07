@@ -3488,7 +3488,8 @@ task.spawn(function()
 		for _, plr in ipairs(Players:GetPlayers()) do
 			local char = plr.Character
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			if hrp then
+			-- (players in the intro cutscene are up on the street on purpose: IntroCutscene sets InIntro)
+			if hrp and not plr:GetAttribute("InIntro") then
 				local idx = roomIndexAt(hrp.Position)
 				if idx then
 					playerRoom[plr] = idx

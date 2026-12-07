@@ -627,11 +627,21 @@ playBtn.MouseButton1Click:Connect(function()
 	-- Tell the server we're in, then wait (still frozen) until every player has pressed Play
 	onGameStart()
 	local RS = game:GetService("ReplicatedStorage")
-	while not RS:GetAttribute("GameRunning") do
+	while not RS:GetAttribute("GameRunning") and not player:GetAttribute("InIntro") do
 		loadStatus.Text = ("waiting for the others  %d / %d"):format(RS:GetAttribute("ReadyCount") or 0, RS:GetAttribute("PlayerCount") or 1)
 		task.wait(0.2)
 	end
 	loadStatus.Text = ""
+
+	-- The intro cutscene is starting (IntroCutsceneClient): it has already put up its own black
+	-- screen and takes over the camera and controls from here, and hands them back in Room 1.
+	if player:GetAttribute("InIntro") then
+		running = false
+		swayConn:Disconnect()
+		blur:Destroy()
+		gui:Destroy()
+		return
+	end
 
 	-- Hand control back to the player
 	running = false

@@ -90,6 +90,9 @@ local STUCK_REROUTE_TIME = 1.5 -- after a reroute, the stuck check pauses this l
 
 -- Timers only start once EVERY player in the server has loaded in and pressed Play.
 local WAIT_FOR_PLAYER_START = true
+-- Once the first player is in, the game starts after this many seconds even if someone is
+-- still stuck loading (they join in Room 1 when they're ready, without the cutscene).
+local READY_TIMEOUT = 60
 
 local FLASHES_TO_BLIND = 1 -- F flashes (into its face, within FLASH_WINDOW seconds) to blind it
 local FLASH_WINDOW = 10 -- seconds; the flash counter resets if you wait longer
@@ -469,6 +472,43 @@ local gameRunning = false
 -- The game starts once every player in the server has pressed Play (the menu only
 -- lets them after their loading screen, so pressed Play = loaded in).
 -- Clients read ReadyCount / PlayerCount / GameRunning for the waiting screen.
+-- Starting the game: the players who are ready watch the intro cutscene (IntroCutscene's
+-- "PlayIntro" in ServerStorage, which returns once they're standing in Room 1), then the
+-- game runs. Without that script the game just starts.
+local gameStarting = false
+local readyTimerStarted = false
+
+local function startGame()
+	if gameStarting then
+		return
+	end
+	local list = {}
+	for plr in pairs(ready) do
+		if plr.Parent == Players then
+			table.insert(list, plr)
+		end
+	end
+	if #list == 0 then
+		return
+	end
+	gameStarting = true
+	dprint(#list, "player(s) ready: the game starts")
+	task.spawn(function()
+		local intro = game:GetService("ServerStorage"):WaitForChild("PlayIntro", 5)
+		if intro and intro:IsA("BindableFunction") then
+			local ok, err = pcall(function()
+				intro:Invoke(list)
+			end)
+			if not ok then
+				warn("[Brute] the intro cutscene failed, starting the game anyway: " .. tostring(err))
+			end
+		end
+		gameRunning = true
+		ReplicatedStorage:SetAttribute("GameRunning", true)
+		dprint("the game is running")
+	end)
+end
+
 local function checkAllReady()
 	local total, count = 0, 0
 	for _, plr in ipairs(Players:GetPlayers()) do
@@ -479,10 +519,8 @@ local function checkAllReady()
 	end
 	ReplicatedStorage:SetAttribute("ReadyCount", count)
 	ReplicatedStorage:SetAttribute("PlayerCount", total)
-	if not gameRunning and total > 0 and count == total then
-		gameRunning = true
-		ReplicatedStorage:SetAttribute("GameRunning", true)
-		dprint("all", total, "player(s) pressed Play: the game starts")
+	if total > 0 and count == total then
+		startGame()
 	end
 end
 
@@ -493,6 +531,15 @@ readyRemote.OnServerEvent:Connect(function(plr)
 	if not ready[plr] then
 		ready[plr] = true
 		dprint(plr.Name, "pressed Play")
+		if not readyTimerStarted then
+			readyTimerStarted = true
+			task.delay(READY_TIMEOUT, function()
+				if not gameStarting then
+					dprint("not everyone loaded in", READY_TIMEOUT, "seconds: starting with the players who are ready")
+					startGame()
+				end
+			end)
+		end
 	end
 	checkAllReady()
 end)
