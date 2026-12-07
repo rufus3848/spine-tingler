@@ -4,7 +4,8 @@
 	SETUP: Script in ServerScriptService (the game).
 
 	Where a player dies, a marker with their name hangs over the body (visible
-	through walls to everyone still alive). A living teammate who walks up to it
+	through walls to everyone still alive: drawn by StarterPlayerScripts >
+	SpinetinglerReviveMarker). A living teammate who walks up to it
 	and holds R for REVIVE_TIME seconds brings them back, right there, on their
 	feet. Their run carries on (TombGenerator puts them at the spot,
 	SpinetinglerProgress keeps their deepest room and doesn't pay XP twice).
@@ -53,22 +54,11 @@ local function makeMarker(plr, char, pos)
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = m
 
-	local bb = Instance.new("BillboardGui")
-	bb.Size = UDim2.fromOffset(160, 44)
-	bb.StudsOffset = Vector3.new(0, 4, 0)
-	bb.AlwaysOnTop = true
-	bb.LightInfluence = 0
-	bb.MaxDistance = 220
-	bb.Parent = m
-	local label = Instance.new("TextLabel")
-	label.Size = UDim2.fromScale(1, 1)
-	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.GothamBlack
-	label.TextSize = 15
-	label.TextColor3 = Color3.fromRGB(255, 120, 110)
-	label.TextStrokeTransparency = 0.3
-	label.Text = "✚ " .. plr.DisplayName .. "\nhold R to revive"
-	label.Parent = bb
+	-- the marker you see (bobbing, glowing, how far) is drawn by each player's
+	-- SpinetinglerReviveMarker, like the exit marker
+	m:SetAttribute("Who", plr.DisplayName)
+	m:SetAttribute("UserId", plr.UserId)
+	game:GetService("CollectionService"):AddTag(m, "ReviveMarker")
 
 	prompt.Triggered:Connect(function(reviver)
 		local hrp = alive(reviver)
