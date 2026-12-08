@@ -27,6 +27,13 @@ gui.ResetOnSpawn = false
 gui.DisplayOrder = 50
 gui.Parent = player:WaitForChild("PlayerGui")
 
+-- (hidden, like the rest of the HUD, unless playing: never over the loading screen or the intro)
+local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
+gui.Enabled = UIState.gameplay()
+UIState.changed(function()
+	gui.Enabled = UIState.gameplay()
+end)
+
 local function button(parent, text, pos, size)
 	local b = Instance.new("TextButton")
 	b.Text = text

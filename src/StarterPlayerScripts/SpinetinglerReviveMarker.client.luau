@@ -2,12 +2,12 @@
 	SPINETINGLER - Revive marker
 	------------------------------------------------------------
 	SETUP: LocalScript in StarterPlayer > StarterPlayerScripts (the game).
-	Works with ServerScriptService > SpinetinglerRevive, which puts a marker (tagged
-	"ReviveMarker") where each player died.
+	Works with ServerScriptService > SpinetinglerRevive, which tags the body of each downed
+	player "ReviveMarker".
 
-	Over every fallen teammate: a red marker like the exit one, bobbing and pulsing, with
-	their name and how far away they are, visible through walls. Close enough to revive
-	them and it tells you to hold R. You don't see your own.
+	Over every downed teammate: a red marker like the exit one, bobbing and pulsing, with
+	their name, the seconds they have left and how far away they are, visible through walls.
+	Close enough to revive them and it tells you to hold R. You don't see your own.
 ]]
 
 local Players = game:GetService("Players")
@@ -25,6 +25,7 @@ local HOLD_HINT_RANGE = 12 -- studs: this close it says "hold R"
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
+local UIState = require(game:GetService("ReplicatedStorage"):WaitForChild("UIState")) -- (only InGame shows the HUD)
 local markers = {} -- [part] = { bb, labels..., glow, pop }
 
 local FONT_FOR = {
@@ -72,6 +73,7 @@ local function add(part)
 		bb = bb,
 		title = label(group, "R E V I V E", 17, 0, 18),
 		name = label(group, string.upper(part:GetAttribute("Who") or "?"), 12, 18, 16, Enum.Font.GothamBold),
+		who = string.upper(part:GetAttribute("Who") or "?"),
 		cross = label(group, "✚", 34, 38, 44),
 		dist = label(group, "", 12, 86, 16, Enum.Font.GothamBold),
 		hint = label(group, "HOLD [R]", 11, 104, 16, Enum.Font.GothamBold),
@@ -111,7 +113,7 @@ RunService.Heartbeat:Connect(function()
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	-- only the living can revive anyone (and not from the menu)
-	local show = hum and hum.Health > 0 and not player:GetAttribute("Spectating") and playerGui:FindFirstChild("SpinetinglerMenu") == nil
+	local show = hum and hum.Health > 0 and not player:GetAttribute("Spectating") and UIState.gameplay()
 	local cam = workspace.CurrentCamera
 	local now = os.clock()
 	for part, m in pairs(markers) do
@@ -127,6 +129,9 @@ RunService.Heartbeat:Connect(function()
 			m.title.TextTransparency = 0.1 + 0.2 * pulse
 			local d = (part.Position - cam.CFrame.Position).Magnitude
 			m.dist.Text = ("%d m"):format(math.floor(d / 3.57 + 0.5)) -- (1 metre is about 3.57 studs)
+			-- how long they have left before they bleed out
+			local ends = part.Parent and part.Parent:GetAttribute("BleedOutAt")
+			m.name.Text = ends and ("%s  ·  %dS"):format(m.who, math.max(0, math.ceil(ends - workspace:GetServerTimeNow()))) or m.who
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
 			m.hint.Visible = hrp ~= nil and (hrp.Position - part.Position).Magnitude < HOLD_HINT_RANGE
 			m.glow.Brightness = show and (0.4 + 0.6 * pulse) or 0

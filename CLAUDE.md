@@ -23,6 +23,7 @@ catacomb, chopping through plank barricades while a monster hunts them. Owner: R
 - `src/ServerScriptService/*.server.luau`: Scripts
 - `src/StarterPlayerScripts/*.client.luau`: LocalScripts
 - `src/StarterGui/*.client.luau`: LocalScripts (menu, HUD)
+- `src/ReplicatedFirst/*.client.luau`: LocalScripts that run before anything else (join cover)
 - `src/ReplicatedStorage/Glitchless.rbxmx`: third-party Glitchless telemetry SDK (do not edit)
 
 Every service in the project file has `$ignoreUnknownInstances: true`, so syncing only
@@ -124,6 +125,16 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Settings (lobby title screen > SETTINGS) are player attributes: `HUI_Overlay` (1/0.5/0),
   `HUI_Grain`, `HUI_Music` (1/0.5/0); read them with `HorrorUI.getSetting`. `setSetting` also
   stores them as teleport settings, so they carry from the lobby into the game.
+- `ReplicatedStorage.UIState` (client): which screen the player is on, in the LocalPlayer's `UIState`
+  attribute: Loading, Cutscene, Transition, InGame, Dead, Reviving. Gameplay HUD (hotbar/health,
+  stamina, flash meter, crosshair, prompts, exit/revive markers, round warning, admin button) shows
+  only when `UIState.gameplay()` (= InGame); new HUD scripts must check it too, never the
+  existence of `SpinetinglerMenu`. Set by `ReplicatedFirst.SpinetinglerJoinCover` (Loading, black
+  from the first frame), the loading screen (Loading/Transition/InGame, Dead on Died, Reviving on a
+  revive spawn) and IntroCutsceneClient (Cutscene, then Transition, InGame once the black lifts).
+- Bodies spawn on `Workspace.Baseplate` (no SpawnLocation; the tomb is far below) and TombGenerator
+  moves them down a frame later: the loading screen only counts a floor inside `TombRooms` as
+  ready, and only goes once the intro's `SpinetinglerIntro` black screen exists.
 - `SpinetinglerGlitch` is now the faint red proximity overlay (tint, dark edges, scanlines, pulse when
   very close), tuned in its CONFIG; it never blocks the view.
 - `SpinetinglerPrompts` draws every ProximityPrompt (Style set to Custom on the client), touch included.

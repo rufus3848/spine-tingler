@@ -5,7 +5,8 @@
 
 	Bottom-right: 4 inventory slots with the health bar below them, in the survival horror style
 	(dark scratched slots, thin borders, the held item's slot outlined in red with red corner marks).
-	The HUD stays hidden until the main menu's Play button is pressed, and fades out when nothing
+	The HUD only shows while ReplicatedStorage > UIState says InGame (never over the loading screen,
+	the intro cutscene or the death screen), and fades out when nothing
 	is happening (it comes back when you pick something up, use a slot or your health changes).
 
 	Slots show any Tools the player owns.
@@ -41,6 +42,7 @@ local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
+local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 local make = HorrorUI.make
 
@@ -72,7 +74,7 @@ local gui = make("ScreenGui", {
 	ResetOnSpawn = false,
 	IgnoreGuiInset = true,
 	DisplayOrder = 10,
-	Enabled = false, -- shown once the menu is gone
+	Enabled = false, -- shown only while UIState is InGame (see the end of this script)
 }, playerGui)
 
 -- CanvasGroup fades everything inside it (slots, bar, outlines) as one piece
@@ -403,8 +405,8 @@ task.spawn(function()
 end)
 
 UserInputService.InputBegan:Connect(function(input, processed)
-	if processed then
-		return
+	if processed or not UIState.gameplay() then
+		return -- (no equipping or dropping during the loading screen, the intro or while dead)
 	end
 	if input.KeyCode == Enum.KeyCode.Backspace then
 		if dropRemote and currentCharacter and currentCharacter:FindFirstChildOfClass("Tool") then
@@ -507,7 +509,7 @@ if player.Character then
 end
 player.CharacterAdded:Connect(onCharacter)
 
---// HIDE DEFAULT UI + WAIT FOR MENU -----------------------------
+--// HIDE DEFAULT UI + SHOW ONLY IN GAME ----------------------
 local function hideDefaultUI()
 	pcall(function()
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
@@ -515,18 +517,24 @@ local function hideDefaultUI()
 	end)
 end
 
-task.spawn(function()
-	-- Wait for the main menu to appear, then for it to be removed
-	local menu = playerGui:WaitForChild("SpinetinglerMenu", 5)
-	while menu and menu.Parent do
-		task.wait(0.1)
+-- The HUD is on screen only while playing (UIState InGame): hidden during the loading screen, the
+-- intro cutscene, the fade into the game, and while dead (the death screen takes over).
+local function applyState(state)
+	local playing = state == UIState.InGame
+	if playing == gui.Enabled then
+		return
 	end
-
-	-- The menu re-enables core UI when it closes, so hide it again
-	for _ = 1, 5 do
-		hideDefaultUI()
-		task.wait(0.2)
+	gui.Enabled = playing
+	if playing then
+		-- the loading screen and the intro switch Roblox's own UI back on when they end
+		task.spawn(function()
+			for _ = 1, 5 do
+				hideDefaultUI()
+				task.wait(0.2)
+			end
+		end)
+		showHUD("game start") -- brief reveal when play starts
 	end
-	gui.Enabled = true
-	showHUD("game start") -- brief reveal when the game starts
-end)
+end
+UIState.changed(applyState)
+applyState(UIState.get())

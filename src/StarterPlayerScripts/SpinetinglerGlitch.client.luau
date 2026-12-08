@@ -59,6 +59,7 @@ local REQUIRE_CHASE = false -- true = only while it is chasing / staring
 
 local rng = Random.new()
 local playerGui = player:WaitForChild("PlayerGui")
+local UIState = require(game:GetService("ReplicatedStorage"):WaitForChild("UIState")) -- (only InGame shows the HUD)
 
 local old = playerGui:FindFirstChild("SpinetinglerGlitch")
 if old then
@@ -198,7 +199,7 @@ local nextFlicker = 0
 
 RunService.RenderStepped:Connect(function(dt)
 	dt = math.min(dt, 0.1)
-	local menuOpen = playerGui:FindFirstChild("SpinetinglerMenu") ~= nil
+	local menuOpen = not UIState.gameplay()
 	local d = (not menuOpen and not player:GetAttribute("Spectating")) and bruteDistance() or nil
 
 	-- eases toward the target in both directions: never a sudden jump

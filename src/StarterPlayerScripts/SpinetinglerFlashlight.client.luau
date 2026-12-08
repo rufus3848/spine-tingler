@@ -80,6 +80,7 @@ task.spawn(function()
 	flashRemote = game:GetService("ReplicatedStorage"):WaitForChild("FlashlightFlash", 15)
 end)
 local playerGui = player:WaitForChild("PlayerGui")
+local UIState = require(game:GetService("ReplicatedStorage"):WaitForChild("UIState")) -- (only InGame shows the HUD)
 
 -- Remove any leftover flashlight from a previous run of this script
 local camera = workspace.CurrentCamera
@@ -374,7 +375,7 @@ glow.Parent = back
 local wasReady = true
 local meterT = 0
 updateMeter = function(dt)
-	local menuOpen = playerGui:FindFirstChild("SpinetinglerMenu") ~= nil
+	local menuOpen = not UIState.gameplay()
 	holder.Visible = not menuOpen and isAlive()
 	meterT += dt
 	local charge = math.clamp((os.clock() - lastPress) / FLASH_COOLDOWN, 0, 1)
@@ -435,8 +436,8 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	if processed or input.KeyCode ~= FLASH_KEY then
 		return
 	end
-	-- Ignore the key while the main menu is open or the player is dead
-	if playerGui:FindFirstChild("SpinetinglerMenu") or not isAlive() then
+	-- Ignore the key unless playing (loading screen, intro cutscene, fade-in, dead)
+	if not UIState.gameplay() or not isAlive() then
 		return
 	end
 	flash()
@@ -466,7 +467,7 @@ if LOCK_FIRST_PERSON then
 	task.spawn(function()
 		while true do
 			-- the mouse is freed while the menu is open or while spectating (so the buttons can be clicked)
-			local menuOpen = playerGui:FindFirstChild("SpinetinglerMenu") ~= nil or player:GetAttribute("Spectating") == true
+			local menuOpen = UIState.get() == UIState.Loading or player:GetAttribute("Spectating") == true
 			local wanted = menuOpen and Enum.CameraMode.Classic or Enum.CameraMode.LockFirstPerson
 			if player.CameraMode ~= wanted then
 				player.CameraMode = wanted

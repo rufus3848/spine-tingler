@@ -111,6 +111,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
+local UIState = require(game:GetService("ReplicatedStorage"):WaitForChild("UIState")) -- (only InGame shows the HUD)
 
 local function damp(current, target, rate, dt)
 	return current + (target - current) * (1 - math.exp(-rate * dt))
@@ -383,7 +384,7 @@ end
 local function step(dt)
 	t += dt
 	local cam = workspace.CurrentCamera
-	local menuOpen = playerGui:FindFirstChild("SpinetinglerMenu") ~= nil
+	local menuOpen = not UIState.gameplay() -- (loading screen, intro, fade-in or dead)
 	local alive = hum ~= nil and hrp ~= nil and hum.Parent ~= nil and hum.Health > 0
 	local active = alive and not menuOpen and cam.CameraType == Enum.CameraType.Custom
 

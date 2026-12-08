@@ -39,6 +39,7 @@ local SOUND_VOLUME = 0.9
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
+local UIState = require(game:GetService("ReplicatedStorage"):WaitForChild("UIState")) -- (only InGame shows the HUD)
 local shownRound = nil -- the round this player has already seen it for
 
 local function inTheTomb()
@@ -48,7 +49,7 @@ local function inTheTomb()
 		and hum.Health > 0
 		and not player:GetAttribute("InIntro")
 		and not player:GetAttribute("Spectating")
-		and playerGui:FindFirstChild("SpinetinglerMenu") == nil
+		and UIState.gameplay()
 end
 
 local function label(parent, text, y, height)

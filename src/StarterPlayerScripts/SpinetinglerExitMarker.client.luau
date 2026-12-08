@@ -16,6 +16,7 @@ local TweenService = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
+local UIState = require(game:GetService("ReplicatedStorage"):WaitForChild("UIState")) -- (only InGame shows the HUD)
 local rooms = workspace:WaitForChild("TombRooms")
 
 local LINGER = 10 -- seconds in one room before the marker shows
@@ -116,7 +117,7 @@ RunService.Heartbeat:Connect(function(dt)
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local alive = hum and hum.Health > 0 and not player:GetAttribute("Spectating")
-	local menuOpen = playerGui:FindFirstChild("SpinetinglerMenu") ~= nil
+	local menuOpen = not UIState.gameplay()
 	local room = rooms:FindFirstChild("Room_" .. idx)
 	-- a cell of a big hall opens straight into the next cell: the real exit is further on
 	local n = idx

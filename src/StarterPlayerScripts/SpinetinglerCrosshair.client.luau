@@ -27,6 +27,7 @@ local OUTLINE = true -- thin dark outline so it shows on bright areas too
 --// END CONFIG --------------------------------------------------
 
 local playerGui = player:WaitForChild("PlayerGui")
+local UIState = require(game:GetService("ReplicatedStorage"):WaitForChild("UIState")) -- (only InGame shows the HUD)
 
 local old = playerGui:FindFirstChild("SpinetinglerCrosshair")
 if old then
@@ -67,6 +68,7 @@ end
 RunService.RenderStepped:Connect(function()
 	local locked = UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter
 		and not player:GetAttribute("Spectating")
+		and UIState.gameplay()
 	dot.Visible = locked
 	local wantIcon = not locked
 	if UserInputService.MouseIconEnabled ~= wantIcon then

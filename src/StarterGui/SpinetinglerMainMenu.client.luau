@@ -5,10 +5,17 @@
 
 	The title screen (PLAY / PERKS / SETTINGS / CREDITS) and the lobbies live in the LOBBY place
 	(133133689833350); players arrive here already committed to a run. This script only covers the
-	screen with the loading screen until the character is in the tomb and the sounds are loaded,
-	tells the server this player is ready (GameStarted), waits for the others, and hands over to
-	the intro cutscene. Its ScreenGui is still called SpinetinglerMenu: the HUD and the sprint
-	script wait for it to disappear.
+	screen with the loading screen until the character is standing in the tomb (never on the
+	baseplate it spawns on) and the sounds are loaded, tells the server this player is ready
+	(GameStarted), waits for the others, and hands over to the intro cutscene, only once the
+	cutscene's own black screen is up. A player who joins after the intro (or when it doesn't
+	play) is faded straight into the tomb instead.
+
+	It also drives ReplicatedStorage > UIState: Loading while this screen is up, Transition while
+	it fades, InGame when the gameplay HUD may show, Dead when the body dies, and Reviving on a
+	revive (a short black cover until the new body is moved to where it was revived).
+	Its ScreenGui is still called SpinetinglerMenu (ambience and scare effects keep quiet while
+	it exists).
 ]]
 
 --// CONFIG ------------------------------------------------------
@@ -31,6 +38,7 @@ local StarterGui = game:GetService("StarterGui")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
+local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 local make, tween = HorrorUI.make, HorrorUI.tween
 
@@ -38,17 +46,15 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local camera = workspace.CurrentCamera
 
--- A revive respawns the body (SpinetinglerRevive sets ReviveAt first, then LoadCharacter), and
--- this script is copied in again on every spawn. A revived player is mid-run: no loading screen.
-if typeof(player:GetAttribute("ReviveAt")) == "Vector3" then
-	camera.CameraType = Enum.CameraType.Custom
+local REVIVE_COVER_MAX = 3 -- seconds: the revive cover never stays up longer than this
+
+local function restoreCoreGui()
 	pcall(function()
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true)
 		-- the custom HUD replaces these two
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
 	end)
-	return
 end
 
 -- (never two at once)
@@ -56,6 +62,59 @@ local oldMenu = playerGui:FindFirstChild("SpinetinglerMenu")
 if oldMenu then
 	oldMenu:Destroy()
 end
+
+-- This body dying hides the gameplay HUD (the death screen and spectating take over)
+task.spawn(function()
+	local char = player.Character or player.CharacterAdded:Wait()
+	local hum = char:WaitForChild("Humanoid", 10)
+	if hum then
+		hum.Died:Connect(function()
+			if player.Character == char then
+				UIState.set(UIState.Dead)
+			end
+		end)
+	end
+end)
+
+-- A revive respawns the body (SpinetinglerRevive sets ReviveAt first, then LoadCharacter), and
+-- this script is copied in again on every spawn. A revived player is mid-run: no loading screen,
+-- just black for the moment the new body appears where bodies spawn, until the server has moved
+-- it to the revive spot.
+local reviveAt = player:GetAttribute("ReviveAt")
+if typeof(reviveAt) == "Vector3" then
+	UIState.set(UIState.Reviving)
+	local cover = make("ScreenGui", {
+		Name = "SpinetinglerMenu",
+		IgnoreGuiInset = true,
+		ResetOnSpawn = false,
+		DisplayOrder = 100,
+	}, playerGui)
+	local black = make("Frame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BorderSizePixel = 0,
+		Active = false,
+	}, cover)
+	camera.CameraType = Enum.CameraType.Custom
+	restoreCoreGui()
+	task.spawn(function()
+		local started = os.clock()
+		while os.clock() - started < REVIVE_COVER_MAX do
+			local char = player.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			if hrp and (hrp.Position - reviveAt).Magnitude < 15 then
+				break
+			end
+			task.wait(0.05)
+		end
+		UIState.set(UIState.InGame)
+		tween(black, 0.4, { BackgroundTransparency = 1 }).Completed:Wait()
+		cover:Destroy()
+	end)
+	return
+end
+
+UIState.set(UIState.Loading)
 
 --// Freeze controls and hide core UI while loading
 pcall(function()
@@ -95,6 +154,7 @@ local fade = make("Frame", {
 --// Loading screen (up from the start until the game is actually ready)
 local LOADING_MIN_TIME = 2.5 -- seconds it stays up at least, so it never just flickers
 local LOADING_MAX_TIME = 20 -- never wait longer than this
+local INTRO_HANDOVER_MAX = 5 -- seconds to wait for the intro's black screen before giving up on it
 local LOADING_LINES = {
 	"Descending into the catacombs...",
 	"Six million dead lie down here.",
@@ -178,6 +238,22 @@ local loadStatus = HorrorUI.label(loadBox, "", F.tech, 13, C.dim, {
 	ZIndex = 7,
 })
 
+-- Is this player's body standing on the tomb? (Bodies first appear on the baseplate, high above
+-- the tomb, until the server moves them down: that floor must never count as ready.)
+local floorParams = RaycastParams.new()
+floorParams.FilterType = Enum.RaycastFilterType.Exclude
+local function inTomb()
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local rooms = workspace:FindFirstChild("TombRooms")
+	if not (hrp and rooms) then
+		return false
+	end
+	floorParams.FilterDescendantsInstances = { char }
+	local hit = workspace:Raycast(hrp.Position, Vector3.new(0, -12, 0), floorParams)
+	return hit ~= nil and hit.Instance:IsDescendantOf(rooms)
+end
+
 local function runLoadingScreen()
 	loading.Visible = true
 	loadLine.Text = LOADING_LINES[math.random(1, #LOADING_LINES)]
@@ -216,18 +292,9 @@ local function runLoadingScreen()
 	end
 	progress = 0.25
 
-	-- 2. the tomb around it (the floor under its feet has to exist)
+	-- 2. the tomb around it: standing on a tomb floor (or taken up to the intro's street)
 	loadStatus.Text = "> FINDING THE WAY DOWN"
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	while not timeUp() do
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		if hrp and workspace:FindFirstChild("TombRooms") then
-			params.FilterDescendantsInstances = { char }
-			if workspace:Raycast(hrp.Position, Vector3.new(0, -12, 0), params) then
-				break
-			end
-		end
+	while not (inTomb() or player:GetAttribute("InIntro")) and not timeUp() do
 		task.wait(0.1)
 	end
 	progress = 0.5
@@ -284,26 +351,41 @@ task.spawn(function()
 	end
 	loadStatus.Text = ""
 
-	-- The intro cutscene is starting (IntroCutsceneClient): it has already put up its own black
-	-- screen and takes over the camera and controls from here, and hands them back in Room 1.
+	-- The intro cutscene is starting (IntroCutsceneClient): it puts up its own black screen, takes
+	-- over the camera and controls, and hands them back in Room 1. This screen only goes once that
+	-- black screen is really there, so nothing shows in between.
 	if player:GetAttribute("InIntro") then
-		gui:Destroy()
-		return
+		local started = os.clock()
+		while not playerGui:FindFirstChild("SpinetinglerIntro") and os.clock() - started < INTRO_HANDOVER_MAX do
+			task.wait()
+		end
+		if playerGui:FindFirstChild("SpinetinglerIntro") then
+			UIState.set(UIState.Cutscene)
+			gui:Destroy()
+			return
+		end
+		warn("[Loading] the intro cutscene never put its screen up: going straight into the game")
 	end
+
+	-- No cutscene (joined after it, or it is switched off): make sure the body is down in the
+	-- tomb before showing anything, then fade into the game
+	loadStatus.Text = "> FINDING THE WAY DOWN"
+	local started = os.clock()
+	while not inTomb() and os.clock() - started < LOADING_MAX_TIME do
+		task.wait(0.1)
+	end
+	loadStatus.Text = ""
+	UIState.set(UIState.Transition)
 
 	-- Hand control back to the player
 	camera.CameraType = Enum.CameraType.Custom
-	pcall(function()
-		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true)
-		-- the custom HUD replaces these two
-		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
-		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
-	end)
+	restoreCoreGui()
 	if controls then
 		controls:Enable()
 	end
 
 	fade.BackgroundTransparency = 1
 	tween(loading, 1.2, { GroupTransparency = 1 }).Completed:Wait()
+	UIState.set(UIState.InGame)
 	gui:Destroy()
 end)

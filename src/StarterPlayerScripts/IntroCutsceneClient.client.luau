@@ -47,6 +47,10 @@ if not RunService:IsClient() then
 	return
 end
 
+-- which screen this player is on (Cutscene now; Transition while the black lifts in Room 1;
+-- InGame once it has, which is when the gameplay HUD shows)
+local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
+
 --// CONFIG ------------------------------------------------------
 -- Shot times (seconds into the cutscene). JUMP_OPEN must match IntroCutscene.
 local SHOT_ORBIT = 4.0
@@ -152,10 +156,13 @@ end
 --// THE CUTSCENE ------------------------------------------------
 local active = false
 
+-- (never waits: this place has no PlayerModule, and waiting for it left the screen
+-- uncovered for 5 s at the start of the cutscene, showing the baseplate)
 local function getControls()
 	local ok, controls = pcall(function()
-		local module = player:WaitForChild("PlayerScripts", 5):WaitForChild("PlayerModule", 5)
-		return require(module):GetControls()
+		local ps = player:FindFirstChildOfClass("PlayerScripts")
+		local module = ps and ps:FindFirstChild("PlayerModule")
+		return module and require(module):GetControls()
 	end)
 	return ok and controls or nil
 end
@@ -174,20 +181,16 @@ local function run()
 		return
 	end
 	active = true
+	UIState.set(UIState.Cutscene)
 
 	local cam = workspace.CurrentCamera
-	local controls = getControls()
-	if controls then
-		controls:Disable()
-	end
 
-	--// screen: black cover, jump prompt, title
+	--// screen: black cover, jump prompt, title (the black goes up first, before anything can yield)
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "SpinetinglerIntro"
 	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = true
 	gui.DisplayOrder = 1000 -- above the main menu and its loading screen
-	gui.Parent = playerGui
 
 	local black = Instance.new("Frame")
 	black.Size = UDim2.fromScale(1, 1)
@@ -196,6 +199,12 @@ local function run()
 	black.BorderSizePixel = 0
 	black.ZIndex = 10
 	black.Parent = gui
+	gui.Parent = playerGui
+
+	local controls = getControls()
+	if controls then
+		controls:Disable()
+	end
 
 	-- cinema bars
 	local bars = {}
@@ -703,6 +712,7 @@ local function run()
 		end
 		tween(waitLabel, 0.4, { TextTransparency = 1 })
 		if handBack and hum and hum.Health > 0 then
+			UIState.set(UIState.Transition)
 			-- the real game: normal third-person camera on your body, controls back
 			cam.CameraType = Enum.CameraType.Custom
 			cam.CameraSubject = hum
@@ -729,6 +739,7 @@ local function run()
 			tween(cc, 2.5, { Saturation = 0, Contrast = 0, Brightness = 0, TintColor = Color3.new(1, 1, 1) })
 			tween(dof, 2.5, { FarIntensity = 0, NearIntensity = 0 })
 			task.wait(2.2)
+			UIState.set(UIState.InGame) -- the black has lifted: the HUD fades in now
 			tween(title, 1.5, { TextTransparency = 1 })
 			tween(sub, 1.5, { TextTransparency = 1 })
 			task.wait(1.6)
@@ -827,6 +838,9 @@ local function onFlag()
 				local controls = getControls()
 				if controls then
 					controls:Enable()
+				end
+				if hum and hum.Health > 0 then
+					UIState.set(UIState.InGame)
 				end
 				local g = playerGui:FindFirstChild("SpinetinglerIntro")
 				if g then

@@ -190,6 +190,15 @@ local function build(prompt, inputType)
 	end
 end
 
+-- Prompts (and pressing them) only while playing: none over the loading screen, the intro
+-- cutscene or the fade into the game, and none while dead. (This only affects this player's screen.)
+local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
+local function applyPromptState()
+	ProximityPromptService.Enabled = UIState.gameplay()
+end
+UIState.changed(applyPromptState)
+applyPromptState()
+
 ProximityPromptService.PromptShown:Connect(function(prompt, inputType)
 	if prompt.Style == Enum.ProximityPromptStyle.Default then
 		return -- (Roblox draws this one itself)
