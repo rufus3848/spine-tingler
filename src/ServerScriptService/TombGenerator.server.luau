@@ -78,11 +78,20 @@ local SYRINGE_CHANCE = 0.06 -- chance each new room (after the first) has a stam
 local LOOSE_BONES = 0.4 -- how many loose bones lie around (floors, piles, tunnels, graves); 1 = the old amount
 
 -- The Stone Maze (room 200: which room is set in ReplicatedStorage > Biomes)
-local MAZE_SIZE = 3 -- the maze is this many normal rooms across and deep (3 = 270 x 270 studs)
-local MAZE_GRID = 7 -- corridors across each of those (so 21 x 21 corridors in all)
-local MAZE_WALL_T = 2 -- thickness of the maze walls (corridors are about 10.5 studs wide)
-local MAZE_LOOPS = 0.08 -- share of walls knocked out so there's more than one way round (0 = a perfect maze)
+local MAZE_SIZE = 2.6 -- the maze is this many normal rooms across and deep (2.6 = 234 x 234 studs)
+local MAZE_CELLS = 17 -- corridors across the whole maze (17 x 17; each corridor about 11 studs wide)
+local MAZE_WALL_T = 2 -- thickness of the maze walls
+local MAZE_CHAMBERS = 3 -- small square chambers, each with its own landmark (a dry well, a fallen column, an urn on a plinth)
+local MAZE_SPUR_FILL = 3 -- side passages this many corridors long (or shorter) that lead nowhere get walled off...
+local MAZE_SPUR_FILL_CHANCE = 0.85 -- ...this often (the rest stay as short wrong turns)
+local MAZE_BRAID = 0.3 -- chance each dead end left over is broken through into the next corridor (makes a loop)
+local MAZE_LOOPS = 0.03 -- share of other walls knocked out so there's more than one way round
+local MAZE_PATH_MIN = 1.8 -- the shortest way through is at least this many times the corridor distance from the way in to the way out...
+local MAZE_PATH_MAX = 2.7 -- ...and at most this many (lower = quicker to escape)
+local MAZE_MAX_STRAIGHT = 5 -- the shortest way through never runs straight for more than this many corridors
 local MAZE_EXIT_APART = 0.35 -- the way out is at least this share of the maze's width away from the way in
+local MAZE_MARKS = 7 -- groups of scratched tally marks on the walls (something to recognise a corridor by)
+local MAZE_CHAINS = 4 -- rusted chains hanging from the ceiling over a corridor
 local MAZE_CANDLES = 2 -- at most this many candles burn per normal-room-sized patch of maze (at dead ends)
 local MAZE_CANDLE_CHANCE = 0.5 -- chance each of those candles is actually there
 local MAZE_DAMAGE = 2 -- chips, missing bricks and cracks per wall (on average)
@@ -3100,8 +3109,11 @@ end
 
 --// THE STONE MAZE ----------------------------------------------
 -- Room 200 (Biomes.MAZE_FROM) is one huge maze, MAZE_SIZE x MAZE_SIZE normal rooms big, of tall,
--- old stone-brick walls. The corridors are carved as a "perfect" maze (every corridor can be
--- reached, no closed-off pockets) with a few extra walls knocked out so there are loops.
+-- old stone-brick walls. The corridors are first carved as a "perfect" maze (every corridor can be
+-- reached), then tidied: short side passages that lead nowhere are walled off, some of the dead
+-- ends left are broken through into loops, and three small chambers with landmarks are opened up.
+-- The layout is redrawn until the shortest way through is neither too long nor too short and
+-- never runs straight for long (MAZE_PATH_MIN/MAX, MAZE_MAX_STRAIGHT).
 -- You come in through one doorway in the near wall. The way out is a plain, unmarked gap
 -- somewhere in the far wall, well away from the way in, into room 201 (the catacombs again).
 -- Every maze wall is tagged MazeWall: the Wall Crawler (WallCrawlerAI) reaches out of those.
@@ -3109,7 +3121,7 @@ end
 local MAZE_TAG = "MazeWall"
 local MAZE_OUTER = MAZE_SIZE * CELL -- outside size of the maze (studs)
 local MAZE_HALF = MAZE_OUTER / 2 - WALL_T -- inner half-size
-local MAZE_G = MAZE_GRID * MAZE_SIZE -- corridors across the whole maze
+local MAZE_G = MAZE_CELLS -- corridors across the whole maze
 local MAZE_PITCH = (2 * MAZE_HALF) / MAZE_G -- one corridor cell, wall centre to wall centre
 local MAZE_GAP = MAZE_PITCH - MAZE_WALL_T -- how wide a doorway into the maze is
 
@@ -3128,55 +3140,315 @@ local function mazeWall(m, name, size, cf)
 	return p
 end
 
--- carves the corridors: returns vWall[i][j] (wall between cells (i,j) and (i+1,j), running along Z)
--- and hWall[i][j] (between (i,j) and (i,j+1), running along X). Cell i counts along X, j along Z.
-local function carveMaze()
+-- the corridor cell just inside doorway `slot` on side `s`, as grid numbers (i along X, j along Z)
+local function mazeDoorIJ(s, slot)
 	local G = MAZE_G
-	local vWall, hWall, seen = {}, {}, {}
-	for i = 1, G do
-		vWall[i], hWall[i], seen[i] = {}, {}, {}
-		for j = 1, G do
-			vWall[i][j] = i < G
-			hWall[i][j] = j < G
-		end
+	if s == 0 then
+		return { slot, 1 }
+	elseif s == 2 then
+		return { slot, G }
+	elseif s == 1 then
+		return { G, slot }
 	end
-	-- depth-first "recursive backtracker" (done with a list, not recursion)
-	local stack = { { rng:NextInteger(1, G), rng:NextInteger(1, G) } }
-	seen[stack[1][1]][stack[1][2]] = true
-	while #stack > 0 do
-		local top = stack[#stack]
-		local i, j = top[1], top[2]
-		local options = {}
-		for _, o in ipairs({ { i - 1, j }, { i + 1, j }, { i, j - 1 }, { i, j + 1 } }) do
-			if o[1] >= 1 and o[1] <= G and o[2] >= 1 and o[2] <= G and not seen[o[1]][o[2]] then
-				table.insert(options, o)
+	return { 1, slot }
+end
+
+-- carves the corridors. doors = the cells just inside the doorways (way in first, then way out).
+-- Returns a layout: vWall[i][j] (wall between cells (i,j) and (i+1,j), running along Z),
+-- hWall[i][j] (between (i,j) and (i,j+1), running along X), dead[i][j] (walled-off cells nobody
+-- can reach), chambers (the corner cell of each 2 x 2 chamber), len/straight (the shortest way through).
+local MAZE_STEPS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+local function carveMaze(doors)
+	local G = MAZE_G
+	local isDoor = {}
+	for _, d in ipairs(doors) do
+		isDoor[d[1] * 1000 + d[2]] = true
+	end
+
+	local function attempt()
+		local vWall, hWall, seen, dead, inChamber = {}, {}, {}, {}, {}
+		for i = 1, G do
+			vWall[i], hWall[i], seen[i], dead[i], inChamber[i] = {}, {}, {}, {}, {}
+			for j = 1, G do
+				vWall[i][j] = i < G
+				hWall[i][j] = j < G
 			end
 		end
-		if #options == 0 then
-			table.remove(stack)
-		else
-			local n = options[rng:NextInteger(1, #options)]
-			if n[1] ~= i then
-				vWall[math.min(i, n[1])][j] = false
+		local function inside(i, j)
+			return i >= 1 and i <= G and j >= 1 and j <= G
+		end
+		local function getW(i, j, ni, nj)
+			if ni ~= i then
+				return vWall[math.min(i, ni)][j]
+			end
+			return hWall[i][math.min(j, nj)]
+		end
+		local function setW(i, j, ni, nj, v)
+			if ni ~= i then
+				vWall[math.min(i, ni)][j] = v
 			else
-				hWall[i][math.min(j, n[2])] = false
-			end
-			seen[n[1]][n[2]] = true
-			table.insert(stack, n)
-		end
-	end
-	-- knock a few more out, for loops
-	for i = 1, G do
-		for j = 1, G do
-			if vWall[i][j] and rng:NextNumber() < MAZE_LOOPS then
-				vWall[i][j] = false
-			end
-			if hWall[i][j] and rng:NextNumber() < MAZE_LOOPS then
-				hWall[i][j] = false
+				hWall[i][math.min(j, nj)] = v
 			end
 		end
+		local function openNbrs(i, j)
+			local list = {}
+			for _, d in ipairs(MAZE_STEPS) do
+				local ni, nj = i + d[1], j + d[2]
+				if inside(ni, nj) and not dead[ni][nj] and not getW(i, j, ni, nj) then
+					table.insert(list, { ni, nj })
+				end
+			end
+			return list
+		end
+		local function degree(i, j)
+			return #openNbrs(i, j) + (isDoor[i * 1000 + j] and 1 or 0)
+		end
+
+		-- 1. a perfect maze: depth-first "recursive backtracker" (done with a list, not recursion)
+		local stack = { { rng:NextInteger(1, G), rng:NextInteger(1, G) } }
+		seen[stack[1][1]][stack[1][2]] = true
+		while #stack > 0 do
+			local top = stack[#stack]
+			local i, j = top[1], top[2]
+			local options = {}
+			for _, d in ipairs(MAZE_STEPS) do
+				local ni, nj = i + d[1], j + d[2]
+				if inside(ni, nj) and not seen[ni][nj] then
+					table.insert(options, { ni, nj })
+				end
+			end
+			if #options == 0 then
+				table.remove(stack)
+			else
+				local n = options[rng:NextInteger(1, #options)]
+				setW(i, j, n[1], n[2], false)
+				seen[n[1]][n[2]] = true
+				table.insert(stack, n)
+			end
+		end
+
+		-- 2. the chambers: 2 x 2 cells opened into one, spread out along the way through
+		local along = #doors >= 2 and math.abs(doors[1][2] - doors[2][2]) >= math.abs(doors[1][1] - doors[2][1])
+		local chambers = {}
+		for k = 1, MAZE_CHAMBERS do
+			local lo = math.max(2, math.floor((k - 1) * (G - 1) / MAZE_CHAMBERS) + 1)
+			local hi = math.min(G - 2, math.floor(k * (G - 1) / MAZE_CHAMBERS))
+			for _ = 1, 40 do
+				local a, o = rng:NextInteger(lo, math.max(lo, hi)), rng:NextInteger(2, G - 2)
+				local ci, cj = o, a
+				if not along then
+					ci, cj = a, o
+				end
+				local ok = true
+				for _, d in ipairs(doors) do
+					if math.abs(d[1] - ci - 0.5) + math.abs(d[2] - cj - 0.5) < 5 then
+						ok = false
+					end
+				end
+				for _, c in ipairs(chambers) do
+					if math.abs(c.i - ci) < 4 and math.abs(c.j - cj) < 4 then
+						ok = false
+					end
+				end
+				if ok then
+					setW(ci, cj, ci + 1, cj, false)
+					setW(ci, cj + 1, ci + 1, cj + 1, false)
+					setW(ci, cj, ci, cj + 1, false)
+					setW(ci + 1, cj, ci + 1, cj + 1, false)
+					for di = 0, 1 do
+						for dj = 0, 1 do
+							inChamber[ci + di][cj + dj] = true
+						end
+					end
+					table.insert(chambers, { i = ci, j = cj })
+					break
+				end
+			end
+		end
+
+		-- 3. short side passages that lead nowhere are walled off (fewer pointless corridors and
+		-- junctions); the long ones stay, they're the real wrong turns
+		local function spurFrom(i, j)
+			local cells = { { i, j } }
+			local pi, pj, ci, cj = nil, nil, i, j
+			while true do
+				local nxt
+				for _, n in ipairs(openNbrs(ci, cj)) do
+					if not (n[1] == pi and n[2] == pj) then
+						nxt = n
+						break
+					end
+				end
+				if not nxt then
+					return nil
+				end
+				local ni, nj = nxt[1], nxt[2]
+				if isDoor[ni * 1000 + nj] or inChamber[ni][nj] then
+					return nil
+				end
+				local deg = degree(ni, nj)
+				if deg >= 3 then
+					return cells -- reached the junction it branches off
+				elseif deg <= 1 then
+					return nil
+				end
+				table.insert(cells, { ni, nj })
+				if #cells > MAZE_SPUR_FILL then
+					return nil
+				end
+				pi, pj, ci, cj = ci, cj, ni, nj
+			end
+		end
+		for i = 1, G do
+			for j = 1, G do
+				if not dead[i][j] and not inChamber[i][j] and not isDoor[i * 1000 + j] and degree(i, j) == 1 then
+					local spur = spurFrom(i, j)
+					if spur and rng:NextNumber() < MAZE_SPUR_FILL_CHANCE then
+						for _, c in ipairs(spur) do
+							for _, d in ipairs(MAZE_STEPS) do
+								if inside(c[1] + d[1], c[2] + d[2]) then
+									setW(c[1], c[2], c[1] + d[1], c[2] + d[2], true)
+								end
+							end
+							dead[c[1]][c[2]] = true
+						end
+					end
+				end
+			end
+		end
+
+		-- 4. some of the dead ends left are broken through into the corridor next door (a loop)
+		for i = 1, G do
+			for j = 1, G do
+				if not dead[i][j] and not isDoor[i * 1000 + j] and degree(i, j) == 1 and rng:NextNumber() < MAZE_BRAID then
+					local best
+					for _, d in ipairs(MAZE_STEPS) do
+						local ni, nj = i + d[1], j + d[2]
+						if inside(ni, nj) and not dead[ni][nj] and getW(i, j, ni, nj) then
+							if not best or degree(ni, nj) == 1 then
+								best = { ni, nj }
+							end
+						end
+					end
+					if best then
+						setW(i, j, best[1], best[2], false)
+					end
+				end
+			end
+		end
+
+		-- 5. a few more walls knocked out, for loops
+		for i = 1, G do
+			for j = 1, G do
+				if not dead[i][j] then
+					if i < G and vWall[i][j] and not dead[i + 1][j] and rng:NextNumber() < MAZE_LOOPS then
+						vWall[i][j] = false
+					end
+					if j < G and hWall[i][j] and not dead[i][j + 1] and rng:NextNumber() < MAZE_LOOPS then
+						hWall[i][j] = false
+					end
+				end
+			end
+		end
+
+		-- the shortest way from the way in to the way out: its length in cells and its longest straight run
+		local function solve()
+			if #doors < 2 then
+				return 0, 0
+			end
+			local from, to = doors[1], doors[2]
+			local prevOf = { [from[1] * 1000 + from[2]] = false }
+			local queue, head = { from }, 1
+			while head <= #queue do
+				local c = queue[head]
+				head += 1
+				if c[1] == to[1] and c[2] == to[2] then
+					break
+				end
+				for _, n in ipairs(openNbrs(c[1], c[2])) do
+					local k = n[1] * 1000 + n[2]
+					if prevOf[k] == nil then
+						prevOf[k] = c
+						table.insert(queue, n)
+					end
+				end
+			end
+			local path, c = {}, to
+			while c do
+				table.insert(path, c)
+				c = prevOf[c[1] * 1000 + c[2]]
+				if c == nil then
+					return math.huge, math.huge -- (never happens: every live cell can be reached)
+				end
+			end
+			local straight, run, lastD = 1, 1, nil
+			for n = 2, #path do
+				local d = (path[n][1] - path[n - 1][1]) * 10 + (path[n][2] - path[n - 1][2])
+				run = (d == lastD) and run + 1 or 2
+				lastD = d
+				straight = math.max(straight, run)
+			end
+			return #path, straight
+		end
+
+		-- 6. too long a way through? knock out walls here and there, one at a time, keeping each
+		-- only if it shortens the way without making it too short or too straight
+		local len, straight = solve()
+		if #doors >= 2 then
+			local dist = math.abs(doors[1][1] - doors[2][1]) + math.abs(doors[1][2] - doors[2][2]) + 1
+			local tries = 0
+			while len > MAZE_PATH_MAX * dist and tries < 200 do
+				tries += 1
+				local i, j = rng:NextInteger(1, G), rng:NextInteger(1, G)
+				local d = MAZE_STEPS[rng:NextInteger(1, 4)]
+				local ni, nj = i + d[1], j + d[2]
+				if not dead[i][j] and inside(ni, nj) and not dead[ni][nj] and getW(i, j, ni, nj) then
+					setW(i, j, ni, nj, false)
+					local l2, s2 = solve()
+					if l2 < len and l2 >= MAZE_PATH_MIN * dist and s2 <= MAZE_MAX_STRAIGHT then
+						len, straight = l2, s2
+					else
+						setW(i, j, ni, nj, true)
+					end
+				end
+			end
+		end
+
+		-- (walls between two walled-off cells aren't needed: nobody ever sees them)
+		for i = 1, G do
+			for j = 1, G do
+				if dead[i][j] then
+					if i < G and dead[i + 1][j] then
+						vWall[i][j] = false
+					end
+					if j < G and dead[i][j + 1] then
+						hWall[i][j] = false
+					end
+				end
+			end
+		end
+		return { vWall = vWall, hWall = hWall, dead = dead, chambers = chambers, len = len, straight = straight }
 	end
-	return vWall, hWall
+
+	-- redraw it until the way through is the right length and never runs straight for long
+	local best, bestScore
+	for n = 1, 30 do
+		local lay = attempt()
+		if #doors < 2 then
+			return lay
+		end
+		local dist = math.abs(doors[1][1] - doors[2][1]) + math.abs(doors[1][2] - doors[2][2]) + 1
+		local score = math.max(0, MAZE_PATH_MIN * dist - lay.len) + math.max(0, lay.len - MAZE_PATH_MAX * dist)
+			+ 4 * math.max(0, lay.straight - MAZE_MAX_STRAIGHT)
+		lay.tries = n
+		if score == 0 then
+			return lay
+		end
+		if not best or score < bestScore then
+			best, bestScore = lay, score
+		end
+	end
+	return best
 end
 
 -- one outer wall of the maze, with doorways at the given slots ({ [slot] = height })
@@ -3251,9 +3523,58 @@ local function weatherWall(m, p, C)
 	end
 end
 
--- builds the maze. gaps = { [side] = { [slot] = doorway height } }
+-- the landmarks in the chambers: each chamber gets a different one, so players can tell where they are
+local SCRATCH = Color3.fromRGB(128, 126, 122) -- pale scratches in the dark stone
+local MAZE_LANDMARKS = {
+	-- a dry well, with a broken winch over it
+	function(m, P)
+		local ring = mk(m, "WellRing", Vector3.new(3, 8, 8), CFrame.new(P + up(1.5)) * CFrame.Angles(0, 0, math.rad(90)), MAZE_STONE_DARK, Enum.Material.Brick, {
+			Shape = Enum.PartType.Cylinder,
+		})
+		surface(ring, MAZE_VARIANT)
+		deco(m, "WellDark", Vector3.new(0.1, 6.6, 6.6), CFrame.new(P + up(3.02)) * CFrame.Angles(0, 0, math.rad(90)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, {
+			Shape = Enum.PartType.Cylinder,
+		})
+		local yaw = CFrame.Angles(0, R(0, 6.28), 0)
+		for _, x in ipairs({ -3.6, 3.6 }) do
+			mk(m, "WellPost", Vector3.new(0.6, 7, 0.6), CFrame.new(P) * yaw * CFrame.new(x, 3.5, 0), WOOD, Enum.Material.Wood)
+		end
+		mk(m, "WellBeam", Vector3.new(7.8, 0.6, 0.6), CFrame.new(P) * yaw * CFrame.new(0, 6.8, 0) * CFrame.Angles(0, 0, math.rad(4)), WOOD, Enum.Material.Wood)
+		deco(m, "WellRope", Vector3.new(0.12, 4.5, 0.12), CFrame.new(P) * yaw * CFrame.new(0.4, 4.4, 0), Color3.fromRGB(70, 58, 40), Enum.Material.Fabric)
+	end,
+	-- a fallen column: its stump still standing, the drums lying where they rolled
+	function(m, P)
+		local yaw = R(0, 6.28)
+		local base = CFrame.new(P) * CFrame.Angles(0, yaw, 0)
+		mk(m, "ColumnBase", Vector3.new(5.6, 1.2, 5.6), base * CFrame.new(0, 0.6, 0), MAZE_STONE_DARK, Enum.Material.Slate)
+		mk(m, "ColumnStump", Vector3.new(4.2, 4, 4), base * CFrame.new(0, 3.2, 0) * CFrame.Angles(0, 0, math.rad(90)), MAZE_STONE, Enum.Material.Slate, {
+			Shape = Enum.PartType.Cylinder,
+		})
+		for n, d in ipairs({ 4.4, 7.6 }) do
+			mk(m, "ColumnDrum", Vector3.new(3.8, 3.6, 3.6), base * CFrame.new(d, 1.8, (n - 1.5) * 1.4) * CFrame.Angles(0, R(-0.4, 0.4), 0), MAZE_STONE:Lerp(MAZE_STONE_DARK, R(0, 0.5)), Enum.Material.Slate, {
+				Shape = Enum.PartType.Cylinder,
+			})
+		end
+		mk(m, "ColumnCapital", Vector3.new(4.4, 1.6, 4.4), base * CFrame.new(-4, 1.6, 3.4) * CFrame.Angles(R(-0.5, 0.5), R(0, 3), math.rad(70)), MAZE_STONE_DARK, Enum.Material.Slate)
+	end,
+	-- a stone urn on a plinth
+	function(m, P)
+		mk(m, "Plinth", Vector3.new(4.6, 3, 4.6), CFrame.new(P + up(1.5)) * CFrame.Angles(0, R(0, 6.28), 0), MAZE_STONE_DARK, Enum.Material.Slate)
+		if not floorProp(m, "StoneUrn", P + up(3), CFrame.Angles(0, R(0, 6.28), 0), 3.6, true) then
+			mk(m, "Urn", Vector3.new(3.2, 2.8, 2.8), CFrame.new(P + up(4.6)) * CFrame.Angles(0, 0, math.rad(90)), MAZE_STONE, Enum.Material.Slate, {
+				Shape = Enum.PartType.Cylinder,
+			})
+			mk(m, "UrnLip", Vector3.new(0.6, 3.4, 3.4), CFrame.new(P + up(6.2)) * CFrame.Angles(0, 0, math.rad(90)), MAZE_STONE_DARK, Enum.Material.Slate, {
+				Shape = Enum.PartType.Cylinder,
+			})
+		end
+	end,
+}
+
+-- builds the maze. gaps = { [side] = { [slot] = doorway height } }, doors = the cells just inside
+-- them (way in first). Returns the layout (carveMaze).
 -- (it yields now and then: the model isn't in the world yet, so nothing sees it half-built)
-local function buildMaze(m, C, gaps)
+local function buildMaze(m, C, gaps, doors)
 	local G = MAZE_G
 	surface(mk(m, "Floor", Vector3.new(MAZE_OUTER, 2, MAZE_OUTER), CFrame.new(C + up(-1)), MAZE_FLOOR, Enum.Material.Cobblestone), "CatacombFloor")
 	mk(m, "Ceiling", Vector3.new(MAZE_OUTER, 2, MAZE_OUTER), CFrame.new(C + up(H + 1)), Color3.fromRGB(34, 34, 36), Enum.Material.Slate)
@@ -3265,7 +3586,9 @@ local function buildMaze(m, C, gaps)
 
 	-- inner walls. Runs along X own the grid points they pass; runs along Z stop at those (and
 	-- split there), so no two walls ever overlap and every corner is closed.
-	local vWall, hWall = carveMaze()
+	local layout = carveMaze(doors)
+	local vWall, hWall, dead = layout.vWall, layout.hWall, layout.dead
+	print(("[Tomb] Stone Maze: way through %d corridors (longest straight %d), %d chambers, drawn in %d tries"):format(layout.len, layout.straight, #layout.chambers, layout.tries or 1))
 	local owned = {}
 	local function key(x, z)
 		return x * 1000 + z
@@ -3338,7 +3661,7 @@ local function buildMaze(m, C, gaps)
 					back = dd -- the open side
 				end
 			end
-			if n == 3 and back then
+			if n == 3 and back and not dead[i][j] then
 				table.insert(deadEnds, { i = i, j = j, open = Vector3.new(back[1], 0, back[2]) })
 			end
 		end
@@ -3355,12 +3678,86 @@ local function buildMaze(m, C, gaps)
 		end
 	end
 
+	-- every cell people can walk in (cells walled off by carveMaze are left out)
+	local live = {}
+	for i = 1, G do
+		for j = 1, G do
+			if not dead[i][j] then
+				table.insert(live, { i, j })
+			end
+		end
+	end
+
 	-- loose stones scattered down the corridors
-	for _ = 1, rng:NextInteger(4, 9) * MAZE_SIZE * MAZE_SIZE do
-		local mid = C + Vector3.new(slotCentre(rng:NextInteger(1, G)), 0, slotCentre(rng:NextInteger(1, G)))
+	for _ = 1, math.floor(rng:NextInteger(4, 9) * MAZE_SIZE * MAZE_SIZE) do
+		local c = live[rng:NextInteger(1, #live)]
+		local mid = C + Vector3.new(slotCentre(c[1]), 0, slotCentre(c[2]))
 		local sz = R(0.6, 1.6)
 		deco(m, "Rubble", Vector3.new(sz * R(1, 1.6), sz * 0.6, sz), CFrame.new(mid + Vector3.new(R(-3, 3), sz * 0.25, R(-3, 3))) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-0.3, 0.3)), MAZE_STONE_DARK, Enum.Material.Slate)
 	end
+
+	-- LANDMARKS: things to recognise a place by, all in the same dark stone (no bright colours)
+	-- the chambers, each with its own centrepiece and one low candle you can spot down the corridors
+	local kinds = shuffled({ 1, 2, 3 })
+	for n, ch in ipairs(layout.chambers) do
+		local P = C + Vector3.new(mazeLine(ch.i), 0, mazeLine(ch.j))
+		deco(m, "ChamberFlags", Vector3.new(MAZE_PITCH * 2 - MT - 1, 0.12, MAZE_PITCH * 2 - MT - 1), CFrame.new(P + up(0.06)), Color3.fromRGB(44, 44, 46), Enum.Material.Slate)
+		MAZE_LANDMARKS[kinds[(n - 1) % #kinds + 1]](m, P)
+		local corner = Vector3.new(rng:NextNumber() < 0.5 and -1 or 1, 0, rng:NextNumber() < 0.5 and -1 or 1)
+		candle(m, P + corner * (MAZE_PITCH - MT / 2 - 1.5), R(0.5, 0.9), 0.4)
+	end
+
+	-- the face of the wall on side `d` of cell (i, j) (inner walls are thinner than the outer ones)
+	local function wallFace(i, j, d)
+		local ni, nj = i + d[1], j + d[2]
+		local outer = ni < 1 or ni > G or nj < 1 or nj > G
+		local n = Vector3.new(d[1], 0, d[2])
+		return C + Vector3.new(slotCentre(i), 0, slotCentre(j)) + n * (MAZE_PITCH / 2 - (outer and 0 or MT / 2)), n
+	end
+
+	-- tally marks scratched into the stone by someone who was lost in here (four strokes and one across)
+	local marked = 0
+	for _ = 1, 60 do
+		if marked >= MAZE_MARKS then
+			break
+		end
+		local c = live[rng:NextInteger(1, #live)]
+		local d = MAZE_STEPS[rng:NextInteger(1, 4)]
+		if closed(c[1], c[2], d[1], d[2]) then
+			marked += 1
+			local face, n = wallFace(c[1], c[2], d)
+			local along = Vector3.new(n.Z, 0, n.X)
+			local at = face - n * 0.03 + along * R(-2.5, 2.5) + up(R(4.2, 5.4))
+			local look = CFrame.lookAt(at, at - n)
+			for k = 1, rng:NextInteger(3, 4) do
+				deco(m, "Tally", Vector3.new(0.12, 1.5, 0.05), look * CFrame.new((k - 2.5) * 0.42, R(-0.08, 0.08), 0) * CFrame.Angles(0, 0, R(-0.08, 0.08)), SCRATCH, Enum.Material.Slate)
+			end
+			deco(m, "Tally", Vector3.new(0.12, 2.1, 0.05), look * CFrame.Angles(0, 0, math.rad(62)), SCRATCH, Enum.Material.Slate)
+		end
+	end
+
+	-- rusted chains hanging down over a few corridors (well above head height)
+	for _ = 1, MAZE_CHAINS do
+		local c = live[rng:NextInteger(1, #live)]
+		local top = C + Vector3.new(slotCentre(c[1]) + R(-2, 2), H, slotCentre(c[2]) + R(-2, 2))
+		local links = rng:NextInteger(10, 15)
+		for k = 1, links do
+			deco(m, "ChainLink", Vector3.new(0.18, 0.95, 0.5), CFrame.new(top - up(k * 0.8)) * CFrame.Angles(0, (k % 2) * math.rad(90), 0), IRON, Enum.Material.Metal)
+		end
+		deco(m, "ChainHook", Vector3.new(0.2, 1.1, 0.8), CFrame.new(top - up(links * 0.8 + 0.9)) * CFrame.Angles(0, 0, math.rad(25)), IRON, Enum.Material.Metal)
+	end
+
+	-- where people can walk, for the monsters: G x G characters, "1" = open, "0" = walled off
+	local open = table.create(G * G)
+	for j = 1, G do
+		for i = 1, G do
+			open[(j - 1) * G + i] = dead[i][j] and "0" or "1"
+		end
+	end
+	m:SetAttribute("MazeOpen", table.concat(open))
+	m:SetAttribute("MazeCells", G)
+	m:SetAttribute("MazePitch", MAZE_PITCH)
+	return layout
 end
 
 -- the middle of the corridor cell just inside doorway `slot` on side `s`
@@ -3510,7 +3907,7 @@ local function generateNext()
 		if entrance then
 			gaps[entrance] = { [inSlot] = DH }
 		end
-		buildMaze(model, C, gaps)
+		buildMaze(model, C, gaps, entrance and { mazeDoorIJ(entrance, inSlot), mazeDoorIJ(exit, outSlot) } or { mazeDoorIJ(exit, outSlot) })
 		model:SetAttribute("Center", C)
 		model:SetAttribute("Half", MAZE_OUTER / 2)
 		model:SetAttribute("ExitPos", nil) -- (no exit marker in the maze: finding the way out is the point)
