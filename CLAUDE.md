@@ -95,13 +95,18 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Revive markers: SpinetinglerRevive tags them `ReviveMarker`; SpinetinglerReviveMarker draws them.
 
 ## Death, revive and the round start
-- Death is server-side: on `Died` SpinetinglerRevive takes the body's network ownership. A revive sets
-  the player's `ReviveAt` attribute, then `LoadCharacter()` (fresh body for everyone, old one destroyed),
-  health = REVIVE_HEALTH x MaxHealth. Never disable the humanoid's Dead state on a client: an old
-  `SpinetinglerDowned` client did that (dead on the server, walking on its own screen). It now sits
-  disabled in `ServerStorage.RemovedScripts`; don't put it back.
+- Health 0 means DOWN, not dead (SpinetinglerRevive + the `SpinetinglerDowned` client): the Dead state
+  is disabled on BOTH server and client, so both agree; you crawl (CRAWL_SPEED 4) with BLEED_OUT
+  (60 s), a teammate holds R on the `RevivePrompt` to get you up in the same body (no respawn,
+  items kept). Character attributes: `Downed`, `BleedOutAt` (server time), `AllowDeath` (set when it
+  really dies: bled out, or nobody left standing; the client then re-enables Dead). Only then does
+  `Died` fire (death screen, spectating, network ownership taken). Never disable Dead on the client
+  alone: that was the old desync (dead on the server, walking on its own screen).
+- Monster kill scripts (DigClient, WallCrawlerClient, HorrorDeathScreen, DemonAI) hand the camera
+  back when the victim is only `Downed`. `ReviveAt` / the loading screen's revive-spawn branch are from
+  the old respawn revive and are no longer set; harmless, left in place.
 - `StarterCharacterScripts.Health` (Studio only) is a custom regen that never heals at 0 HP. Keep it.
-- LocalScripts directly in StarterGui re-run on every spawn: the menu returns early when `ReviveAt` is set.
+- LocalScripts directly in StarterGui re-run on every spawn.
 - BruteAI sets `ReplicatedStorage.RoundStartedAt` (server time) when the game starts running;
   `SpinetinglerRoundWarning` shows "RUN. DON'T LET IT CATCH YOU." once per value of it.
 - The first Brute waits FIRST_SPAWN_DELAY (60 s) after that, then spawns FIRST_SPAWN_ROOMS_BEHIND (5)

@@ -21,6 +21,11 @@
 
 	If you die to something else (a fall, etc.) there is no brute to show,
 	so you just get a red flash and the black death text.
+
+	GOING DOWN (SpinetinglerRevive): when you're "killed" but your team can still revive you,
+	the scare plays then, and afterwards your view comes back so you can crawl. Only if you
+	actually die (the time runs out, or nobody is left standing) do you get the black death
+	text and spectating, without the scare a second time.
 ]]
 
 local RunService = game:GetService("RunService")
@@ -207,13 +212,9 @@ local function endScare(cam)
 	task.wait(1.5)
 end
 
-local function runScare(char)
-	if active then
-		return
-	end
-	active = true
-
-	local cam = workspace.CurrentCamera
+-- the scare itself: the brute in your face, or (killed by something with its own scare) nothing
+-- extra, or a red flash
+local function playScare(char, cam)
 	local brute = not char:GetAttribute("KilledBy") and findBrute(char) -- (Dig already did its own scare)
 	local skull = brute and brute:FindFirstChild("BruteSkull")
 
@@ -371,6 +372,13 @@ local function runScare(char)
 		blur:Destroy()
 		cracks:ClearAllChildren()
 		tint.BackgroundTransparency = 1
+	elseif char:GetAttribute("KilledBy") == "Demon" then
+		-- the demon plays its own kill (DemonClient): let it finish, no second scream over it
+		local K = require(game:GetService("ReplicatedStorage"):WaitForChild("DemonModel")).KILL
+		task.wait(K.length - K.strike)
+	elseif char:GetAttribute("KilledBy") then
+		-- (Dig plays its own: DigClient)
+		task.wait(0.8)
 	else
 		-- nothing to show: dim red flash
 		if sound then
@@ -379,6 +387,38 @@ local function runScare(char)
 		overlay.BackgroundColor3 = Color3.fromRGB(70, 0, 0)
 		overlay.BackgroundTransparency = 0.4
 		task.wait(0.5)
+	end
+end
+
+local scared = setmetatable({}, { __mode = "k" }) -- [character] = its scare already played
+
+-- `downed`: you've gone down, not died: the scare, then your view back so you can crawl
+local function runScare(char, downed)
+	while active do
+		task.wait(0.1) -- (down and then dead close together: one after the other)
+	end
+	active = true
+	local cam = workspace.CurrentCamera
+	if not scared[char] then
+		scared[char] = true
+		playScare(char, cam)
+	end
+
+	if downed then
+		-- Dig and the demon hand the camera back themselves; after the brute's (or the red
+		-- flash) it's ours to give back
+		if not char:GetAttribute("KilledBy") and char:GetAttribute("Downed") then
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			cam.CameraType = Enum.CameraType.Custom
+			if hum then
+				cam.CameraSubject = hum
+			end
+			cam.FieldOfView = 75
+		end
+		TweenService:Create(overlay, TweenInfo.new(0.8), { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(tint, TweenInfo.new(0.8), { BackgroundTransparency = 1 }):Play()
+		active = false
+		return
 	end
 
 	-- hard cut to black
@@ -408,6 +448,11 @@ local function setupCharacter(character)
 	end
 	humanoid.Died:Connect(function()
 		task.spawn(runScare, character)
+	end)
+	character:GetAttributeChangedSignal("Downed"):Connect(function()
+		if character:GetAttribute("Downed") then
+			task.spawn(runScare, character, true)
+		end
 	end)
 end
 

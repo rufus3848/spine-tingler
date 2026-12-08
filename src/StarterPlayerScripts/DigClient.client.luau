@@ -443,10 +443,11 @@ scareRemote.OnClientEvent:Connect(function(model)
 		for _, m in ipairs(marks) do
 			m.Visible = false
 		end
-		-- if you somehow lived (it was taken away mid-scare), hand the camera back
+		-- if you lived (it was taken away mid-scare) or you're down and crawling
+		-- (SpinetinglerRevive), hand the camera back
 		local char = player.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if hum and hum.Health > 0 then
+		if hum and (hum.Health > 0 or char:GetAttribute("Downed")) then
 			cam.CameraType = Enum.CameraType.Custom
 			cam.CameraSubject = hum
 		end

@@ -203,11 +203,12 @@ end
 local function barrier(parent, cf)
 	local plank = part(parent, "BarrierPlank", Vector3.new(6, 0.8, 0.25), cf * CFrame.new(0, 2.8, 0), Color3.fromRGB(200, 120, 30), Enum.Material.Wood)
 	for i = -2, 2 do
-		part(parent, "BarrierStripe", Vector3.new(0.5, 0.82, 0.27), plank.CFrame * CFrame.new(i * 1.2, 0, 0) * CFrame.Angles(0, 0, math.rad(35)), Color3.fromRGB(235, 230, 220), Enum.Material.SmoothPlastic, { CanCollide = false })
+		-- (stripes 0.05 proud of the plank each side: flush faces flicker)
+		part(parent, "BarrierStripe", Vector3.new(0.5, 0.82, 0.35), plank.CFrame * CFrame.new(i * 1.2, 0, 0) * CFrame.Angles(0, 0, math.rad(35)), Color3.fromRGB(235, 230, 220), Enum.Material.SmoothPlastic, { CanCollide = false })
 	end
 	for _, sx in ipairs({ -2.6, 2.6 }) do
 		for _, sz in ipairs({ -0.5, 0.5 }) do
-			part(parent, "BarrierLeg", Vector3.new(0.25, 3.2, 0.25), cf * CFrame.new(sx, 1.5, 0) * CFrame.Angles(math.rad(sz * 30), 0, 0), Color3.fromRGB(70, 60, 50), Enum.Material.Wood)
+			part(parent, "BarrierLeg", Vector3.new(0.25, 3.2, 0.25), cf * CFrame.new(sx + sz * 0.6, 1.5, 0) * CFrame.Angles(math.rad(sz * 30), 0, 0), Color3.fromRGB(70, 60, 50), Enum.Material.Wood)
 		end
 	end
 end
@@ -272,12 +273,14 @@ local function buildScene(room)
 	local rng = Random.new(1789)
 
 	-- 3. the shaft: old brick walls from Room 1's ceiling up to the street
-	local shaftH = SHAFT_DEPTH
+	-- (no face of the shaft is allowed to sit exactly on another one: flush faces flicker.
+	-- The walls stop just under the road, and the side pair is a hair narrower at the corners)
+	local shaftH = SHAFT_DEPTH - 0.1
 	local midY = ceilingTop + shaftH / 2
 	local w = HOLE_HALF * 2 + 4
 	for _, s in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
 		local off = Vector3.new(s[1], 0, s[2]) * (HOLE_HALF + 1)
-		local size = s[1] ~= 0 and Vector3.new(2, shaftH, w) or Vector3.new(w, shaftH, 2)
+		local size = s[1] ~= 0 and Vector3.new(2, shaftH, w) or Vector3.new(w - 0.1, shaftH, 2)
 		part(m, "ShaftWall", size, CFrame.new(Vector3.new(hx, midY, hz) + off), BRICK, Enum.Material.Brick)
 	end
 	-- iron ladder rungs down one side, rusting away further down
@@ -297,29 +300,31 @@ local function buildScene(room)
 		l.Color = Color3.fromRGB(140, 170, 110)
 		l.Parent = holder
 	end
-	for _ = 1, 14 do
+	for i = 1, 14 do
 		local sx = rng:NextNumber() < 0.5 and 1 or -1
 		local y = streetY - rng:NextNumber(4, SHAFT_DEPTH - 6)
-		part(m, "Damp", Vector3.new(0.05, rng:NextNumber(4, 12), rng:NextNumber(2, 5)), CFrame.new(hx + sx * (HOLE_HALF - 0.02), y, hz + rng:NextNumber(-4, 4)), Color3.fromRGB(26, 30, 22), Enum.Material.SmoothPlastic, { CanCollide = false, Transparency = 0.2 })
+		part(m, "Damp", Vector3.new(0.05, rng:NextNumber(4, 12), rng:NextNumber(2, 5)), CFrame.new(hx + sx * (HOLE_HALF - 0.05 - i * 0.012), y, -- (each stain its own distance off the wall: overlapping stains don't flicker)
+			 hz + rng:NextNumber(-4, 4)), Color3.fromRGB(26, 30, 22), Enum.Material.SmoothPlastic, { CanCollide = false, Transparency = 0.2 })
 	end
 
 	-- 4. the street: wet cobbles with the hole in the road
-	slabWithHole(m, "Street", Vector3.new(hx, streetY - 1, hz), 150, 170, 2, hx, hz, HOLE_HALF, COBBLE, Enum.Material.Cobblestone)
+	-- (the road's hole is a little wider than the shaft, so its edges hide inside the brick walls)
+	slabWithHole(m, "Street", Vector3.new(hx, streetY - 1, hz), 150, 170, 2, hx, hz, HOLE_HALF + 0.3, COBBLE, Enum.Material.Cobblestone)
 	-- pavements and kerbs along both sides
 	for _, sx in ipairs({ -1, 1 }) do
 		part(m, "Pavement", Vector3.new(14, 0.6, 170), CFrame.new(hx + sx * 30, streetY + 0.3, hz), Color3.fromRGB(58, 56, 53), Enum.Material.Slate)
-		part(m, "Kerb", Vector3.new(0.8, 0.7, 170), CFrame.new(hx + sx * 23, streetY + 0.35, hz), Color3.fromRGB(70, 68, 64), Enum.Material.Granite)
+		part(m, "Kerb", Vector3.new(0.8, 0.7, 169.8), CFrame.new(hx + sx * 23, streetY + 0.35, hz), Color3.fromRGB(70, 68, 64), Enum.Material.Granite)
 	end
 	-- a round stone collar around the opening
 	for i = 0, 23 do
 		local a = i / 24 * math.pi * 2
 		local r = 7.05
-		local pos = Vector3.new(hx + math.cos(a) * r, streetY + 0.2, hz + math.sin(a) * r)
+		local pos = Vector3.new(hx + math.cos(a) * r, streetY + 0.2 + (i % 2) * 0.04, hz + math.sin(a) * r) -- (neighbours overlap: alternate heights)
 		part(m, "HoleRim", Vector3.new(2.6, 0.5, 2.1), CFrame.lookAt(pos, Vector3.new(hx, pos.Y, hz)), STONE, Enum.Material.Granite)
 	end
 	-- corners of the square shaft under the collar, so the opening reads as round
 	for _, c in ipairs({ { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }) do
-		local pos = Vector3.new(hx + c[1] * (HOLE_HALF - 0.9), streetY - 0.6, hz + c[2] * (HOLE_HALF - 0.9))
+		local pos = Vector3.new(hx + c[1] * (HOLE_HALF - 0.9), streetY - 0.65, hz + c[2] * (HOLE_HALF - 0.9)) -- (top just under the road)
 		part(m, "HoleCorner", Vector3.new(2.4, 1.2, 2.4), CFrame.lookAt(pos, Vector3.new(hx, pos.Y, hz)) * CFrame.Angles(0, math.rad(45), 0), STONE, Enum.Material.Granite)
 	end
 	-- the iron cover, dragged off and left lying beside the hole
@@ -329,7 +334,7 @@ local function buildScene(room)
 		local x = hx + rng:NextNumber(-20, 20)
 		local z = hz + rng:NextNumber(-40, 40)
 		if math.abs(x - hx) > 10 or math.abs(z - hz) > 10 then
-			part(m, "Puddle", Vector3.new(0.05, rng:NextNumber(3, 9), rng:NextNumber(2, 6)), CFrame.new(x, streetY + 0.03, z) * CFrame.Angles(0, rng:NextNumber(0, 6.28), math.rad(90)), Color3.fromRGB(14, 16, 20), Enum.Material.Glass, { Reflectance = 0.25, CanCollide = false, Shape = Enum.PartType.Cylinder })
+			part(m, "Puddle", Vector3.new(0.05, rng:NextNumber(3, 9), rng:NextNumber(2, 6)), CFrame.new(x, streetY + 0.08, z) * CFrame.Angles(0, rng:NextNumber(0, 6.28), math.rad(90)), Color3.fromRGB(14, 16, 20), Enum.Material.Glass, { Reflectance = 0.25, CanCollide = false, Shape = Enum.PartType.Cylinder })
 		end
 	end
 	-- police barriers somebody put up and nobody listened to

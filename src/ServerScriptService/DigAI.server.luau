@@ -27,7 +27,7 @@ local T = DigModel.TIMING
 
 --// CONFIG ------------------------------------------------------
 local FIRST_WAIT = { 8, 20 } -- seconds in a cave before the first one can come
-local BETWEEN = { 25, 50 } -- seconds between appearances (per player)
+local BETWEEN = { 25, 50 } -- seconds between appearances (one Dig at a time, for the whole server)
 local AHEAD = { 34, 38, 30, 40, 26, 22 } -- studs in front of you it tries to burst out (closer only if the tunnel bends)
 local TRIGGER = 9 -- walk closer than this (studs) and it goes for you
 local MIN_HEIGHT, MAX_HEIGHT = 9, 24 -- it fills the tunnel, within these limits
@@ -49,6 +49,7 @@ scareRemote.Parent = ReplicatedStorage
 local rng = Random.new()
 local rooms = workspace:WaitForChild("TombRooms")
 local nextTry = {} -- [player] = when one may next appear for them
+local nextAny = 0 -- when the next one may appear for anyone (there is only ever one Dig at a time)
 local busy = {} -- [player] = being attacked
 local digs = {} -- [model] = { target = player }
 
@@ -465,7 +466,10 @@ while true do
 		end
 	end
 
-	-- now and then, one comes up in front of a player in the caves
+	-- now and then, one comes up in front of a player in the caves. Only ever ONE at a time for
+	-- the whole server (several players in the caves used to get one each, all at once): it picks
+	-- one of the players whose turn it is, at random.
+	local ready = {}
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local room = running and alive(plr) and not busy[plr] and inCave(plr)
 		if not room then
@@ -473,19 +477,20 @@ while true do
 		elseif not nextTry[plr] then
 			nextTry[plr] = now + rng:NextNumber(FIRST_WAIT[1], FIRST_WAIT[2])
 		elseif now >= nextTry[plr] then
-			local already = false
-			for _, info in pairs(digs) do
-				already = already or info.target == plr
-			end
-			if already or approaching[plr] then
-				nextTry[plr] = now + 3
-			elseif trySpawn(plr, room, true) then
-				-- there's room for it ahead: it starts tunnelling toward you
-				nextTry[plr] = now + T.approach + rng:NextNumber(BETWEEN[1], BETWEEN[2])
-				task.spawn(approach, plr)
-			else
-				nextTry[plr] = now + 1.5 -- no room for it here, try again shortly
-			end
+			table.insert(ready, { plr, room })
+		end
+	end
+	if #ready > 0 and now >= nextAny and not next(digs) and not next(approaching) then
+		local pick = ready[rng:NextInteger(1, #ready)]
+		local plr, room = pick[1], pick[2]
+		if trySpawn(plr, room, true) then
+			-- there's room for it ahead: it starts tunnelling toward them
+			local gap = T.approach + rng:NextNumber(BETWEEN[1], BETWEEN[2])
+			nextAny = now + gap
+			nextTry[plr] = now + gap
+			task.spawn(approach, plr)
+		else
+			nextTry[plr] = now + 1.5 -- no room for it here, try again shortly
 		end
 	end
 end

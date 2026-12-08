@@ -31,9 +31,10 @@ local EFFECTS = {
 	-- Roblox already heals 1% of max health a second: this adds the same again
 	second_wind = function(_, _, hum)
 		task.spawn(function()
-			while hum.Parent and hum.Health > 0 do
+			-- (keeps going through being downed and revived; never heals you while you're down)
+			while hum.Parent and hum:GetState() ~= Enum.HumanoidStateType.Dead do
 				local dt = task.wait(0.5)
-				if hum.Health < hum.MaxHealth then
+				if hum.Health > 0 and hum.Health < hum.MaxHealth then
 					hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * 0.01 * dt)
 				end
 			end

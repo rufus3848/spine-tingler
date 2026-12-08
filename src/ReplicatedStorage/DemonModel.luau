@@ -5,8 +5,9 @@
 	and moves it) and StarterPlayerScripts > DemonClient (which animates it on every screen).
 
 	The meshes live in the place: ServerStorage.DemonRig, a Model of six MeshParts (Head, Torso,
-	ArmL, Blade, LegL, LegR) standing on the origin and facing -Z. If it's missing, a plainer demon
-	is built out of parts instead. The joints, the eyes and the root are added here in code.
+	ArmL, Blade, LegL, LegR) standing on the origin. That mesh is modelled facing +Z, so build()
+	turns it round to face -Z like everything else here (RIG_FACES_PLUS_Z). If it's missing, a
+	plainer demon is built out of parts instead. The joints, the eyes and the root are added here in code.
 
 	All of its movement is procedural (no animation assets): the server only moves the root and
 	sets attributes on the model (State, T0); every client works out the pose from those, so
@@ -19,16 +20,16 @@ local DemonModel = {}
 DemonModel.HEIGHT = 7.4 -- studs, head to feet (a player is about 5.5)
 DemonModel.EYE_COLOR = Color3.fromRGB(255, 255, 255)
 DemonModel.EYE_SIZE = 0.09 -- each eye is a pinprick this wide (studs)
-DemonModel.STRIDE = 6.5 -- studs per step cycle (bigger = longer, heavier strides)
+DemonModel.STRIDE = 9 -- studs per step cycle, two footfalls each (bigger = longer, heavier strides)
+local RIG_FACES_PLUS_Z = true -- ServerStorage.DemonRig's face, ribs and toes point +Z (checked in Studio)
 
--- the kill, in seconds from when it catches you (the camera, sounds and pose all run on this)
+-- the kill, in seconds from when it catches you (the camera, sounds and pose all run on this).
+-- It cuts in front of you, wherever you're facing: no turning round.
 DemonModel.KILL = {
-	turn = 0.75, -- your view is dragged round onto it
-	whisper = 2.75, -- after holding on it for 2 seconds: "dont move"
-	prep = 3.55, -- it draws the blade back
-	lunge = 3.85, -- it lunges into your face
-	strike = 4.1, -- the blade goes through you (you die here)
-	length = 4.6,
+	cut = 0.07, -- one black frame while it appears in front of you
+	rear = 0.45, -- in your face, shrieking, blade going up
+	strike = 0.85, -- the blade comes down through you (you die here)
+	length = 1.4, -- then the death screen's black cut takes over
 }
 --// END CONFIG --------------------------------------------------
 
@@ -63,21 +64,19 @@ function DemonModel.solve(s)
 
 	if s.state == "Kill" then
 		local K = DemonModel.KILL
-		local breath = math.sin(c * 2.4) * 0.03
-		-- standing over you, head tilting slowly further than a neck should go
-		local tilt = ease(t / K.whisper) * 0.55
-		local lean = breath + ease((t - K.turn) / (K.whisper - K.turn)) * 0.12
-		local headIn = ease((t - K.whisper) / 0.6) * 0.35 -- leaning in to whisper
-		local prep = ease((t - K.prep) / (K.lunge - K.prep))
-		local lunge = ease((t - K.lunge) / (K.strike - K.lunge))
-		local fwd = lunge * 2.6 -- (the whole body closes in: legs and all)
-		J.Waist = CFrame.new(0, -prep * 0.35, -fwd) * A(lean + headIn * 0.3 + prep * -0.25 + lunge * 0.55, prep * -0.35 + lunge * 0.4, 0)
-		J.Neck = A(headIn + lunge * -0.4 + twitch(c, 3, 9) * 0.06, twitch(c, 4, 7) * 0.08, tilt - lunge * 0.4)
-		J.ShoulderL = A(0.2 + prep * 0.3 + lunge * 1.2, 0, 0.15 + lunge * 0.3)
-		-- the blade: hanging, raised high over its head, then slashed down and forward through you
-		J.ShoulderR = A(0.1 + prep * 2.5 - lunge * 1.7, prep * -0.3 + lunge * 0.3, -0.1 - prep * 0.3 + lunge * 0.3)
-		J.HipL = CFrame.new(0, 0, -fwd) * A(lunge * 0.45, 0, 0)
-		J.HipR = CFrame.new(0, 0, -fwd) * A(lunge * -0.35, 0, 0)
+		-- hunched right over you, head thrashing, the free hand reaching for your face, the blade
+		-- wound up high behind it... then brought down through you
+		local thrash = noise(c * 38, 11) * (1 - ease((t - K.strike) / 0.25))
+		local wind = ease(t / K.rear)
+		local slash = ease((t - K.rear) / (K.strike - K.rear))
+		local after = ease((t - K.strike) / 0.3)
+		local fwd = slash * 0.7 - after * 0.3 -- drives into the blow, then settles back
+		J.Waist = CFrame.new(0, -0.5, -fwd) * A(0.6 + slash * 0.25 + thrash * 0.08, wind * -0.35 + slash * 0.75, thrash * 0.06)
+		J.Neck = A(-0.25 - wind * 0.15 + slash * 0.2 + thrash * 0.25, noise(c * 31, 12) * 0.35 * (1 - after), 0.3 + thrash * 0.4)
+		J.ShoulderL = A(1.35 + thrash * 0.15 - slash * 0.4, 0, 0.45 - slash * 0.2)
+		J.ShoulderR = A(0.1 + wind * 2.7 - slash * 3.2, wind * -0.3 + slash * 0.55, -0.15 - wind * 0.3 + slash * 0.45)
+		J.HipL = A(0.35, 0, 0)
+		J.HipR = A(-0.3, 0, 0)
 		return J
 	end
 
@@ -132,15 +131,12 @@ function DemonModel.pose(joints, J)
 	end
 end
 
--- (server) the eyes flare when it's angered; the outline turns blood red
+-- (server) the eyes flare and the black haze thickens when it's angered
 function DemonModel.setAngered(model, on)
 	for _, d in ipairs(model:GetDescendants()) do
 		if d.Name == "EyeGlow" and d:IsA("PointLight") then
 			d.Brightness = on and 4 or 1.2
 			d.Range = on and 6 or 3.5
-		elseif d:IsA("Highlight") then
-			d.OutlineColor = on and Color3.fromRGB(120, 0, 0) or Color3.fromRGB(40, 40, 46)
-			d.OutlineTransparency = on and 0.35 or 0.7
 		elseif d.Name == "Shadow" and d:IsA("ParticleEmitter") then
 			d.Rate = on and 40 or 12
 		end
@@ -154,6 +150,15 @@ function DemonModel.build()
 	local model
 	if src then
 		model = src:Clone()
+		if RIG_FACES_PLUS_Z then
+			-- turn it round on the spot so it faces -Z (its eyes go on its face, not the back of its head)
+			local turn = CFrame.Angles(0, math.pi, 0)
+			for _, p in ipairs(model:GetDescendants()) do
+				if p:IsA("BasePart") then
+					p.CFrame = turn * p.CFrame
+				end
+			end
+		end
 	else
 		-- fallback: a gaunt figure out of plain parts (feet on the origin, facing -Z)
 		model = Instance.new("Model")
@@ -272,14 +277,6 @@ function DemonModel.build()
 	glow.Range = 3.5
 	glow.Shadows = false
 	glow.Parent = head
-
-	-- the faintest edge, so its shape still reads against the dark (it's darker than the dark)
-	local edge = Instance.new("Highlight")
-	edge.FillTransparency = 1
-	edge.OutlineColor = Color3.fromRGB(40, 40, 46)
-	edge.OutlineTransparency = 0.7
-	edge.DepthMode = Enum.HighlightDepthMode.Occluded
-	edge.Parent = model
 
 	-- black haze coming off it
 	local shadow = Instance.new("ParticleEmitter")

@@ -456,8 +456,9 @@ scareRemote.OnClientEvent:Connect(function(msg)
 		WallCrawlerModel.destroy(face)
 		local liveHum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 		cam.FieldOfView = saved.fov
-		if liveHum and liveHum.Health > 0 then
-			-- (a killing grab leaves the camera to the death screen)
+		if liveHum and (liveHum.Health > 0 or liveHum.Parent:GetAttribute("Downed")) then
+			-- (a killing grab leaves the camera to the death screen; but if you're only down and
+			-- crawling (SpinetinglerRevive), you get it back)
 			cam.CameraType = Enum.CameraType.Custom
 			cam.CameraSubject = liveHum
 		end

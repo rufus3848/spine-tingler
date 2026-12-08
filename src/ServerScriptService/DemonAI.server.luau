@@ -7,11 +7,13 @@
 
 	It lives only in the second stretch of caves (rooms 150-199). Once every living player is
 	past the fifth room of it (room 155 on), it appears out of sight a few rooms behind the
-	rearmost of them and hunts, through the tunnels, a little slower than you can sprint.
-	Get close and it snaps: it screams, it runs as fast as you can sprint, and your screen
-	bleeds red (DemonClient). If it catches you, it stands over you, your view is dragged round
-	onto it, it whispers "dont move", and it drives its blade through you: dead, but still
-	revivable by your team as usual (SpinetinglerRevive). Then it slinks back about five rooms
+	rearmost of them and hunts, through the tunnels, at your walking pace (speeding up to a little
+	under your sprint when you've got a long way ahead of it).
+	Get close and it snaps: it stands there screaming for two seconds, then charges (26, slower
+	than your sprint, but it speeds up again if you get a long way off), and your screen
+	bleeds red (DemonClient). If it catches you, it is suddenly in front of you, wherever you're
+	looking, shrieking in your face, and drives its blade down through you: you're down, and
+	your team can revive you (SpinetinglerRevive). Then it slinks back about five rooms
 	and starts hunting again. When everyone has left the stretch, it's gone.
 
 	It is one demon at a time, and the server decides everything (where it is, who it's after,
@@ -40,19 +42,24 @@ local ELIGIBLE_FROM = 155 -- every living player must have reached this room (pa
 local SPAWN_BEHIND = 3 -- it appears this many rooms behind the rearmost player (out of everyone's sight)
 
 -- Speeds (a player walks at 12 and sprints at 38: SpinetinglerSprint's WALK_SPEED / SPRINT_SPEED)
-local HUNT_SPEED = 25 -- hunting: halfway between your walk and your sprint
-local ANGER_SPEED = 38 -- angered: exactly your sprint
-local RETREAT_SPEED = 24 -- slinking back after a kill
+local HUNT_SPEED = 12 -- not angered: exactly your walk (keep equal to SpinetinglerSprint's WALK_SPEED)
+local ANGER_SPEED = 26 -- angered: a charge, but you can still out-sprint it
+local RETREAT_SPEED = HUNT_SPEED -- slinking back after a kill
+-- Catching up: the further you get from it, the faster it goes, up to a little under your sprint
+local CATCHUP_SPEED = 34 -- studs a second when you're far away (your sprint is 38)
+local CATCHUP_FROM = 110 -- studs: further than this it starts speeding up...
+local CATCHUP_TO = 200 -- ...and by this far it's at CATCHUP_SPEED
 
 -- Getting angry
 local ANGER_RANGE = 26 -- studs: this close, with a clear line to you, it snaps
-local ANGER_MIN = 4 -- seconds it stays angered at least
+local ANGER_MIN = 4 -- seconds it stays angered at least (the pause included)
+local ANGER_PAUSE = 2 -- seconds it stands still, screaming, when it snaps, before it charges
 local CALM_RANGE = 70 -- further away than this (or out of its sight for CALM_AFTER) it calms down
 local CALM_AFTER = 3
 
 -- The kill (timings in DemonModel.KILL)
 local CATCH_RANGE = 4.5 -- studs: this close and it has you
-local KILL_DISTANCE = 4.6 -- how far in front of you it stands for the kill
+local KILL_DISTANCE = 3.6 -- how far in front of you it stands for the kill (where you face, not where it came from)
 local RETREAT_ROOMS = 5 -- how far back it slinks off afterwards
 local RETREAT_TIMEOUT = 30 -- seconds; if it hasn't got there by then it starts hunting from wherever it is
 
@@ -416,14 +423,24 @@ local function kill(plr)
 	D.growl:Stop()
 	D.breath:Stop()
 	DemonModel.setAngered(D.model, true)
-	-- you're held where you stand; it stands right in front of you, on the side it came from
+	-- you're held where you stand; it's suddenly right in front of you, wherever you're facing (the
+	-- victim's own screen puts it exactly in front of their camera: DemonClient)
 	hrp.Anchored = true
 	D.frozen = hrp
-	local from = flat(D.cf.Position - hrp.Position)
-	local dir = from.Magnitude > 0.5 and from.Unit or flat(hrp.CFrame.LookVector).Unit
+	local look = flat(hrp.CFrame.LookVector)
+	local dir = look.Magnitude > 0.1 and look.Unit or Vector3.new(0, 0, -1)
 	local feet = floorAt(hrp.Position, everyoneIgnore(D.model)) or (hrp.Position - Vector3.new(0, 3, 0))
 	local spot = feet + dir * KILL_DISTANCE
 	place(CFrame.lookAt(spot, spot - dir))
+	-- its shriek, from where it stands, for everyone near (the victim hears it in their face)
+	D.lastScream = os.clock()
+	for _, spec in ipairs(SCREAM_SOUNDS) do
+		local s = sound(spec, D.model.PrimaryPart)
+		s:Play()
+		s.Ended:Once(function()
+			s:Destroy()
+		end)
+	end
 	D.model:SetAttribute("Victim", plr.UserId)
 	setState("Kill")
 	killRemote:FireClient(plr, D.model, true)
@@ -445,6 +462,10 @@ local function kill(plr)
 	end)
 	task.delay(KILL.length, function()
 		if D == me and me.killToken == token and me.state == "Kill" then
+			-- you're down, not dead (SpinetinglerRevive): let go of you so you can crawl
+			if me.frozen and me.frozen.Parent then
+				me.frozen.Anchored = false
+			end
 			me.frozen = nil
 			retreat()
 		end
@@ -530,7 +551,19 @@ local function step(dt)
 			return
 		end
 	end
-	travel(feet, D.state == "Angered" and ANGER_SPEED or HUNT_SPEED, sees, dt, hrp.Position)
+	if D.state == "Angered" and now - D.angeredAt < ANGER_PAUSE then
+		-- it has just snapped: it stands its ground, screaming at you, before it comes
+		local face = flat(hrp.Position - D.cf.Position)
+		if face.Magnitude > 0.1 then
+			place(CFrame.lookAt(D.cf.Position, D.cf.Position + face))
+		end
+		return
+	end
+	-- its own pace, but the further away you are the faster it comes, up to CATCHUP_SPEED
+	local speed = D.state == "Angered" and ANGER_SPEED or HUNT_SPEED
+	local far = math.clamp((dist - CATCHUP_FROM) / (CATCHUP_TO - CATCHUP_FROM), 0, 1)
+	speed += (math.max(speed, CATCHUP_SPEED) - speed) * far
+	travel(feet, speed, sees, dt, hrp.Position)
 end
 
 --// SPAWNING / DESPAWNING (checked once a second) --------------

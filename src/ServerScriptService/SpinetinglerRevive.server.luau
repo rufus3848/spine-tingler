@@ -1,112 +1,78 @@
 --[[
-	SPINETINGLER - Reviving
+	SPINETINGLER - Downed, bleeding out, reviving
 	------------------------------------------------------------
-	SETUP: Script in ServerScriptService (the game).
+	SETUP: Script in ServerScriptService (the game). Works with:
+	  StarterPlayerScripts > SpinetinglerDowned       keeps your body from dying while you're down,
+	                                                  the crawl, your countdown
+	  StarterPlayerScripts > SpinetinglerReviveMarker the marker your teammates see over you
+	  StarterCharacterScripts > Health                regeneration that never heals you at 0
 
-	Where a player dies, a marker with their name hangs over the body (visible
-	through walls to everyone still alive: drawn by StarterPlayerScripts >
-	SpinetinglerReviveMarker). A living teammate who walks up to it
-	and holds R for REVIVE_TIME seconds brings them back, right there, on their
-	feet. Their run carries on (TombGenerator puts them at the spot,
-	SpinetinglerProgress keeps their deepest room and doesn't pay XP twice).
-	If everyone is dead there is no one left to revive anyone: back to the menu.
+	When something kills you (your health reaches 0) you don't die: you go DOWN. You crawl
+	along the floor and you have BLEED_OUT seconds. A teammate standing next to you who holds R
+	for REVIVE_TIME seconds gets you back up, right there, with REVIVE_HEALTH of your health.
+	It's the same body: no respawn, so the menu doesn't come back, and you keep your items.
+	If the time runs out you die for real and spectate as before.
 
-	HOW A REVIVE WORKS (and why it is done this way):
-	- Death is decided here on the server. The moment a body dies, the server takes over its
-	  physics (network ownership), so the dead body lies in the same place on every screen and
-	  its own player's computer can no longer move it around.
-	- A revive is a brand new character from Player:LoadCharacter(). That replaces the old one
-	  on the server (so for everyone), the dead body is removed, and the new body is put where
-	  the old one lay. Nothing is cloned or hidden on one screen only.
+	If nobody is left standing to revive anyone (the last player standing is killed), nobody
+	goes down: they die, everyone who is down dies with them, and SpinetinglerSession takes
+	everyone back to the menu as before.
+
+	Every monster treats health 0 as dead, so a downed player is left alone.
+	Once a body really dies, the server takes over its physics (network ownership), so the corpse
+	lies in the same place on every screen.
+
+	On the character (for the clients):
+	  Downed      true while down
+	  BleedOutAt  server time (workspace:GetServerTimeNow()) when the time runs out
+	  AllowDeath  true once it really has to die (the client lets the body die)
 ]]
 
 local Players = game:GetService("Players")
+local CollectionService = game:GetService("CollectionService")
 
 --// CONFIG ------------------------------------------------------
-local REVIVE_TIME = 3 -- seconds to hold the key
+local BLEED_OUT = 60 -- seconds you have, once down
+local REVIVE_TIME = 1.5 -- seconds a teammate holds the key
 local REVIVE_KEY = Enum.KeyCode.R
 local REACH = 9 -- studs
-local REVIVE_HEALTH = 0.5 -- share of their max health a revived player comes back with (1 = full)
+local REVIVE_HEALTH = 0.5 -- fraction of max health you come back with
+local CRAWL_SPEED = 4 -- studs per second (walking is 12)
 --// END CONFIG --------------------------------------------------
 
-local markers = {} -- [player] = the marker over their body
-local reviving = {} -- [player] = true while their new body is being made (so it only happens once)
+local downed = {} -- [player] = { char, hum, hrp, prompt, walk, jumpPower, jumpHeight }
 
-local function clearMarker(plr)
-	if markers[plr] then
-		markers[plr]:Destroy()
-		markers[plr] = nil
-	end
-end
-
-local function alive(plr)
+-- on their feet: alive, not down, playing
+local function standing(plr)
 	local char = plr.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	return hum and hrp and hum.Health > 0 and hrp or nil
+	if hum and hrp and hum.Health > 0 and not char:GetAttribute("Downed") and not plr:GetAttribute("Spectating") then
+		return hrp
+	end
+	return nil
 end
 
-local function revive(plr, char, pos)
-	if reviving[plr] then
-		return
+local function anyoneStanding(except)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= except and standing(plr) then
+			return true
+		end
 	end
-	reviving[plr] = true
-	clearMarker(plr)
-	plr:SetAttribute("ReviveAt", pos) -- read by TombGenerator / SpinetinglerProgress as the new body spawns
-	local ok, err = pcall(function()
-		plr:LoadCharacter()
-	end)
-	-- (LoadCharacter removes the old body itself; this makes sure no corpse is ever left behind)
-	if char.Parent and plr.Character ~= char then
-		char:Destroy()
-	end
-	reviving[plr] = nil
-	if not ok then
-		warn("[Revive] couldn't revive " .. plr.Name .. ": " .. tostring(err))
-	end
+	return false
 end
 
-local function makeMarker(plr, char, pos)
-	local m = Instance.new("Part")
-	m.Name = "Revive_" .. plr.Name
-	m.Anchored = true
-	m.CanCollide = false
-	m.CanQuery = false
-	m.CanTouch = false
-	m.Transparency = 1
-	m.Size = Vector3.new(1, 1, 1)
-	m.Position = pos + Vector3.new(0, 1, 0)
-
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.ActionText = "Revive"
-	prompt.ObjectText = plr.DisplayName
-	prompt.KeyboardKeyCode = REVIVE_KEY
-	prompt.HoldDuration = REVIVE_TIME
-	prompt.MaxActivationDistance = REACH
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = m
-
-	-- the marker you see (bobbing, glowing, how far) is drawn by each player's
-	-- SpinetinglerReviveMarker, like the exit marker
-	m:SetAttribute("Who", plr.DisplayName)
-	m:SetAttribute("UserId", plr.UserId)
-	game:GetService("CollectionService"):AddTag(m, "ReviveMarker")
-
-	prompt.Triggered:Connect(function(reviver)
-		local hrp = alive(reviver)
-		-- the dead player must still be this body, and the reviver alive and next to it
-		if reviver == plr or not hrp or plr.Character ~= char or not plr.Parent then
-			return
+local function clearDowned(plr)
+	local d = downed[plr]
+	downed[plr] = nil
+	if d then
+		if d.prompt then
+			d.prompt:Destroy()
 		end
-		if (hrp.Position - m.Position).Magnitude > REACH + 4 then
-			return
-		end
-		print(("[Revive] %s revived %s"):format(reviver.Name, plr.Name))
-		revive(plr, char, pos)
-	end)
-
-	m.Parent = workspace
-	markers[plr] = m
+		CollectionService:RemoveTag(d.hrp, "ReviveMarker")
+		d.char:SetAttribute("Downed", nil)
+		d.char:SetAttribute("BleedOutAt", nil)
+	end
+	return d
 end
 
 -- the dead body belongs to the server from now on: it can't be moved by its own player's
@@ -121,32 +87,124 @@ local function claimBody(char)
 	end
 end
 
-local function onCharacter(plr, char)
-	clearMarker(plr)
-	local revived = plr:GetAttribute("ReviveAt") ~= nil
-	task.delay(3, function()
-		if plr.Character == char then
-			plr:SetAttribute("ReviveAt", nil)
+-- dies for real: SpinetinglerDowned lets the body die on the player's side too, then the death
+-- screen, spectating, XP and the everyone-dead countdown all follow from Humanoid.Died as before
+local function die(plr, why)
+	local d = clearDowned(plr)
+	local char = d and d.char or plr.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or char:GetAttribute("AllowDeath") then
+		return
+	end
+	print(("[Revive] %s died (%s)"):format(plr.Name, why))
+	char:SetAttribute("AllowDeath", true)
+	hum:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
+	hum.Health = 0
+	hum:ChangeState(Enum.HumanoidStateType.Dead)
+end
+
+-- nobody left on their feet: nobody can come for the ones who are down
+local function checkAllDown()
+	if next(downed) and not anyoneStanding(nil) then
+		local list = {}
+		for plr in pairs(downed) do
+			table.insert(list, plr)
+		end
+		for _, plr in ipairs(list) do
+			die(plr, "nobody left standing")
+		end
+	end
+end
+
+local function revive(plr, reviver)
+	local d = clearDowned(plr)
+	if not d then
+		return
+	end
+	print(("[Revive] %s revived %s"):format(reviver.Name, plr.Name))
+	d.char:SetAttribute("KilledBy", nil) -- (DemonAI won't hunt anyone still marked as killed)
+	d.hrp.Anchored = false
+	d.hum.WalkSpeed = d.walk
+	d.hum.JumpPower = d.jumpPower
+	d.hum.JumpHeight = d.jumpHeight
+	d.hum.Health = math.max(1, d.hum.MaxHealth * REVIVE_HEALTH)
+end
+
+local function goDown(plr, char, hum, hrp)
+	if downed[plr] or char:GetAttribute("AllowDeath") then
+		return
+	end
+	if not anyoneStanding(plr) then
+		-- the last one standing: no one to revive them, so they (and anyone down) die now
+		die(plr, "last one standing")
+		checkAllDown()
+		return
+	end
+
+	local d = { char = char, hum = hum, hrp = hrp, walk = hum.WalkSpeed, jumpPower = hum.JumpPower, jumpHeight = hum.JumpHeight }
+	downed[plr] = d
+	char:SetAttribute("Downed", true)
+	char:SetAttribute("BleedOutAt", workspace:GetServerTimeNow() + BLEED_OUT)
+	char:SetAttribute("Crouching", nil)
+	hum.WalkSpeed = CRAWL_SPEED
+	hum.JumpPower = 0
+	hum.JumpHeight = 0
+	print(("[Revive] %s is down (%d seconds to be revived)"):format(plr.Name, BLEED_OUT))
+
+	-- the revive: on the body itself, so it moves with them as they crawl
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "RevivePrompt"
+	prompt.ActionText = "Revive"
+	prompt.ObjectText = plr.DisplayName
+	prompt.KeyboardKeyCode = REVIVE_KEY
+	prompt.HoldDuration = REVIVE_TIME
+	prompt.MaxActivationDistance = REACH
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = hrp
+	d.prompt = prompt
+	prompt.Triggered:Connect(function(reviver)
+		local rhrp = standing(reviver)
+		if reviver == plr or not rhrp or downed[plr] ~= d or plr.Character ~= char then
+			return
+		end
+		if (rhrp.Position - hrp.Position).Magnitude > REACH + 4 then
+			return
+		end
+		revive(plr, reviver)
+	end)
+
+	-- the marker teammates see (drawn by SpinetinglerReviveMarker)
+	hrp:SetAttribute("Who", plr.DisplayName)
+	hrp:SetAttribute("UserId", plr.UserId)
+	CollectionService:AddTag(hrp, "ReviveMarker")
+
+	task.delay(BLEED_OUT, function()
+		if downed[plr] == d then
+			die(plr, "bled out")
 		end
 	end)
+end
+
+local function onCharacter(plr, char)
 	local hum = char:WaitForChild("Humanoid", 10)
 	local hrp = char:WaitForChild("HumanoidRootPart", 10)
 	if not (hum and hrp) then
 		return
 	end
-	if revived then
-		-- (after the perks have set their max health)
-		task.delay(0.5, function()
-			if plr.Character == char and hum.Health > 0 then
-				hum.Health = math.max(1, hum.MaxHealth * REVIVE_HEALTH)
-			end
-		end)
-	end
+	-- (the player's own side does the same: SpinetinglerDowned)
+	hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
+	hum.HealthChanged:Connect(function(health)
+		if health <= 0 and plr.Character == char then
+			goDown(plr, char, hum, hrp)
+		end
+	end)
 	hum.Died:Connect(function()
 		claimBody(char)
-		if plr.Character == char then
-			makeMarker(plr, char, hrp.Position)
+		local d = downed[plr]
+		if d and d.char == char then
+			clearDowned(plr)
 		end
+		checkAllDown()
 	end)
 end
 
@@ -164,6 +222,6 @@ for _, plr in ipairs(Players:GetPlayers()) do
 	onPlayer(plr)
 end
 Players.PlayerRemoving:Connect(function(plr)
-	clearMarker(plr)
-	reviving[plr] = nil
+	clearDowned(plr)
+	task.defer(checkAllDown) -- (the one who left may have been the last one standing)
 end)

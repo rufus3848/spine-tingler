@@ -8,9 +8,12 @@
 	  angered; looking back over its shoulder as it slinks off).
 	- When it's angered at YOU: your screen bleeds deep red, occult sigils surface faintly across
 	  it, and now and then, somewhere, small text: "they are coming".
-	- When it catches you (DemonKill): your view is dragged round onto it, held there for two
-	  seconds, it whispers "dont move" right by your ear, then lunges with its blade. The game's
-	  own death screen and spectating take over from there; your team can still revive you.
+	- Its footsteps: deep, heavy footfalls synced to its stride (louder, with a slam, when it's
+	  angered), and your view jolts with each one when it's close.
+	- When it catches you (DemonKill): one black frame, then it's right in front of wherever you're
+	  looking (you are never turned round), shrieking in your face with its blade up, and brings it
+	  down through you. The game's own death screen and spectating take over from there; your team
+	  can still revive you.
 	- Trapped between it and Dig (Dig has come up in front of you while the demon is close
 	  behind): you start breathing frantically, faster and more desperately the longer it lasts.
 ]]
@@ -37,13 +40,22 @@ local SIGILS = 5 -- how many sigils can be on screen at once (they come and go)
 local COMING_TEXT = "they are coming"
 local COMING_EVERY = { 2.5, 7 } -- seconds between the text appearing (random)
 
+-- its footsteps (all played together on every footfall, from where it is)
+local STEP_LAYERS = {
+	{ "rbxassetid://84939363835764", 3.2, { 0.4, 0.47 } }, -- your footstep, dropped way down: a huge foot
+	{ "rbxassetid://9120950231", 2.4, { 0.5, 0.6 }, 0.55 }, -- a heavy thud under it (first 0.55 s of the clip)
+}
+local STEP_ANGRY_LAYER = { "rbxassetid://7385343500", 1.2, { 0.55, 0.65 }, 0.5 } -- a slam on top while it charges
+local STEP_ANGRY_BOOST = 1.4 -- louder while angered
+local STEP_HEARING = 170 -- studs
+local STEP_SHAKE_RANGE = 45 -- studs: nearer than this, each step jolts your view
+local STEP_SHAKE = 0.7 -- degrees at point blank (doubled while it's angered)
+
 -- the kill
-local WHISPER_TEXT = "dont move" -- spoken (text to speech, pitched down, whispered)
-local WHISPER_VOICE = "9" -- the text-to-speech voice ("1" to "10")
-local WHISPER_SOUND = "rbxassetid://9126213995" -- breathy whisper bed under the words
+local KILL_DISTANCE = 3.6 -- studs in front of you it appears (keep equal to DemonAI's KILL_DISTANCE)
 local HIT_SOUNDS = { { "rbxassetid://94263689957700", 2.5, 0.9 }, { "rbxassetid://7385343500", 2, 0.75 } }
 local STING_SOUND = { "rbxassetid://6929727004", 2.2, 0.5 } -- as it lunges
-local KILL_FOV = 48
+local KILL_FOV = 52
 local KILL_LIGHT = Color3.fromRGB(200, 212, 255) -- a cold light on its face, so you see it in the dark
 
 -- trapped between it and Dig
@@ -61,7 +73,7 @@ local rng = Random.new()
 -- loaded now so they aren't late when it happens
 task.spawn(function()
 	local list = {}
-	for _, id in ipairs({ 9116461348, 9120494643, 136542763428450, 6929727004, 76863516153951 }) do
+	for _, id in ipairs({ 9116461348, 9120494643, 136542763428450, 6929727004, 76863516153951, 84939363835764, 9120950231, 7385343500, 94263689957700 }) do
 		local s = Instance.new("Sound")
 		s.SoundId = "rbxassetid://" .. id
 		table.insert(list, s)
@@ -91,8 +103,65 @@ local function myDemonState()
 	return nil
 end
 
---// ANIMATION ---------------------------------------------------
-local anim = {} -- [model] = { joints, last, phase, speed, state, t0 }
+--// ANIMATION + FOOTSTEPS ---------------------------------------
+local anim = {} -- [model] = { joints, last, phase, speed, steps }
+local stepShake = 0 -- degrees of view jolt, set by its steps, decays (applied further down)
+local clipCut = setmetatable({}, { __mode = "k" }) -- [sound] = play count, so a late cut can't stop a newer step
+
+local function stepSound(spec, parent)
+	local s = Instance.new("Sound")
+	s.SoundId = spec[1]
+	s.RollOffMode = Enum.RollOffMode.InverseTapered
+	s.RollOffMinDistance = 14
+	s.RollOffMaxDistance = STEP_HEARING
+	s.Parent = parent
+	return s
+end
+
+-- two sounds per layer, alternated, so a step never cuts off the one before it
+local function layer(spec, parent)
+	return { spec = spec, sounds = { stepSound(spec, parent), stepSound(spec, parent) }, n = 1 }
+end
+
+local function fire(l, boost, pitchUp)
+	l.n = l.n % 2 + 1
+	local s, spec = l.sounds[l.n], l.spec
+	s.Volume = spec[2] * boost
+	s.PlaybackSpeed = rng:NextNumber(spec[3][1], spec[3][2]) + pitchUp
+	s.TimePosition = 0
+	s:Play()
+	if spec[4] then
+		local n = (clipCut[s] or 0) + 1
+		clipCut[s] = n
+		task.delay(spec[4], function()
+			if clipCut[s] == n then
+				s:Stop()
+			end
+		end)
+	end
+end
+
+local function footstep(a, root, angry, dist)
+	if dist > STEP_HEARING then
+		return
+	end
+	if not a.steps then
+		a.steps = { angry = layer(STEP_ANGRY_LAYER, root) }
+		for i, spec in ipairs(STEP_LAYERS) do
+			a.steps[i] = layer(spec, root)
+		end
+	end
+	local boost, up = angry and STEP_ANGRY_BOOST or 1, angry and 0.05 or 0
+	for _, l in ipairs(a.steps) do
+		fire(l, boost, up)
+	end
+	if angry then
+		fire(a.steps.angry, 1, 0)
+	end
+	if dist < STEP_SHAKE_RANGE then
+		stepShake = math.max(stepShake, STEP_SHAKE * (angry and 2 or 1) * (1 - dist / STEP_SHAKE_RANGE) ^ 2)
+	end
+end
 CollectionService:GetInstanceRemovedSignal("Demon"):Connect(function(m)
 	anim[m] = nil
 end)
@@ -115,8 +184,13 @@ RunService:BindToRenderStep("DemonPose", Enum.RenderPriority.Camera.Value - 1, f
 				moved = 0 -- (a jump, not a step)
 			end
 			a.speed += ((dt > 0 and moved / dt or 0) - a.speed) * math.min(1, dt * 8)
-			a.phase = (a.phase + moved / DemonModel.STRIDE) % 1
+			local advanced = a.phase + moved / DemonModel.STRIDE
+			local footfall = math.floor(advanced * 2) > math.floor(a.phase * 2) -- (a foot lands at 0 and 0.5)
+			a.phase = advanced % 1
 			local state = m:GetAttribute("State") or "Hunt"
+			if footfall and state ~= "Kill" then
+				footstep(a, root, state == "Angered", (root.Position - camPos).Magnitude)
+			end
 			DemonModel.pose(a.joints, DemonModel.solve({
 				state = state,
 				t = now - (m:GetAttribute("T0") or now),
@@ -348,65 +422,22 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 
 --// THE KILL ----------------------------------------------------
+-- It never turns you round: it appears in front of wherever you're looking (on your screen it's
+-- put exactly in front of your camera; everyone else sees where the server put it, in front of you).
 local killing = nil -- the model, while the sequence plays
 
-local flash = Instance.new("Frame")
-flash.Size = UDim2.fromScale(1, 1)
-flash.BackgroundColor3 = Color3.fromRGB(150, 0, 0)
-flash.BackgroundTransparency = 1
-flash.BorderSizePixel = 0
 local killGui = Instance.new("ScreenGui")
 killGui.Name = "DemonKill"
 killGui.IgnoreGuiInset = true
 killGui.ResetOnSpawn = false
 killGui.DisplayOrder = 62
 killGui.Parent = playerGui
+local flash = Instance.new("Frame")
+flash.Size = UDim2.fromScale(1, 1)
+flash.BackgroundColor3 = Color3.new(0, 0, 0)
+flash.BackgroundTransparency = 1
+flash.BorderSizePixel = 0
 flash.Parent = killGui
-
--- "dont move", spoken by a voice made from text, pitched down, close and breathy. Made (and
--- loaded) when the kill starts; returns the function that says it.
-local function prepareWhisper(near)
-	local parts = {}
-	local ok = pcall(function()
-		local tts = Instance.new("AudioTextToSpeech")
-		tts.Text = WHISPER_TEXT
-		tts.VoiceId = WHISPER_VOICE
-		tts.Speed = 0.72
-		tts.Pitch = -6
-		tts.Volume = 1.2
-		local pitch = Instance.new("AudioPitchShifter")
-		pitch.Pitch = 0.78
-		local reverb = Instance.new("AudioReverb")
-		reverb.WetLevel = -8
-		reverb.DecayTime = 0.9
-		local out = Instance.new("AudioDeviceOutput")
-		parts = { tts, pitch, reverb, out }
-		for _, i in ipairs(parts) do
-			i.Parent = near
-		end
-		local function wire(a, b)
-			local w = Instance.new("Wire")
-			w.SourceInstance, w.TargetInstance = a, b
-			w.Parent = near
-			table.insert(parts, w)
-		end
-		wire(tts, pitch)
-		wire(pitch, reverb)
-		wire(reverb, out)
-	end)
-	if not ok then
-		warn("[Demon] couldn't make the whisper (text to speech unavailable)")
-	end
-	return function()
-		oneShot(WHISPER_SOUND, 0.35, 0.8)
-		if parts[1] then
-			parts[1]:Play()
-		end
-		for _, i in ipairs(parts) do
-			Debris:AddItem(i, 4)
-		end
-	end
-end
 
 local faceLight = Instance.new("Part")
 faceLight.Name = "DemonKillLight"
@@ -418,12 +449,16 @@ faceLight.CanQuery = false
 faceLight.CanTouch = false
 local lamp = Instance.new("PointLight")
 lamp.Color = KILL_LIGHT
-lamp.Range = 13
-lamp.Brightness = 2.4
+lamp.Range = 11
+lamp.Brightness = 2.6
 lamp.Shadows = true
 lamp.Parent = faceLight
 
-local function endKill(cam, oldFov, model)
+local wallParams = RaycastParams.new()
+wallParams.FilterType = Enum.RaycastFilterType.Exclude
+wallParams.RespectCanCollide = true
+
+local function endKill(cam, oldFov)
 	RunService:UnbindFromRenderStep("DemonKillCam")
 	faceLight.Parent = nil
 	cam.FieldOfView = oldFov
@@ -432,15 +467,6 @@ local function endKill(cam, oldFov, model)
 	cam.CameraType = Enum.CameraType.Custom
 	if hum then
 		cam.CameraSubject = hum
-	end
-	-- the angered sounds come back up (they were hushed for the whisper)
-	if model then
-		for _, s in ipairs(model:GetDescendants()) do
-			if s:IsA("Sound") and s:GetAttribute("_v") then
-				s.Volume = s:GetAttribute("_v")
-				s:SetAttribute("_v", nil)
-			end
-		end
 	end
 	killing = nil
 end
@@ -451,7 +477,7 @@ killRemote.OnClientEvent:Connect(function(model, start)
 	end
 	if not start then
 		if killing == model then
-			killing = false -- (the loop below sees this and ends)
+			killing = false -- (the camera loop below sees this and ends)
 		end
 		return
 	end
@@ -461,69 +487,80 @@ killRemote.OnClientEvent:Connect(function(model, start)
 	local head = model:FindFirstChild("Head", true)
 	local char = player.Character
 	local myHead = char and char:FindFirstChild("Head")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not (head and myHead and hum) then
+	if not (head and myHead and hrp and hum) then
 		return
 	end
 	killing = model
 	local cam = workspace.CurrentCamera
-	local from, oldFov = cam.CFrame, cam.FieldOfView
+	local oldFov = cam.FieldOfView
+
+	-- the way you're facing right now (yaw only: you are never turned)
+	local look = cam.CFrame.LookVector * Vector3.new(1, 0, 1)
+	if look.Magnitude < 0.1 then
+		look = hrp.CFrame.LookVector * Vector3.new(1, 0, 1)
+	end
+	look = look.Magnitude > 0.1 and look.Unit or Vector3.new(0, 0, -1)
+	local eye = myHead.Position + Vector3.new(0, 0.3, 0) + look * 0.6 -- (just in front of your own head)
+
+	-- it stands right in front of you; nearer if there's a wall, so it's never inside it
+	wallParams.FilterDescendantsInstances = { char, model }
+	local wall = workspace:Raycast(eye, look * KILL_DISTANCE, wallParams)
+	local dist = math.clamp(wall and wall.Distance + 1.2 or KILL_DISTANCE, 2.2, KILL_DISTANCE)
+	local feetY = hrp.Position.Y - hrp.Size.Y / 2 - hum.HipHeight
+	local spot = Vector3.new(eye.X, feetY, eye.Z) + look * dist
+	model:PivotTo(CFrame.lookAt(spot, spot - look)) -- (on your screen only; the server moves it on after)
+
 	cam.CameraType = Enum.CameraType.Scriptable
-	local whisper = prepareWhisper(myHead)
+	flash.BackgroundColor3 = Color3.new(0, 0, 0)
+	flash.BackgroundTransparency = 0 -- one black frame hides it appearing
+	faceLight.Parent = workspace
 	local start0 = os.clock()
 	local cues = {
-		{ KILL.whisper, function()
-			-- everything else goes quiet around the words
-			for _, s in ipairs(model:GetDescendants()) do
-				if s:IsA("Sound") and not s:GetAttribute("_v") then
-					s:SetAttribute("_v", s.Volume)
-					s.Volume *= 0.1
-				end
-			end
-			whisper()
-		end },
-		{ KILL.lunge - 0.08, function()
+		{ KILL.cut, function()
+			flash.BackgroundTransparency = 1
 			oneShot(STING_SOUND[1], STING_SOUND[2], STING_SOUND[3])
 		end },
 		{ KILL.strike, function()
 			for _, h in ipairs(HIT_SOUNDS) do
 				oneShot(h[1], h[2], h[3])
 			end
-			flash.BackgroundTransparency = 0.1
+			flash.BackgroundColor3 = Color3.fromRGB(150, 0, 0)
+			flash.BackgroundTransparency = 0.05
 		end },
 	}
-	local eye0 = myHead.Position + Vector3.new(0, 0.35, 0)
-	faceLight.Parent = workspace
-	RunService:BindToRenderStep("DemonKillCam", Enum.RenderPriority.Camera.Value + 2, function()
+	RunService:BindToRenderStep("DemonKillCam", Enum.RenderPriority.Camera.Value + 2, function(dt)
 		local t = os.clock() - start0
-		if killing ~= model or t > KILL.length or not model.Parent then
-			endKill(cam, oldFov, model)
+		if killing ~= model or t > KILL.length or not model.Parent or not head.Parent then
+			endKill(cam, oldFov)
 			return
 		end
 		local face = head.Position
-		-- held on it, breathing; drawn in a little as it leans in to whisper; then it's in your face
-		local push = math.clamp((t - KILL.whisper) / (KILL.lunge - KILL.whisper), 0, 1) * 0.6
-		local eye = eye0 + (face - eye0).Unit * push
-		local amp = 0.004 + (t > KILL.lunge and 0.05 or 0) + (t > KILL.strike and 0.2 * math.exp(-(t - KILL.strike) * 6) or 0)
-		local shake = CFrame.Angles(math.noise(t * 28, 1) * amp, math.noise(t * 28, 2) * amp, math.noise(t * 22, 3) * amp)
-		local sway = CFrame.Angles(math.sin(t * 1.7) * 0.006, math.sin(t * 1.3) * 0.008, 0) -- (your own breathing)
-		local cf = CFrame.lookAt(eye, face) * sway * shake
-		if t < KILL.turn then
-			-- dragged round: slow to start, whipping through the middle, settling on it
-			local k = t / KILL.turn
-			k = k < 0.5 and 4 * k ^ 3 or 1 - (-2 * k + 2) ^ 3 / 2
-			cf = from:Lerp(cf, k)
-		end
-		if t > KILL.strike then
-			local k = math.clamp((t - KILL.strike) / 0.15, 0, 1)
-			cf *= CFrame.Angles(0, 0, 0.35 * k) * CFrame.new(0.3 * k, -0.4 * k, 0)
+		-- look at its face by tilting up or down only, never sideways
+		local h = math.max(0.6, (face - eye):Dot(look))
+		local aim = eye + look * h
+		aim = Vector3.new(aim.X, face.Y, aim.Z)
+		local struck = t >= KILL.strike
+		local amp = struck and 0.22 * math.exp(-(t - KILL.strike) * 7) or 0.015 + 0.035 * math.min(1, t / KILL.rear)
+		local shake = CFrame.Angles(math.noise(t * 30, 1) * amp, math.noise(t * 30, 2) * amp, math.noise(t * 24, 3) * amp * 0.8)
+		local cf = CFrame.lookAt(eye, aim) * shake
+		if struck then
+			-- knocked down and sideways by the blow
+			local k = math.clamp((t - KILL.strike) / 0.35, 0, 1)
+			k = 1 - (1 - k) ^ 3
+			cf *= CFrame.Angles(-0.25 * k, 0, 0.55 * k) * CFrame.new(0.2 * k, -1.4 * k, 0)
+			flash.BackgroundTransparency = math.min(1, flash.BackgroundTransparency + dt * 1.6)
 		end
 		cam.CFrame = cf
-		-- the light hangs just below your eyes, between you and it
-		faceLight.CFrame = CFrame.new(eye + (face - eye).Unit * 1.2 - Vector3.new(0, 0.9, 0))
-		local close = math.clamp((t - KILL.prep) / (KILL.strike - KILL.prep), 0, 1)
-		cam.FieldOfView = oldFov + (KILL_FOV - oldFov) * math.min(1, t / KILL.turn) * 0.5 + (KILL_FOV - oldFov) * 0.5 * close
-		flash.BackgroundTransparency = math.min(1, flash.BackgroundTransparency + 0.025)
+		-- a cold light hanging between you and it, so its face reads in the dark
+		faceLight.CFrame = CFrame.new(eye + (face - eye).Unit * 1 - Vector3.new(0, 0.7, 0))
+		-- narrow (it fills the screen), pushing in as the blade comes, then thrown wide by the hit
+		if struck then
+			cam.FieldOfView = KILL_FOV + (oldFov + 10 - KILL_FOV) * math.min(1, (t - KILL.strike) / 0.12)
+		else
+			cam.FieldOfView = KILL_FOV - 6 * (t / KILL.strike)
+		end
 		for i = #cues, 1, -1 do
 			if t >= cues[i][1] then
 				local f = cues[i][2]
@@ -539,6 +576,29 @@ player.CharacterAdded:Connect(function()
 	if killing then
 		killing = false
 	end
+end)
+
+--// ITS FOOTSTEPS: THE JOLT ----------------------------------------
+-- Same pattern as SpinetinglerSprint: take the jolt off just before Roblox's camera reads the
+-- view, put it back on after, so it never accumulates.
+local jolt, joltOn = CFrame.identity, false
+RunService:BindToRenderStep("DemonStepJoltPre", Enum.RenderPriority.Camera.Value - 2, function()
+	if joltOn then
+		joltOn = false
+		local cam = workspace.CurrentCamera
+		cam.CFrame *= jolt:Inverse()
+	end
+end)
+RunService:BindToRenderStep("DemonStepJolt", Enum.RenderPriority.Camera.Value + 3, function(dt)
+	stepShake *= math.exp(-dt * 10)
+	local cam = workspace.CurrentCamera
+	if stepShake < 0.01 or killing or cam.CameraType == Enum.CameraType.Scriptable then
+		return
+	end
+	local k, c = math.rad(stepShake), os.clock()
+	jolt = CFrame.Angles(-k, k * 0.5 * math.noise(c * 25, 1), k * 0.7 * math.noise(c * 25, 2))
+	cam.CFrame *= jolt
+	joltOn = true
 end)
 
 --// TRAPPED BETWEEN TWO OF THEM ----------------------------------

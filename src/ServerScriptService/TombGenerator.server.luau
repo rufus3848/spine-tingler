@@ -2141,8 +2141,11 @@ local function buildPassage(m, C, entrance, exit, W)
 			grid[i][j] = lane
 			if lane then
 				table.insert(lanes, { cx = cx, cz = cz, w = x1 - x0, l = z1 - z0 })
-				-- low ceiling
-				mk(m, "LowCeiling", Vector3.new(x1 - x0, 1.2, z1 - z0), CFrame.new(C + Vector3.new(cx, PASSAGE_CEILING + 0.6, cz)), DARK_STONE, Enum.Material.Slate)
+				-- low ceiling: solid stone right up to the room's real ceiling. (A thin slab left a
+				-- hollow attic above the lane, open through the top of the 14-stud doorways, and
+				-- players who got up there were trapped.)
+				local fill = H - PASSAGE_CEILING
+				mk(m, "LowCeiling", Vector3.new(x1 - x0, fill, z1 - z0), CFrame.new(C + Vector3.new(cx, PASSAGE_CEILING + fill / 2, cz)), DARK_STONE, Enum.Material.Slate)
 			else
 				mk(m, "PassageStone", Vector3.new(x1 - x0, H, z1 - z0), CFrame.new(C + Vector3.new(cx, H / 2, cz)), STONE, WALL_MATERIAL)
 			end
