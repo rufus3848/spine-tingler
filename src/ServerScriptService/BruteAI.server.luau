@@ -13,7 +13,7 @@
 	THE CYCLE (counted in ROOMS of progress, never in seconds):
 	"Progress" is the furthest room any player has reached (TombGenerator's TombRoom attribute).
 	1. GracePeriod: nothing hunts you for the first GRACE_ROOMS rooms (10).
-	2. Chasing: it comes out near (or ahead of) the players and hunts them for a random
+	2. Chasing: it comes out in a room a living player is in and hunts them for a random
 	   CHASE_ROOMS_MIN-CHASE_ROOMS_MAX rooms (6-10), rolled again every cycle.
 	3. Despawning: it stops, pauses, then sinks smoothly into the floor.
 	4. Underground: gone for UNDERGROUND_ROOMS rooms (4).
@@ -77,12 +77,23 @@ local WALL_STEP_DISTANCE = 6 -- studs it then steps forward into the room
 local WALL_STEP_SPEED = 8 -- walking speed for that step
 local WALL_STEP_TIME = 1.5 -- gives up on the step after this long
 
--- Where it comes back
-local EMERGE_ROOMS_AHEAD = 1 -- it comes out in a player's room or up to this many rooms ahead
-local EMERGE_SEARCH_ROOMS = 3 -- if those have no space (Narrow Passages), it looks this many rooms further either way
+-- Where it comes back: ONLY in a room a living player is standing in right now (picked at random
+-- if players are in different rooms). If none of those rooms has space (Narrow Passages are too
+-- low), it waits and tries again every second until one does.
 local EMERGE_MIN_DISTANCE = 30 -- studs: it never comes out closer than this to any player
 local EMERGE_MAX_DISTANCE = 140 -- studs: it prefers spots at most this far from the nearest player
-local WALL_CLEARANCE = 14 -- studs of clear wall height it needs to push out of a wall
+local WALL_CLEARANCE = 14 -- studs of clear height it needs to stand up (and to push out of a wall)
+
+-- Ground emergence effects (only when it rises out of the floor, never for the wall)
+local GROUND_FX = true -- false = no dust, stones or rumble
+local GROUND_FX_DUST_COLOR = Color3.fromRGB(64, 57, 49) -- dirty grey-brown
+local GROUND_FX_DUST_DARK = Color3.fromRGB(38, 34, 30) -- what the dust darkens to as it fades
+local GROUND_FX_STONES = 10 -- small stones thrown up (half at the start, half at the impact)
+local GROUND_FX_RUMBLE = "rbxassetid://9112775181" -- the low rumble while it rises (Dig's tunnelling rumble)
+local GROUND_FX_RUMBLE_VOLUME = 1.4
+local GROUND_FX_IMPACT = "rbxassetid://9120950231" -- the heavy thud when its body is fully out
+local GROUND_FX_IMPACT_VOLUME = 1.2
+-- (the camera shake for nearby players is in BruteAnimation's CONFIG: EMERGE_SHAKE...)
 
 -- TESTING HELPER: the brute stands still for this long after it has come out.
 -- Set GRACE_PERIOD_ENABLED = false for the real game (it goes straight to the stare).
@@ -744,6 +755,40 @@ local function spawnBrute(cf)
 	root.Anchored = true
 	model:PivotTo(cf)
 	hum.WalkSpeed = 0
+
+	-- STAYING ON ITS FEET. It used to tip over now and then as it appeared: its Humanoid could
+	-- drop into the FallingDown / Ragdoll / PlatformStanding states (a bump from a wall, prop or
+	-- the floor as physics took over), and nothing held its body upright. Those states are
+	-- switched off, and a soft upright constraint keeps it standing; it can still turn, walk,
+	-- crawl, climb steps and attack as normal. (release() lets go of it cleanly after emerging.)
+	for _, st in ipairs({
+		Enum.HumanoidStateType.FallingDown,
+		Enum.HumanoidStateType.Ragdoll,
+		Enum.HumanoidStateType.PlatformStanding,
+		Enum.HumanoidStateType.Seated,
+		Enum.HumanoidStateType.Swimming,
+		Enum.HumanoidStateType.Climbing,
+		Enum.HumanoidStateType.Flying,
+		Enum.HumanoidStateType.StrafingNoPhysics,
+	}) do
+		hum:SetStateEnabled(st, false)
+	end
+	hum.PlatformStand = false
+	hum.AutoRotate = true
+	local upAttach = Instance.new("Attachment")
+	upAttach.Name = "UprightAttachment"
+	upAttach.Axis = Vector3.yAxis
+	upAttach.SecondaryAxis = Vector3.xAxis
+	upAttach.Parent = root
+	local upright = Instance.new("AlignOrientation")
+	upright.Name = "KeepUpright"
+	upright.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	upright.Attachment0 = upAttach
+	upright.AlignType = Enum.AlignType.PrimaryAxisParallel
+	upright.PrimaryAxis = Vector3.yAxis
+	upright.MaxTorque = 1e7
+	upright.Responsiveness = 60
+	upright.Parent = root
 	model:SetAttribute("Crawl", false)
 	model:SetAttribute("Action", "Emerge")
 	model:SetAttribute("FlashCount", 0)
@@ -901,12 +946,202 @@ local function despawn(after)
 	end)
 end
 
--- Lets go of it once it is out, and starts the chase
-local function finishEmerge(m, chaseEnd)
+-- GROUND EMERGENCE EFFECTS: dust, grit, a few small stones, a low rumble, then a heavy impact
+-- and a slow dust cloud when its body is fully out. They are made here on the server, so every
+-- player nearby sees and hears them; BruteAnimation shakes the camera of players within its
+-- EMERGE_SHAKE_RANGE. Everything removes itself after a few seconds. (Wall emergence keeps its
+-- own small puff of grit and never plays these.)
+local SMOKE_TEXTURE = "rbxasset://textures/particles/smoke_main.dds"
+
+local function emitter(parent, props)
+	local e = Instance.new("ParticleEmitter")
+	e.Rate = 0
+	e.LightInfluence = 1 -- lit by the tomb's own (dim) light, so it never glows
+	e.LightEmission = 0
+	e.EmissionDirection = Enum.NormalId.Top
+	for k, v in pairs(props) do
+		e[k] = v
+	end
+	e.Parent = parent
+	return e
+end
+
+local function dustSequence()
+	return ColorSequence.new(GROUND_FX_DUST_COLOR, GROUND_FX_DUST_DARK)
+end
+
+-- small stones thrown up out of the floor (they never collide with players)
+local function throwStones(pos, count)
+	for _ = 1, count do
+		local r = Instance.new("Part")
+		r.Name = "BruteDebris"
+		local s = rng:NextNumber(0.25, 0.65)
+		r.Size = Vector3.new(s, s * rng:NextNumber(0.6, 1), s * rng:NextNumber(0.7, 1.2))
+		r.Material = Enum.Material.Slate
+		r.Color = Color3.fromRGB(rng:NextInteger(46, 64), rng:NextInteger(42, 56), rng:NextInteger(36, 48))
+		r.CanQuery = false
+		r.CanTouch = false
+		r.CastShadow = false
+		r.CollisionGroup = "Brute" -- (the Brute's group never collides with players)
+		local a = rng:NextNumber(0, math.pi * 2)
+		local out = Vector3.new(math.cos(a), 0, math.sin(a))
+		r.CFrame = CFrame.new(pos + out * rng:NextNumber(0.5, 2.5) + Vector3.new(0, 0.6, 0))
+			* CFrame.Angles(rng:NextNumber(0, 6), rng:NextNumber(0, 6), 0)
+		r.Parent = workspace
+		r.AssemblyLinearVelocity = out * rng:NextNumber(4, 10) + Vector3.new(0, rng:NextNumber(10, 20), 0)
+		r.AssemblyAngularVelocity = Vector3.new(rng:NextNumber(-8, 8), rng:NextNumber(-8, 8), rng:NextNumber(-8, 8))
+		Debris:AddItem(r, rng:NextNumber(2.5, 3.5))
+	end
+end
+
+-- Starts the effects at `pos` (the floor point). Returns { impact = fn, stop = fn }.
+local function groundEmergeFx(pos)
+	if not GROUND_FX then
+		return { impact = function() end, stop = function() end }
+	end
+	local holder = Instance.new("Part")
+	holder.Name = "BruteEmergeFx"
+	holder.Anchored = true
+	holder.CanCollide = false
+	holder.CanQuery = false
+	holder.CanTouch = false
+	holder.CastShadow = false
+	holder.Transparency = 1
+	holder.Size = Vector3.new(7, 0.2, 7)
+	holder.CFrame = CFrame.new(pos + Vector3.new(0, 0.15, 0))
+
+	-- the first burst of dust as the floor breaks
+	local burst = emitter(holder, {
+		Texture = SMOKE_TEXTURE,
+		Color = dustSequence(),
+		Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.5), NumberSequenceKeypoint.new(1, 5) }),
+		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.45), NumberSequenceKeypoint.new(1, 1) }),
+		Lifetime = NumberRange.new(1.2, 2.5),
+		Speed = NumberRange.new(4, 9),
+		SpreadAngle = Vector2.new(70, 70),
+		Drag = 3,
+		Acceleration = Vector3.new(0, -2, 0),
+		Rotation = NumberRange.new(0, 360),
+		RotSpeed = NumberRange.new(-40, 40),
+	})
+	-- the steady dust while it pushes itself up
+	local rising = emitter(holder, {
+		Texture = SMOKE_TEXTURE,
+		Color = dustSequence(),
+		Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 3.5) }),
+		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 1) }),
+		Lifetime = NumberRange.new(1, 2),
+		Speed = NumberRange.new(1, 3),
+		SpreadAngle = Vector2.new(50, 50),
+		Drag = 2,
+		Rotation = NumberRange.new(0, 360),
+		RotSpeed = NumberRange.new(-25, 25),
+	})
+	-- fine grit and gravel that falls straight back down
+	local grit = emitter(holder, {
+		Color = ColorSequence.new(Color3.fromRGB(44, 39, 34)),
+		Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.18), NumberSequenceKeypoint.new(1, 0.1) }),
+		Lifetime = NumberRange.new(0.6, 1.1),
+		Speed = NumberRange.new(9, 17),
+		SpreadAngle = Vector2.new(35, 35),
+		Acceleration = Vector3.new(0, -60, 0),
+	})
+	-- the ring of dust pushed out along the floor when its body lands
+	local ring = emitter(holder, {
+		Texture = SMOKE_TEXTURE,
+		Color = dustSequence(),
+		Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 2), NumberSequenceKeypoint.new(1, 7) }),
+		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.4), NumberSequenceKeypoint.new(1, 1) }),
+		Lifetime = NumberRange.new(1, 2),
+		Speed = NumberRange.new(10, 16),
+		SpreadAngle = Vector2.new(85, 85),
+		Drag = 4,
+		Rotation = NumberRange.new(0, 360),
+	})
+	-- the slow cloud that hangs there and fades
+	local cloud = emitter(holder, {
+		Texture = SMOKE_TEXTURE,
+		Color = dustSequence(),
+		Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 6), NumberSequenceKeypoint.new(1, 12) }),
+		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.65), NumberSequenceKeypoint.new(1, 1) }),
+		Lifetime = NumberRange.new(4, 6),
+		Speed = NumberRange.new(0.3, 1.2),
+		SpreadAngle = Vector2.new(80, 80),
+		Acceleration = Vector3.new(0, 0.4, 0),
+		Rotation = NumberRange.new(0, 360),
+		RotSpeed = NumberRange.new(-10, 10),
+	})
+
+	local rumble = addSound(holder, GROUND_FX_RUMBLE, GROUND_FX_RUMBLE_VOLUME, true)
+	if rumble then
+		rumble.PlaybackSpeed = 0.75 -- lower and heavier
+		rumble.RollOffMinDistance = 12
+		rumble.RollOffMaxDistance = 140
+	end
+	local thud = addSound(holder, GROUND_FX_IMPACT, GROUND_FX_IMPACT_VOLUME)
+	if thud then
+		thud.PlaybackSpeed = 0.8
+		thud.RollOffMinDistance = 12
+		thud.RollOffMaxDistance = 140
+	end
+
+	holder.Parent = workspace
+	Debris:AddItem(holder, GROUND_RISE_TIME + 9) -- (whatever happens, it all goes)
+	burst:Emit(35)
+	grit:Emit(25)
+	throwStones(pos, math.ceil(GROUND_FX_STONES / 2))
+	rising.Rate = 20
+	if rumble then
+		rumble:Play()
+	end
+
+	local function fadeRumble()
+		if rumble then
+			game:GetService("TweenService"):Create(rumble, TweenInfo.new(1.5), { Volume = 0 }):Play()
+		end
+	end
+	return {
+		impact = function()
+			rising.Rate = 0
+			ring:Emit(30)
+			cloud:Emit(8)
+			grit:Emit(15)
+			throwStones(pos, math.floor(GROUND_FX_STONES / 2))
+			if thud then
+				thud:Play()
+			end
+			fadeRumble()
+		end,
+		stop = function()
+			rising.Rate = 0
+			fadeRumble()
+		end,
+	}
+end
+
+-- Lets go of the (anchored) brute: stood exactly upright at `cf`, nothing moving, normal walking
+-- state, simulated by the server. Before this it was held in place for the whole emergence.
+local function release(m, cf)
+	local look = cf.LookVector * Vector3.new(1, 0, 1)
+	if look.Magnitude < 0.1 then
+		look = Vector3.zAxis
+	end
+	m.root.CFrame = CFrame.lookAt(cf.Position, cf.Position + look.Unit)
+	m.root.AssemblyLinearVelocity = Vector3.zero
+	m.root.AssemblyAngularVelocity = Vector3.zero
+	m.hum.PlatformStand = false
+	m.hum.Sit = false
 	m.root.Anchored = false
 	pcall(function()
 		m.root:SetNetworkOwner(nil) -- the server simulates it, so it never lags
 	end)
+	m.hum:ChangeState(Enum.HumanoidStateType.Running)
+end
+
+-- Starts the chase once it is out and standing
+local function finishEmerge(m, chaseEnd)
+	release(m, m.root.CFrame)
+	m.hum:MoveTo(m.root.Position)
 	m.spawnY = m.root.Position.Y
 	m.lastStuckPos = m.root.Position
 	m.lastStuckCheck = os.clock()
@@ -923,7 +1158,7 @@ local function emerge(spot, chaseEnd)
 	local m
 	if spot.kind == "wall" then
 		local n = spot.normal
-		local y = Vector3.new(0, spot.stand.Y + LEG_TOTAL - spot.hit.Y, 0)
+		local y = Vector3.new(0, LEG_TOTAL, 0)
 		local inWall = CFrame.lookAt(spot.hit - n * 3.5 + y, spot.hit + n * 10 + y)
 		local out = CFrame.lookAt(spot.hit + n * 3.5 + y, spot.hit + n * 10 + y)
 		setCycle("WallEmergence", chaseEnd)
@@ -932,10 +1167,7 @@ local function emerge(spot, chaseEnd)
 		dustBurst(spot.hit + n * 0.5 + Vector3.new(0, 5, 0), n)
 		if slide(m, inWall, out, WALL_PUSH_TIME) then
 			-- the step into the room: walking, but still no attacks or pathfinding
-			m.root.Anchored = false
-			pcall(function()
-				m.root:SetNetworkOwner(nil)
-			end)
+			release(m, out)
 			setState(m, "Step")
 			m.hum.WalkSpeed = WALL_STEP_SPEED
 			m.hum:MoveTo(spot.stand)
@@ -952,16 +1184,22 @@ local function emerge(spot, chaseEnd)
 		local below = standRoot - Vector3.new(0, LEG_TOTAL + 9, 0)
 		setCycle("GroundEmergence", chaseEnd)
 		m = spawnBrute(below)
-		local height = bodyHeight(m)
-		below = standRoot - Vector3.new(0, height + 1, 0)
+		below = standRoot - Vector3.new(0, bodyHeight(m) + 1, 0)
 		m.root.CFrame = below
 		dprint(("rises out of the floor in room %d"):format(spot.room))
-		dustBurst(spot.stand + Vector3.new(0, 0.2, 0), Vector3.yAxis)
-		slide(m, below, standRoot, GROUND_RISE_TIME)
+		-- (BruteAnimation shakes nearby cameras from these)
+		m.model:SetAttribute("EmergeFrom", spot.stand)
+		m.model:SetAttribute("EmergeTime", GROUND_RISE_TIME)
+		m.model:SetAttribute("EmergeAt", workspace:GetServerTimeNow())
+		local fx = groundEmergeFx(spot.stand)
+		if slide(m, below, standRoot, GROUND_RISE_TIME) then
+			fx.impact()
+		else
+			fx.stop()
+		end
 	end
 	busy = false
 	if M == m and m.model.Parent then
-		m.hum:MoveTo(m.root.Position)
 		finishEmerge(m, chaseEnd)
 		return true
 	end
@@ -972,31 +1210,49 @@ end
 local GRID_STEP = 6.5 -- studs between the floor spots it tries in a room
 local SIDES = { Vector3.xAxis, -Vector3.xAxis, Vector3.zAxis, -Vector3.zAxis }
 
--- Picks a spot in a generated room the Brute is allowed in: in a room a player is in, or up to
--- EMERGE_ROOMS_AHEAD rooms ahead of one, never within EMERGE_MIN_DISTANCE of anyone, and only
--- where a path leads from it to the players. If none of those rooms has the space (a run of
--- Narrow Passages), it looks one room further ahead / behind at a time, up to EMERGE_SEARCH_ROOMS.
--- wantWall = a spot in front of a wall it can push out of. Returns nil if there is none right now.
+local function shuffle(list)
+	for i = #list, 2, -1 do
+		local j = rng:NextInteger(1, i)
+		list[i], list[j] = list[j], list[i]
+	end
+end
+
+-- the room (from getRooms) that `pos` is standing in, or nil (in a passage between rooms, say)
+local function roomAt(rooms, pos)
+	for _, r in ipairs(rooms) do
+		local off = pos - r.center
+		if math.abs(off.X) <= r.half and math.abs(off.Z) <= r.half and off.Y > -8 and off.Y < 40 then
+			return r
+		end
+	end
+	return nil
+end
+
+-- OCCUPIED ROOMS ONLY: it may only come out in a room that a living (standing, not downed)
+-- player is standing in right now. Each player's room is worked out from where their body
+-- actually is, against the generated rooms (the Stone Maze is never one of them). Several
+-- players in one room count as one room. The rooms are tried in random order; the first one
+-- with a good spot wins: enough clearance, at least EMERGE_MIN_DISTANCE from every player, and
+-- a path from it to the nearest player. wantWall = a spot in front of a wall it can push out of.
+-- Returns nil if no occupied room has one right now (the main loop tries again a second later).
 local function pickEmergeSpot(rooms, wantWall)
-	local positions, ignore = {}, {}
-	local tierOf = {} -- room number -> how far outside the preferred rooms it is (0 = preferred)
+	local positions, ignore, occupied, seen = {}, {}, {}, {}
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local char, _, hrp = activeCharacter(plr)
-		if hrp then
+		if hrp and not char:GetAttribute("Downed") then
 			table.insert(positions, hrp.Position)
 			table.insert(ignore, char)
-			local r = plr:GetAttribute("TombRoom")
-			if typeof(r) == "number" then
-				for i = r - EMERGE_SEARCH_ROOMS, r + EMERGE_ROOMS_AHEAD + EMERGE_SEARCH_ROOMS do
-					local tier = i < r and r - i or math.max(0, i - (r + EMERGE_ROOMS_AHEAD))
-					tierOf[i] = math.min(tierOf[i] or math.huge, tier)
-				end
+			local r = roomAt(rooms, hrp.Position)
+			if r and not seen[r.idx] then
+				seen[r.idx] = true
+				table.insert(occupied, r)
 			end
 		end
 	end
-	if #positions == 0 then
+	if #occupied == 0 then
 		return nil
 	end
+	shuffle(occupied)
 	for _, d in ipairs(CollectionService:GetTagged("Brute")) do
 		table.insert(ignore, d)
 	end
@@ -1050,120 +1306,111 @@ local function pickEmergeSpot(rooms, wantWall)
 		end
 		return false
 	end
+	local function insideRoom(r, p)
+		local off = p - r.center
+		return math.abs(off.X) <= r.half - 2 and math.abs(off.Z) <= r.half - 2
+	end
 
-	local out = {}
-	for tier = 0, EMERGE_SEARCH_ROOMS do
-		for _, r in ipairs(rooms) do
-			if tierOf[r.idx] == tier then
-				if wantWall then
-					for _, dir in ipairs(SIDES) do
-						local side = Vector3.new(-dir.Z, 0, dir.X)
-						for _, lateral in ipairs({ -24, -12, 12, 24 }) do
-							local base = r.center + side * lateral
-							local hit = workspace:Raycast(base + Vector3.new(0, 7, 0), dir * (r.half + 12), params)
-							if hit and math.abs(hit.Normal.Y) < 0.3 then
-								local n = Vector3.new(hit.Normal.X, 0, hit.Normal.Z).Unit
-								local d0 = (hit.Position - (base + Vector3.new(0, 7, 0))).Magnitude
-								-- the wall must be solid from the floor to WALL_CLEARANCE (not a doorway)
-								local solid = true
-								for _, h in ipairs({ 1.5, 4, WALL_CLEARANCE - 1 }) do
-									local h2 = workspace:Raycast(base + Vector3.new(0, h, 0), dir * (r.half + 12), params)
-									if not h2 or math.abs((h2.Position - (base + Vector3.new(0, h, 0))).Magnitude - d0) > 1.5 then
-										solid = false
-										break
-									end
-								end
-								local wallPoint = Vector3.new(hit.Position.X, r.center.Y, hit.Position.Z)
-								local stand = solid and floorAt(wallPoint + n * (3.5 + WALL_STEP_DISTANCE))
-								if stand and headroom(stand) and not blocked(stand) then
-									-- the strip of floor it pushes out over must be clear
-									local mid = wallPoint + n * ((3.5 + WALL_STEP_DISTANCE) / 2 + 0.5) + Vector3.new(0, WALL_CLEARANCE / 2 + 1, 0)
-									local box = CFrame.lookAt(mid, mid + n)
-									local clear = #workspace:GetPartBoundsInBox(box, Vector3.new(7, WALL_CLEARANCE - 2, 3.5 + WALL_STEP_DISTANCE - 1), overlap) == 0
-									-- and nobody may see the back of the wall it starts in
-									local back = wallPoint - n * 5 + Vector3.new(0, 6, 0)
-									local dist = nearestTo(stand)
-									if clear and dist >= EMERGE_MIN_DISTANCE and not seenFromPlayers(back) then
-										table.insert(out, {
-											kind = "wall",
-											stand = stand,
-											hit = Vector3.new(hit.Position.X, stand.Y, hit.Position.Z),
-											normal = n,
-											face = n,
-											room = r.idx,
-											dist = dist,
-										})
-									end
-								end
+	local function spotsIn(r)
+		local out = {}
+		if wantWall then
+			for _, dir in ipairs(SIDES) do
+				local side = Vector3.new(-dir.Z, 0, dir.X)
+				for _, lateral in ipairs({ -24, -12, 12, 24 }) do
+					local base = r.center + side * lateral
+					local hit = workspace:Raycast(base + Vector3.new(0, 7, 0), dir * (r.half + 12), params)
+					if hit and math.abs(hit.Normal.Y) < 0.3 then
+						local n = Vector3.new(hit.Normal.X, 0, hit.Normal.Z).Unit
+						local d0 = (hit.Position - (base + Vector3.new(0, 7, 0))).Magnitude
+						-- the wall must be solid from the floor to WALL_CLEARANCE (not a doorway)
+						local solid = true
+						for _, h in ipairs({ 1.5, 4, WALL_CLEARANCE - 1 }) do
+							local h2 = workspace:Raycast(base + Vector3.new(0, h, 0), dir * (r.half + 12), params)
+							if not h2 or math.abs((h2.Position - (base + Vector3.new(0, h, 0))).Magnitude - d0) > 1.5 then
+								solid = false
+								break
 							end
 						end
-					end
-				else
-					local reach = r.half - 6
-					for x = -reach, reach, GRID_STEP do
-						for z = -reach, reach, GRID_STEP do
-							local stand = floorAt(r.center + Vector3.new(x, 0, z))
-							if stand and nearestTo(stand) >= EMERGE_MIN_DISTANCE and headroom(stand) and not blocked(stand) then
-								table.insert(out, { kind = "ground", stand = stand, room = r.idx, dist = nearestTo(stand) })
+						local wallPoint = Vector3.new(hit.Position.X, r.center.Y, hit.Position.Z)
+						local stand = solid and floorAt(wallPoint + n * (3.5 + WALL_STEP_DISTANCE))
+						if stand and insideRoom(r, stand) and headroom(stand) and not blocked(stand) then
+							-- the strip of floor it pushes out over must be clear
+							local mid = wallPoint + n * ((3.5 + WALL_STEP_DISTANCE) / 2 + 0.5) + Vector3.new(0, WALL_CLEARANCE / 2 + 1, 0)
+							local box = CFrame.lookAt(mid, mid + n)
+							local clear = #workspace:GetPartBoundsInBox(box, Vector3.new(7, WALL_CLEARANCE - 2, 3.5 + WALL_STEP_DISTANCE - 1), overlap) == 0
+							-- and nobody may see the back of the wall it starts in
+							local back = wallPoint - n * 5 + Vector3.new(0, 6, 0)
+							local dist = nearestTo(stand)
+							if clear and dist >= EMERGE_MIN_DISTANCE and not seenFromPlayers(back) then
+								table.insert(out, {
+									kind = "wall",
+									stand = stand,
+									hit = Vector3.new(hit.Position.X, stand.Y, hit.Position.Z),
+									normal = n,
+									face = n,
+									room = r.idx,
+									dist = dist,
+								})
 							end
 						end
 					end
 				end
 			end
+		else
+			local reach = r.half - 6
+			for x = -reach, reach, GRID_STEP do
+				for z = -reach, reach, GRID_STEP do
+					local stand = floorAt(r.center + Vector3.new(x, 0, z))
+					if stand and nearestTo(stand) >= EMERGE_MIN_DISTANCE and headroom(stand) and not blocked(stand) then
+						table.insert(out, { kind = "ground", stand = stand, room = r.idx, dist = nearestTo(stand) })
+					end
+				end
+			end
 		end
-		if #out > 0 then
-			break -- (the nearest rooms that have space win)
-		end
-	end
-	if #out == 0 then
-		return nil
+		return out
 	end
 
-	-- within EMERGE_MAX_DISTANCE first, then the room furthest along (ahead of the players), then the closest
-	table.sort(out, function(a, b)
-		local ia, ib = a.dist <= EMERGE_MAX_DISTANCE, b.dist <= EMERGE_MAX_DISTANCE
-		if ia ~= ib then
-			return ia
-		end
-		if a.room ~= b.room then
-			return a.room > b.room
-		end
-		return a.dist < b.dist
-	end)
-
-	-- a few of the best, in random order, and the first one with a path to the players wins
-	local pool = {}
-	for i = 1, math.min(4, #out) do
-		table.insert(pool, out[i])
-	end
-	for i = #pool, 2, -1 do
-		local j = rng:NextInteger(1, i)
-		pool[i], pool[j] = pool[j], pool[i]
-	end
 	local path = PathfindingService:CreatePath({
 		AgentRadius = 2.5,
 		AgentHeight = 9.5,
 		AgentCanJump = false,
 		AgentCanClimb = false,
 	})
-	for _, spot in ipairs(pool) do
-		-- face the nearest player
-		local best, bestD = positions[1], math.huge
-		for _, q in ipairs(positions) do
-			local d = (q - spot.stand).Magnitude
-			if d < bestD then
-				best, bestD = q, d
+	for _, r in ipairs(occupied) do
+		local out = spotsIn(r)
+		-- a few spots at random, those within EMERGE_MAX_DISTANCE of a player first
+		local near, far = {}, {}
+		for _, s in ipairs(out) do
+			table.insert(s.dist <= EMERGE_MAX_DISTANCE and near or far, s)
+		end
+		shuffle(near)
+		shuffle(far)
+		for _, s in ipairs(far) do
+			table.insert(near, s)
+		end
+		local pool = {}
+		for i = 1, math.min(4, #near) do
+			table.insert(pool, near[i])
+		end
+		for _, spot in ipairs(pool) do
+			-- face the nearest player
+			local best, bestD = positions[1], math.huge
+			for _, q in ipairs(positions) do
+				local d = (q - spot.stand).Magnitude
+				if d < bestD then
+					best, bestD = q, d
+				end
 			end
-		end
-		if spot.kind == "ground" then
-			local f = Vector3.new(best.X - spot.stand.X, 0, best.Z - spot.stand.Z)
-			spot.face = f.Magnitude > 0.1 and f.Unit or Vector3.zAxis
-		end
-		local ok = pcall(function()
-			path:ComputeAsync(spot.stand + Vector3.new(0, 1, 0), best - Vector3.new(0, 3, 0))
-		end)
-		if ok and path.Status == Enum.PathStatus.Success then
-			return spot
+			if spot.kind == "ground" then
+				local f = Vector3.new(best.X - spot.stand.X, 0, best.Z - spot.stand.Z)
+				spot.face = f.Magnitude > 0.1 and f.Unit or Vector3.zAxis
+			end
+			local ok = pcall(function()
+				path:ComputeAsync(spot.stand + Vector3.new(0, 1, 0), best - Vector3.new(0, 3, 0))
+			end)
+			if ok and path.Status == Enum.PathStatus.Success then
+				return spot
+			end
 		end
 	end
 	return nil
@@ -1664,7 +1911,7 @@ local function tryEmerge(rooms, now)
 	if not spot then
 		if now - lastWaitMessage > 5 then
 			lastWaitMessage = now
-			dprint("due to come out, but there is no reachable spot near the players yet")
+			dprint("due to come out, but no room a living player is in has space for it yet (waiting)")
 		end
 		return
 	end

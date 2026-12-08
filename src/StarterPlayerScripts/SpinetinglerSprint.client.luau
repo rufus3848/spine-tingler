@@ -32,7 +32,7 @@
 	- Hold C (or Left Ctrl) to crouch: slower, lower view.
 	- Press C while sprinting to SLIDE: a burst of speed in the direction you
 	  were running, the view drops low and tilts, then you come up (or stay
-	  crouched if you keep holding C). Costs a little stamina.
+	  crouched if you keep holding C). Costs a little stamina (StaminaConfig DASH_COST).
 
 	In first person the arms use Roblox's built-in run animation. To use
 	your own animation, paste its id into SPRINT_ANIMATION_ID.
@@ -61,7 +61,7 @@ local SLIDE_HEIGHT = 2.3 -- how far the view drops during a slide
 local SLIDE_TILT = 6 -- degrees the view rolls during a slide
 local SLIDE_FOV = 14 -- extra field of view during a slide
 local SLIDE_COOLDOWN = 0.45
-local SLIDE_STAMINA = 12
+local SLIDE_STAMINA -- (stamina per slide: ReplicatedStorage.StaminaConfig DASH_COST)
 local SLIDE_JUMP_DRAG = 0.15 -- jumping out of a slide keeps its speed in the air; this much is lost per second
 local SLIDE_JUMP_STEER = 2.5 -- how quickly you can turn in the air after a slide jump
 
@@ -71,13 +71,15 @@ local SYRINGE_SPEED_BONUS = 7 -- extra studs/second during the boost
 local SYRINGE_FOV = 6 -- extra field of view during the boost
 -- (it also refills stamina completely, and stamina does not drain during the boost)
 
--- Stamina
-local STAMINA_ENABLED = true
-local MAX_STAMINA = 120
-local DRAIN = 10 -- per second while sprinting
-local REGEN = 15 -- per second while resting
-local REGEN_DELAY = 1.2 -- seconds after sprinting before it recovers
-local EXHAUST_RECOVER = 30 -- once exhausted, sprinting returns at this much
+-- Stamina: the numbers live in ReplicatedStorage.StaminaConfig (change them there)
+local StaminaConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("StaminaConfig"))
+local STAMINA_ENABLED = StaminaConfig.ENABLED
+local MAX_STAMINA = StaminaConfig.MAX_STAMINA
+local DRAIN = StaminaConfig.SPRINT_DRAIN -- per second while sprinting
+local REGEN = StaminaConfig.REGEN -- per second while resting
+local REGEN_DELAY = StaminaConfig.REGEN_DELAY -- seconds after sprinting before it recovers
+local EXHAUST_RECOVER = StaminaConfig.EXHAUST_RECOVER -- once exhausted, sprinting returns at this much
+SLIDE_STAMINA = StaminaConfig.DASH_COST
 
 -- Camera
 local BASE_FOV = 75

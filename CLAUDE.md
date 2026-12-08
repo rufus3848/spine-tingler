@@ -182,11 +182,21 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   SpinetinglerGlitch and SpinetinglerGlitchless read `Action`, never `State`.
 - Sinking/emerging anchor the root and slide it (the rig's AnimationConstraints are kinematic, so the
   body moves rigidly: no stretching). No attacks, flashes or pathfinding unless the cycle is Chasing.
-- Emergence spots: a grid over rooms the players are in (or EMERGE_ROOMS_AHEAD ahead), widening by up to
-  EMERGE_SEARCH_ROOMS when they have no space. Narrow Passage rooms have none (10-stud ceilings); it
-  needs WALL_CLEARANCE (14) headroom, EMERGE_MIN_DISTANCE from everyone, and a path to the nearest player.
+- Emergence (ground AND wall) only in a room a living, non-downed player is standing in, worked out
+  from their body's position against `getRooms()` (`roomAt`); occupied rooms are tried in random
+  order. Spots: a grid over the room needing WALL_CLEARANCE (14) headroom, EMERGE_MIN_DISTANCE from
+  everyone and a path to the nearest player. Narrow Passage rooms (10-stud ceilings) have none, so it
+  waits (retrying every second) until someone is in a room with space.
+- Upright: spawnBrute disables FallingDown/Ragdoll/PlatformStanding/Seated/... on its Humanoid and adds
+  `KeepUpright` (AlignOrientation, PrimaryAxisParallel to +Y) on the root; `release()` snaps it upright,
+  zeroes velocity, unanchors, sets server ownership and ChangeState(Running) after each emergence.
+- Ground emergence effects are server-made (`BruteEmergeFx` part with emitters, rumble + thud sounds,
+  `BruteDebris` stones in the Brute collision group; all Debris-cleaned). BruteAnimation shakes cameras
+  within EMERGE_SHAKE_RANGE from the model's `EmergeFrom`/`EmergeAt`/`EmergeTime` attributes.
 - Lost mid-chase (fell, or > MAX_DISTANCE from everyone): it comes straight back out near the players
   with the same chase end, without a roll. Walking into the Stone Maze removes it (Underground).
+- Stamina numbers (drain, regen, regen delay, slide/"dash" cost, max) live in
+  `ReplicatedStorage.StaminaConfig`; SpinetinglerSprint reads them.
 - Testing: lower the room counts with `TEMP TEST`, run solo, and walk rooms from the Server with
   `ServerStorage.AdminTeleportToCave:Invoke(player, room)`. Put the values back afterwards.
 

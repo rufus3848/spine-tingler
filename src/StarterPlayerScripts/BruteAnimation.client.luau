@@ -73,6 +73,14 @@ local STATE_STRENGTH = {
 	Step = 0.8,
 	Despawn = 0.6,
 }
+
+-- Ground emergence: the floor shakes for players near the spot while it rises out of it, then a
+-- short heavier jolt when its body is fully out. (BruteAI sets EmergeFrom / EmergeAt / EmergeTime.)
+local EMERGE_SHAKE = true
+local EMERGE_SHAKE_RANGE = 70 -- studs: further away than this you feel nothing
+local EMERGE_SHAKE_STRENGTH = 0.02 -- how much the view trembles while it rises (radians)
+local IMPACT_SHAKE_STRENGTH = 0.05 -- the jolt when it is fully out
+local IMPACT_SHAKE_TIME = 0.6 -- seconds the jolt takes to die away
 --// END CONFIG --------------------------------------------------
 
 local TWO_PI = math.pi * 2
@@ -1252,3 +1260,53 @@ if hitRemote then
 		end
 	end)
 end
+
+--// GROUND EMERGENCE SHAKE -------------------------------------
+-- Same trick as the stare effect: the shake is added after the camera has updated and taken off
+-- again just before the next update, so it never builds up or fights the camera.
+local shakeDelta = CFrame.new()
+local shakeApplied = false
+pcall(function()
+	RunService:UnbindFromRenderStep("BruteShakePre")
+	RunService:UnbindFromRenderStep("BruteShake")
+end)
+RunService:BindToRenderStep("BruteShakePre", Enum.RenderPriority.Camera.Value - 3, function()
+	if shakeApplied then
+		shakeApplied = false
+		local cam = workspace.CurrentCamera
+		cam.CFrame = cam.CFrame * shakeDelta:Inverse()
+	end
+end)
+RunService:BindToRenderStep("BruteShake", Enum.RenderPriority.Camera.Value + 4, function()
+	local cam = workspace.CurrentCamera
+	if not EMERGE_SHAKE or not cam or cam.CameraType ~= Enum.CameraType.Custom then
+		return
+	end
+	local now = workspace:GetServerTimeNow()
+	local amount = 0
+	for _, model in ipairs(CollectionService:GetTagged(TAG)) do
+		local at, from, dur = model:GetAttribute("EmergeAt"), model:GetAttribute("EmergeFrom"), model:GetAttribute("EmergeTime")
+		if typeof(at) == "number" and typeof(from) == "Vector3" and typeof(dur) == "number" and dur > 0 then
+			local t = now - at
+			if t >= 0 and t <= dur + IMPACT_SHAKE_TIME then
+				local d = (cam.CFrame.Position - from).Magnitude
+				if d < EMERGE_SHAKE_RANGE then
+					local near = 1 - d / EMERGE_SHAKE_RANGE
+					local s
+					if t <= dur then
+						s = EMERGE_SHAKE_STRENGTH * (0.35 + 0.65 * t / dur) -- grows as it pushes up
+					else
+						s = IMPACT_SHAKE_STRENGTH * (1 - (t - dur) / IMPACT_SHAKE_TIME)
+					end
+					amount = math.max(amount, s * near * near)
+				end
+			end
+		end
+	end
+	if amount > 0.0002 then
+		local n = os.clock() * 17
+		shakeDelta = CFrame.Angles(math.noise(n, 2.1) * amount, math.noise(n, 7.3) * amount, math.noise(n, 11.9) * amount * 0.6)
+		shakeApplied = true
+		cam.CFrame = cam.CFrame * shakeDelta
+	end
+end)
