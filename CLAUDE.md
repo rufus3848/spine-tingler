@@ -152,19 +152,31 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   biome allows. Every monster script asks `Biomes.allows("<Name>", room)` (BruteAI, CultistAI, FrightAI;
   DemonAI/DigAI are already limited to 150-199 / Dirt Tunnels). New monsters must do the same.
 - TombGenerator builds room 200 (spec kind "maze") as ONE big room, MAZE_SIZE x MAZE_SIZE normal rooms
-  (2.6 = 234 x 234 studs, MAZE_CELLS 17 x 17 corridors). `carveMaze` draws it and redraws (up to 30 tries)
-  until the way through is MAZE_PATH_MIN-MAX x the straight distance with no straight run longer than
-  MAZE_MAX_STRAIGHT: a backtracker maze, 2x2 chambers along the way, short dead-end spurs filled in
-  (dead cells are solid), some dead ends braided into loops. Landmarks (well, fallen column, urn), tally
-  marks and chains help people tell corridors apart. The room carries `MazeOpen` (G*G string of "1"/"0",
+  (2.6 = 234 x 234 studs, MAZE_CELLS 15 x 15 corridors, ~13 studs wide; ceiling H = 26). `carveMaze` draws it and
+  redraws (up to 30 tries) until the way through is MAZE_PATH_MIN-MAX x the straight distance with no straight run
+  longer than MAZE_MAX_STRAIGHT: a backtracker maze, then open places (`blocks`): MAZE_HALLS 3x3 halls and
+  MAZE_CHAMBERS 2x2 chambers spread along the way through, MAZE_OPENINGS plain 2x2 open areas (wide junctions,
+  never in a `tight` zone), short dead-end spurs filled in (dead cells are walled-off, unwalkable), some dead ends
+  braided into loops, and a last pass that joins any cut-off cell back on (or marks it dead). Landmarks: chambers
+  get a well / fallen column / urn, halls a pillared crypt (pillars on the inner grid points) or a cave-in under a
+  flickering bulb. Anything solid in a hall stands on grid points, never on a cell centre (the Mimic walks to those).
+- Zones (`mazeZones`, MAZE_ZONES Voronoi patches with noisy borders, way in always "Intact"): look per zone in
+  `MAZE_ZONE_LOOKS` (Intact = old brick, candles; Cracked = exposed concrete, dirt floor, sodium bulbs, timber
+  shoring; Damp = dark green-black, slick floor, puddles, no light, tight; Concrete = Concrete walls, stains/rust,
+  pipes, cables, steel shoring, cold bulbs). Wall runs split where the zone changes (pieces butt end to end).
+  Zone floors are non-collide `ZoneFloor` overlays 0.1 thick on top of the old cobble Floor; pipes, cables,
+  shoring and puddles are non-collide decoration (CanQuery off), so nothing to snag on and raycasts ignore them.
+  Bulbs (`mazeLamp`, Shadows on so they don't light the next corridor) tagged `TombFlicker` with the `Electric`
+  attribute stutter on/off in SpinetinglerTorchLight instead of the flame flicker.
+- The room carries `MazeOpen` (G*G string of "1"/"0",
   index (j-1)*G+i: walkable cell or not), `MazeCells` and `MazePitch` for monsters. Room 199 is forced to exit
   north so the block can't overlap earlier rooms (the path never heads south). The way in lines up with
   199's doorway; the way out is a plain, unmarked gap in the far wall, and room 201 (catacombs again)
   is placed on it through the room entry's `nextC`. Big rooms carry `half` (room table) and `Half`/`Center`
   attributes; `clearItemsIn`/`roomIndexAt` use them. The maze has no `ExitPos`, so
   SpinetinglerExitMarker shows nothing there (it also hides itself whenever the room's `Biome` is "Maze").
-  Players get `Biome` too. No planks, syringes or flesh walls there. Walls are tagged `MazeWall`
-  (MaterialService `MazeStoneBrick` on Brick).
+  Players get `Biome` too. No planks, syringes or flesh walls there. Every wall (inner, shell, seal) is tagged
+  `MazeWall`; brick zones use MaterialService `MazeStoneBrick` on Brick, the concrete zone plain Concrete.
 - `WallCrawlerAI` (server) picks a fresh wall spot per attack (weighted toward walls AHEAD of the
   player), sweeps the hand out and catches the first player it touches, damages exactly 45 once, and
   only fires `WallCrawlerEvent` (all) / `WallCrawlerScare` (victim); it never reads client input.

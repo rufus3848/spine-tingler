@@ -7,12 +7,16 @@
 	TombGenerator) flicker like a real flame: a slow breathing glow with quick
 	gutters on top, each flame out of step with the others. It runs on each
 	player's screen, so it is smooth and costs no network traffic.
+	Lights with the Electric attribute (the bare bulbs in the Stone Maze) burn
+	steady instead, then now and then go through a bad spell of stuttering
+	on and off; their bulb goes dark with them.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
 local RunService = game:GetService("RunService")
 
 local MAX_DISTANCE = 140 -- flames further than this from the camera aren't updated
+local BAD_SPELL = 0.18 -- bulbs: higher = longer, more frequent stuttering spells (0 = about half the time)
 
 local seeds = setmetatable({}, { __mode = "k" })
 local t = 0
@@ -26,8 +30,18 @@ RunService.RenderStepped:Connect(function(dt)
 		if holder and holder:IsA("BasePart") and (not camPos or (holder.Position - camPos).Magnitude < MAX_DISTANCE) then
 			local seed = seeds[light]
 			if not seed then
-				seed = { math.random() * 1000, light:GetAttribute("Base") or light.Brightness, light.Range }
+				seed = { math.random() * 1000, light:GetAttribute("Base") or light.Brightness, light.Range, light:GetAttribute("Electric") == true }
 				seeds[light] = seed
+			end
+			if seed[4] then
+				-- a bare bulb on a bad connection: steady, except in a bad spell when it cuts in and out
+				local on = true
+				if math.noise(t * 0.6, seed[1]) > BAD_SPELL then
+					on = math.noise(t * 22, seed[1] + 9) > -0.05
+				end
+				light.Brightness = on and seed[2] or seed[2] * 0.05
+				holder.Transparency = on and 0 or 0.75 -- (bulbs are opaque when lit)
+				continue
 			end
 			local slow = math.noise(t * 1.3, seed[1]) -- the flame breathing
 			local fast = math.noise(t * 9, seed[1] + 50) -- quick gutters
