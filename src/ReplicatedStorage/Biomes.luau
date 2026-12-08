@@ -4,7 +4,7 @@
 
 	THE STONE MAZE: room 200 is one huge stone-brick maze (TombGenerator builds it, 3 x 3 normal
 	rooms in size). Its way out leads into room 201, back in the catacombs where you started.
-	Only the Wall Crawler hunts in it. Every other monster script asks
+	Only the Wall Crawler and the Mimic hunt in it. Every other monster script asks
 	`Biomes.allows("<Monster>", roomNumber)` (or `isMaze`) before it spawns, targets a player
 	or walks somewhere, so nothing else ever turns up in the maze, even from timers or
 	random picks. The other monsters keep working everywhere else.
@@ -18,7 +18,7 @@ Biomes.MAZE_TO = 200 -- (the maze is one big room; room 201 is back in the catac
 
 -- the only monsters allowed inside each biome (biomes not listed here allow every monster)
 Biomes.ONLY = {
-	Maze = { WallCrawler = true },
+	Maze = { WallCrawler = true, Mimic = true },
 }
 --// END CONFIG --------------------------------------------------
 

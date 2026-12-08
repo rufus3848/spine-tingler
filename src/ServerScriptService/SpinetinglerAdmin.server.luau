@@ -14,6 +14,9 @@
 	          only works while room 100 hasn't been left behind and deleted)
 	  "Cave2"  sends you to room 150, the start of the second stretch of caves (where the
 	          Angered Demon lives; same rule: only while room 150 still exists)
+	  "Maze"   sends you to the Stone Maze (room 200)
+	  "Mimic"  sends you to the Stone Maze if you aren't there, then puts a fresh disguised
+	          Mimic a little way off (MimicAI; it replaces any Mimic already there)
 
 	Remote (made here, in ReplicatedStorage):
 	  AdminCommand (client -> server) the command's name
@@ -60,6 +63,19 @@ local COMMANDS = {
 	end,
 	Maze = function(plr)
 		teleport(plr, require(ReplicatedStorage:WaitForChild("Biomes")).MAZE_FROM)
+	end,
+	Mimic = function(plr)
+		local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
+		if not Biomes.playerInMaze(plr) then
+			teleport(plr, Biomes.MAZE_FROM)
+		end
+		local spawnMimic = ServerStorage:FindFirstChild("AdminSpawnMimic")
+		local ok, done = pcall(function()
+			return spawnMimic and spawnMimic:Invoke(plr)
+		end)
+		if not (ok and done) then
+			warn("[Admin] couldn't spawn the Mimic near " .. plr.Name)
+		end
 	end,
 }
 

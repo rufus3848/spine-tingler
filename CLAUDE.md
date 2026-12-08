@@ -152,7 +152,12 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   biome allows. Every monster script asks `Biomes.allows("<Name>", room)` (BruteAI, CultistAI, FrightAI;
   DemonAI/DigAI are already limited to 150-199 / Dirt Tunnels). New monsters must do the same.
 - TombGenerator builds room 200 (spec kind "maze") as ONE big room, MAZE_SIZE x MAZE_SIZE normal rooms
-  (3 = 270 x 270 studs, 21 x 21 corridors): perfect maze plus a few loops. Room 199 is forced to exit
+  (2.6 = 234 x 234 studs, MAZE_CELLS 17 x 17 corridors). `carveMaze` draws it and redraws (up to 30 tries)
+  until the way through is MAZE_PATH_MIN-MAX x the straight distance with no straight run longer than
+  MAZE_MAX_STRAIGHT: a backtracker maze, 2x2 chambers along the way, short dead-end spurs filled in
+  (dead cells are solid), some dead ends braided into loops. Landmarks (well, fallen column, urn), tally
+  marks and chains help people tell corridors apart. The room carries `MazeOpen` (G*G string of "1"/"0",
+  index (j-1)*G+i: walkable cell or not), `MazeCells` and `MazePitch` for monsters. Room 199 is forced to exit
   north so the block can't overlap earlier rooms (the path never heads south). The way in lines up with
   199's doorway; the way out is a plain, unmarked gap in the far wall, and room 201 (catacombs again)
   is placed on it through the room entry's `nextC`. Big rooms carry `half` (room table) and `Half`/`Center`
@@ -168,6 +173,24 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `WallCrawlerClient` animates the arm and runs the victim's scare (face out of the hole, screams).
   Admin menu: "Teleport to the stone maze".
 - Studio's screen capture does not draw BillboardGuis (check them by reading properties).
+
+## The Mimic (Stone Maze only)
+- `MimicAI` (server), `MimicModel` (ReplicatedStorage: builds the skeleton from parts, `LIMB_ORDER`,
+  `limbParts`), `MimicClient` (StarterPlayerScripts: poses, sounds, reveal FX, flying limbs). Allowed by
+  `Biomes` (`ONLY.Maze` lists Mimic). One at a time; `MAX_REVEALS` per maze.
+- Disguise: `Players:CreateHumanoidModelFromDescription` of a random player (Studio test players have no
+  account, so it falls back to `GetAppliedDescription`), scripts/tools stripped, no name/health display,
+  default R15 walk/run/idle played by the server. Wanders cells from `MazeOpen` with PathfindingService,
+  never near the player it copies; stuck or out of the maze = moved somewhere out of sight.
+- Reveal: first living, non-downed player within REVEAL_RANGE with line of sight; locks on for good.
+  The disguise is destroyed and the skeleton (`workspace.Mimic`, tag `Mimic`, `Form` = "True") put in its
+  place. Chase stops at KEEP_DISTANCE while it still has limbs (it throws, never grabs).
+- Throws: the server simulates each limb (raycast steps, stops at walls, THROW_RANGE, first player within
+  HIT_RADIUS only, `DamageTaken` scales it, `KilledBy = "Mimic"` if it downs them). Clients only draw it
+  from `MimicEvent` (Reveal/WindUp/Throw/Land, server -> clients only). After the last limb: Stumble,
+  Collapse, Dead, Fade, removed. Target gone/downed/out of the maze: Lost, then it falls apart.
+- Model attributes: `Form`, `Action`, `T0`, `Limbs`, `WindLimb`/`WindTime`, `TargetUserId`.
+- Admin menu: "Spawn the Mimic (maze)" (`ServerStorage.AdminSpawnMimic:Invoke(player)`, made by MimicAI).
 
 ## Brute cycle (BruteAI)
 - Progress = the highest `TombRoom` any ready player has reached; it only goes up (backtracking,
