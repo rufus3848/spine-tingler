@@ -4,6 +4,8 @@
 	SETUP: ModuleScript in ReplicatedStorage, named HorrorUI. Nothing else to do: the menu, HUD,
 	stamina bar, flash meter, prompts, death / revive / results screens all require() it, so
 	changing a colour or font here changes it everywhere.
+	The LOBBY place has an identical copy (its menu, lobbies and perks screens use it too):
+	when you change this file, paste the same code into the lobby's ReplicatedStorage > HorrorUI.
 
 	THE STYLE: an early-2000s survival horror interface. Almost-black see-through panels, thin
 	charcoal borders, deep blood-red accents, sharp corners (no rounded boxes), small technical
@@ -15,15 +17,17 @@
 	- scanlines  4x3 tile, one dark row in three
 	- interference  a soft red noise band (the proximity warning's rolling band)
 
-	PLAYER SETTINGS (the menu's SETTINGS panel; kept for this visit only):
-	read with HorrorUI.getSetting(name), watch with HorrorUI.settingChanged(name, fn).
+	PLAYER SETTINGS (the lobby menu's SETTINGS panel): read with HorrorUI.getSetting(name), watch
+	with HorrorUI.settingChanged(name, fn). They last until the player leaves Roblox's client, and
+	follow them from the lobby into the game (TeleportService teleport settings, client side).
 	- "Overlay": 1 / 0.5 / 0   how strong the red proximity warning is
 	- "Grain":   true / false   film grain on the menus and HUD
-	- "Music":   true / false   menu music
+	- "Music":   1 / 0.5 / 0    menu music volume
 ]]
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
 local TweenService = game:GetService("TweenService")
 local SoundService = game:GetService("SoundService")
 
@@ -67,15 +71,30 @@ HorrorUI.Sounds = {
 local DEFAULT_SETTINGS = {
 	Overlay = 1,
 	Grain = true,
-	Music = true,
+	Music = 1,
 }
 --// END CONFIG --------------------------------------------------
 
 local player = Players.LocalPlayer
 
 -- ------------------------------------------------------------ settings
+-- (a teleport setting is the player's choice carried over from the other place)
+local function carried(name)
+	if not RunService:IsClient() then
+		return nil
+	end
+	local ok, v = pcall(TeleportService.GetTeleportSetting, TeleportService, "HUI_" .. name)
+	if ok and typeof(v) == typeof(DEFAULT_SETTINGS[name]) then
+		return v
+	end
+	return nil
+end
+
 function HorrorUI.getSetting(name)
 	local v = player and player:GetAttribute("HUI_" .. name)
+	if v == nil then
+		v = carried(name)
+	end
 	if v == nil then
 		return DEFAULT_SETTINGS[name]
 	end
@@ -85,6 +104,7 @@ end
 function HorrorUI.setSetting(name, value)
 	if player then
 		player:SetAttribute("HUI_" .. name, value)
+		pcall(TeleportService.SetTeleportSetting, TeleportService, "HUI_" .. name, value)
 	end
 end
 

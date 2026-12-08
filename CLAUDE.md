@@ -8,8 +8,16 @@ Roblox multiplayer horror game: players descend an endless procedurally generate
 catacomb, chopping through plank barricades while a monster hunts them. Owner: Rufus.
 
 ## Places
-- Lobby / menu place: 133133689833350 (separate place, not in this repo)
-- Main game place: 117985618608273 (this repo)
+- Lobby / menu place: 133133689833350 (separate place, same universe). Holds the title screen
+  (PLAY / PERKS / SETTINGS / CREDITS), the lobbies and the perks screen. Its scripts live in the
+  place file; `lobby/` in this repo holds reference copies of the two UI scripts
+  (`StarterPlayerScripts.LobbyMenuClient`, `PerkMenuClient`). Rojo does NOT sync `lobby/`: mirror
+  it by hand into the lobby place. `LobbyServer`, `PerkServer`, `PlayerProfile`, `Progression` are
+  only in the place. The old `MusicClient` sits disabled in its `ServerStorage.RemovedScripts`.
+- Main game place: 117985618608273 (this repo). No title screen here any more:
+  `SpinetinglerMainMenu` is only the loading screen, which marks the player ready (GameStarted)
+  by itself and hands over to the intro.
+- `ReplicatedStorage.HorrorUI` must be identical in both places (copy the repo file into both).
 
 ## Layout (Rojo, see `default.project.json`)
 - `src/ServerScriptService/*.server.luau`: Scripts
@@ -113,8 +121,9 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   132497009299672, interference 81813919336646), hover/click sounds and helpers (`panel`, `stroke`,
   `brackets`, `texture`, `autoScale`, `glitch`). Every UI script takes its look from it: change the
   look there. Sharp corners only (no UICorner), thin red borders, no neon.
-- Settings (main menu > SETTINGS) are player attributes for the session: `HUI_Overlay` (1/0.5/0),
-  `HUI_Grain`, `HUI_Music`; read them with `HorrorUI.getSetting`.
+- Settings (lobby title screen > SETTINGS) are player attributes: `HUI_Overlay` (1/0.5/0),
+  `HUI_Grain`, `HUI_Music` (1/0.5/0); read them with `HorrorUI.getSetting`. `setSetting` also
+  stores them as teleport settings, so they carry from the lobby into the game.
 - `SpinetinglerGlitch` is now the faint red proximity overlay (tint, dark edges, scanlines, pulse when
   very close), tuned in its CONFIG; it never blocks the view.
 - `SpinetinglerPrompts` draws every ProximityPrompt (Style set to Custom on the client), touch included.
