@@ -55,14 +55,14 @@ if not RunService:IsServer() then
 end
 
 --// CONFIG ------------------------------------------------------
-local CHASE_SPEED = 26
+local CHASE_SPEED = 27.3 -- (was 26: 5% faster)
 
 -- THE CYCLE, counted in ROOMS (the furthest room any player has reached so far)
 local GRACE_ROOMS = 10 -- rooms with no brute at the start of the round
 local CHASE_ROOMS_MIN = 6 -- each chase lasts a random number of rooms between these two
 local CHASE_ROOMS_MAX = 10
 local UNDERGROUND_ROOMS = 4 -- rooms it stays hidden after sinking
-local REAPPEAR_CHANCE = 0.3 -- chance (0-1) it comes back when those rooms are up
+local REAPPEAR_CHANCE = 0.25 -- chance (0-1) it comes back when those rooms are up (was 0.3)
 local REAPPEAR_RETRY_ROOMS = 4 -- if it doesn't, it waits this many more rooms and rolls again
 local WALL_EMERGE_CHANCE = 0.5 -- 0 = always out of the floor, 1 = always out of a wall
 
@@ -98,10 +98,10 @@ local GROUND_FX_IMPACT_VOLUME = 1.2
 -- TESTING HELPER: the brute stands still for this long after it has come out.
 -- Set GRACE_PERIOD_ENABLED = false for the real game (it goes straight to the stare).
 local GRACE_PERIOD_ENABLED = true
-local GRACE_PERIOD = 4 -- seconds
+local GRACE_PERIOD = 2 -- seconds (was 4)
 -- While a Singing Cultist is hunting (CultistAI), the brute is slower and waits longer:
-local CULTIST_CHASE_SPEED = 18
-local CULTIST_GRACE_PERIOD = 5 -- seconds (instead of GRACE_PERIOD)
+local CULTIST_CHASE_SPEED = 18.9 -- (was 18: 5% faster)
+local CULTIST_GRACE_PERIOD = 3 -- seconds (instead of GRACE_PERIOD; was 5)
 
 -- When it notices a player it stops and stares at them before the chase begins.
 -- (The player's camera slowly zooms in on its face while this happens.)
