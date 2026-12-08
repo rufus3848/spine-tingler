@@ -122,28 +122,75 @@ if old then
 	old:Destroy()
 end
 
-local gui = Instance.new("ScreenGui")
-gui.Name = "SpinetinglerSprintUI"
-gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
-gui.DisplayOrder = 9
-gui.Parent = playerGui
+-- The look (ReplicatedStorage > HorrorUI): a thin segmented crimson bar at the bottom of the
+-- screen with a small STAMINA label. It eases down while you sprint and back up while you rest,
+-- glows a little brighter red when you're nearly out, and fades away when it's full.
+local HorrorUI = require(game:GetService("ReplicatedStorage"):WaitForChild("HorrorUI"))
+local UIC = HorrorUI.Colors
+local STAMINA_SEGMENTS = 20
+local STAMINA_LOW = 0.25 -- below this share the bar warns you (no flashing)
 
-local barBack = Instance.new("Frame")
-barBack.AnchorPoint = Vector2.new(0.5, 1)
-barBack.Position = UDim2.new(0.5, 0, 1, -34)
-barBack.Size = UDim2.fromOffset(220, 5)
-barBack.BackgroundColor3 = Color3.new(0, 0, 0)
-barBack.BackgroundTransparency = 1
-barBack.BorderSizePixel = 0
-barBack.Parent = gui
+local gui = HorrorUI.make("ScreenGui", {
+	Name = "SpinetinglerSprintUI",
+	ResetOnSpawn = false,
+	IgnoreGuiInset = true,
+	DisplayOrder = 9,
+}, playerGui)
 
-local barFill = Instance.new("Frame")
-barFill.Size = UDim2.fromScale(1, 1)
-barFill.BackgroundColor3 = Color3.fromRGB(225, 225, 225)
-barFill.BackgroundTransparency = 1
-barFill.BorderSizePixel = 0
-barFill.Parent = barBack
+local staminaGroup = HorrorUI.make("CanvasGroup", {
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 1, -30),
+	Size = UDim2.fromOffset(250, 26),
+	BackgroundTransparency = 1,
+	GroupTransparency = 1,
+}, gui)
+local staminaBox = HorrorUI.make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, staminaGroup)
+local staminaScale = HorrorUI.autoScale(staminaBox, 1080, 0.75, 1.4)
+staminaScale.Parent = nil
+local function scaleStamina()
+	local s = staminaScale.Scale
+	staminaGroup.Size = UDim2.fromOffset(250 * s, 26 * s)
+	staminaBox.Size = UDim2.fromOffset(250, 26)
+	local inner = staminaBox:FindFirstChild("Scale") or HorrorUI.make("UIScale", { Name = "Scale" }, staminaBox)
+	inner.Scale = s
+end
+staminaScale:GetPropertyChangedSignal("Scale"):Connect(scaleStamina)
+scaleStamina()
+
+local staminaLabel = HorrorUI.tag(staminaBox, "STAMINA", { Size = UDim2.fromOffset(120, 12) })
+local staminaState = HorrorUI.label(staminaBox, "", HorrorUI.Fonts.tech, 10, UIC.muted, {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.fromScale(1, 0),
+	Size = UDim2.fromOffset(120, 12),
+	TextXAlignment = Enum.TextXAlignment.Right,
+})
+
+local barBack = HorrorUI.make("Frame", {
+	Position = UDim2.fromOffset(1, 17),
+	Size = UDim2.new(1, -2, 0, 5),
+	BackgroundColor3 = Color3.fromRGB(16, 10, 10),
+	BackgroundTransparency = 0.15,
+	BorderSizePixel = 0,
+}, staminaBox)
+HorrorUI.stroke(barBack, UIC.charcoal, 1)
+
+local barFill = HorrorUI.make("Frame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = UIC.blood,
+	BorderSizePixel = 0,
+	ZIndex = 2,
+}, barBack)
+-- the gaps between segments
+for n = 1, STAMINA_SEGMENTS - 1 do
+	HorrorUI.make("Frame", {
+		Position = UDim2.new(n / STAMINA_SEGMENTS, -1, 0, 0),
+		Size = UDim2.new(0, 2, 1, 0),
+		BackgroundColor3 = Color3.fromRGB(6, 4, 4),
+		BorderSizePixel = 0,
+		ZIndex = 3,
+	}, barBack)
+end
+local shownStamina = 1 -- the bar's eased value (0-1)
 
 --// STATE -------------------------------------------------------
 local hum, hrp
@@ -303,11 +350,34 @@ end
 --// UPDATE ------------------------------------------------------
 local function updateBar(dt, show)
 	uiAlpha = damp(uiAlpha, show and 1 or 0, 6, dt)
-	barBack.BackgroundTransparency = 1 - 0.55 * uiAlpha
-	barFill.BackgroundTransparency = 1 - 0.9 * uiAlpha
-	barFill.Size = UDim2.fromScale(math.clamp(stamina / MAX_STAMINA, 0, 1), 1)
-	barFill.BackgroundColor3 = exhausted and Color3.fromRGB(190, 30, 30)
-		or (boostAlpha > 0.05 and Color3.fromRGB(120, 255, 150) or Color3.fromRGB(225, 225, 225))
+	staminaGroup.GroupTransparency = 1 - uiAlpha
+	local ratio = math.clamp(stamina / MAX_STAMINA, 0, 1)
+	shownStamina = damp(shownStamina, ratio, 12, dt) -- (smooth drain and refill)
+	barFill.Size = UDim2.fromScale(shownStamina, 1)
+	if boostAlpha > 0.05 then
+		-- syringe boost: the bar runs pale
+		barFill.BackgroundColor3 = UIC.text
+		staminaState.Text = "BOOST"
+		staminaState.TextColor3 = UIC.text
+		staminaLabel.TextColor3 = UIC.muted
+	elseif exhausted then
+		barFill.BackgroundColor3 = UIC.crimson
+		staminaState.Text = "EXHAUSTED"
+		staminaState.TextColor3 = UIC.bloodBright
+		staminaLabel.TextColor3 = UIC.bloodBright
+	elseif ratio < STAMINA_LOW then
+		-- nearly out: a slow red glow, no flashing
+		local p = (math.sin(os.clock() * 4) + 1) / 2
+		barFill.BackgroundColor3 = UIC.blood:Lerp(UIC.bloodBright, p)
+		staminaState.Text = "LOW"
+		staminaState.TextColor3 = UIC.bloodBright
+		staminaLabel.TextColor3 = UIC.bloodBright
+	else
+		barFill.BackgroundColor3 = UIC.blood
+		staminaState.Text = ("%d%%"):format(math.floor(ratio * 100 + 0.5))
+		staminaState.TextColor3 = UIC.muted
+		staminaLabel.TextColor3 = UIC.muted
+	end
 end
 
 local function step(dt)

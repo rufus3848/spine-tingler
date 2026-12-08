@@ -27,10 +27,10 @@ local DELAY = 1.2 -- seconds after you're in the tomb before it appears
 local FADE_IN = 0.9 -- seconds
 local HOLD = 4.5 -- seconds it stays up
 local FADE_OUT = 1.3 -- seconds
-local FONT = Font.new("rbxasset://fonts/families/Creepster.json") -- a dripping horror font
-local TEXT_COLOR = Color3.fromRGB(232, 222, 210) -- bone white
-local EDGE_COLOR = Color3.fromRGB(90, 0, 0) -- dark red outline
-local GHOST_COLOR = Color3.fromRGB(200, 0, 0) -- the red double image that jitters behind it
+local FONT = Font.new("rbxasset://fonts/families/Oswald.json", Enum.FontWeight.Bold) -- the game's condensed heading font (HorrorUI)
+local TEXT_COLOR = Color3.fromRGB(214, 206, 192) -- dirty off-white
+local EDGE_COLOR = Color3.fromRGB(40, 4, 4) -- dark red outline
+local GHOST_COLOR = Color3.fromRGB(150, 16, 16) -- the blood-red double image that jitters behind it
 local FLICKER = true -- the text flickers and jitters like a bad signal
 local DARKEN = 0.45 -- how much the screen darkens behind the words (0 = not at all)
 local SOUND_ID = "rbxassetid://85438846694496" -- a short low sting (the game's own)
@@ -108,7 +108,7 @@ local function show()
 	for _, l in ipairs({ main1, main2 }) do
 		local s = Instance.new("UIStroke")
 		s.Color = EDGE_COLOR
-		s.Thickness = 2.5
+		s.Thickness = 1.5
 		s.Transparency = 1
 		s.Parent = l
 		table.insert(strokes, s)

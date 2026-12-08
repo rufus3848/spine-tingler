@@ -213,6 +213,8 @@ local function run()
 
 	-- the jump prompt: words on PC and controller, a big button on a phone (it is a
 	-- button everywhere, so clicking it works too)
+	-- (fonts and colours from ReplicatedStorage > HorrorUI)
+	local HorrorUI = require(game:GetService("ReplicatedStorage"):WaitForChild("HorrorUI"))
 	local prompt = Instance.new("TextButton")
 	prompt.AnchorPoint = Vector2.new(0.5, 0.5)
 	prompt.Position = UDim2.fromScale(0.5, 0.76)
@@ -220,9 +222,9 @@ local function run()
 	prompt.BackgroundColor3 = Color3.fromRGB(12, 10, 10)
 	prompt.BackgroundTransparency = 1
 	prompt.Text = ""
-	prompt.Font = Enum.Font.GothamBlack
-	prompt.TextSize = 30
-	prompt.TextColor3 = Color3.fromRGB(205, 200, 195)
+	prompt.FontFace = HorrorUI.Fonts.title
+	prompt.TextSize = 34
+	prompt.TextColor3 = HorrorUI.Colors.text
 	prompt.TextTransparency = 1
 	prompt.AutoButtonColor = false
 	prompt.Active = false
@@ -230,7 +232,7 @@ local function run()
 	prompt.ZIndex = 6
 	prompt.Parent = gui
 	local promptCorner = Instance.new("UICorner")
-	promptCorner.CornerRadius = UDim.new(0, 18)
+	promptCorner.CornerRadius = UDim.new(0, 0) -- (sharp corners, like the rest of the UI)
 	promptCorner.Parent = prompt
 	local promptStroke = Instance.new("UIStroke")
 	promptStroke.Color = Color3.new(0, 0, 0)
@@ -243,9 +245,9 @@ local function run()
 	hint.Position = UDim2.new(0.5, 0, 1, 4)
 	hint.Size = UDim2.fromOffset(420, 20)
 	hint.BackgroundTransparency = 1
-	hint.Font = Enum.Font.Gotham
-	hint.TextSize = 15
-	hint.TextColor3 = Color3.fromRGB(150, 145, 140)
+	hint.FontFace = HorrorUI.Fonts.tech
+	hint.TextSize = 13
+	hint.TextColor3 = HorrorUI.Colors.muted
 	hint.TextTransparency = 1
 	hint.Text = ""
 	hint.ZIndex = 6
@@ -296,9 +298,9 @@ local function run()
 	waitLabel.Position = UDim2.fromScale(0.5, 0.86)
 	waitLabel.Size = UDim2.fromOffset(420, 24)
 	waitLabel.BackgroundTransparency = 1
-	waitLabel.Font = Enum.Font.Gotham
-	waitLabel.TextSize = 16
-	waitLabel.TextColor3 = Color3.fromRGB(130, 125, 120)
+	waitLabel.FontFace = HorrorUI.Fonts.body
+	waitLabel.TextSize = 18
+	waitLabel.TextColor3 = HorrorUI.Colors.muted
 	waitLabel.TextTransparency = 1
 	waitLabel.Text = "waiting for the others to jump..."
 	waitLabel.ZIndex = 12
@@ -309,19 +311,19 @@ local function run()
 	title.Position = UDim2.fromScale(0.5, 0.42)
 	title.Size = UDim2.fromScale(0.8, 0.07)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
+	title.FontFace = HorrorUI.Fonts.title
 	title.TextScaled = true
 	title.Text = TITLE
-	title.TextColor3 = Color3.fromRGB(205, 200, 195)
+	title.TextColor3 = HorrorUI.Colors.text
 	title.TextTransparency = 1
 	title.ZIndex = 12
 	title.Parent = gui
 	local sub = title:Clone()
 	sub.Position = UDim2.fromScale(0.5, 0.49)
 	sub.Size = UDim2.fromScale(0.6, 0.03)
-	sub.Font = Enum.Font.Gotham
+	sub.FontFace = HorrorUI.Fonts.tech
 	sub.Text = SUBTITLE
-	sub.TextColor3 = Color3.fromRGB(150, 12, 12)
+	sub.TextColor3 = HorrorUI.Colors.bloodBright
 	sub.Parent = gui
 
 	--// effects (only on this screen)

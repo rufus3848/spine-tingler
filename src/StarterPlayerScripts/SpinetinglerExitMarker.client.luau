@@ -19,7 +19,9 @@ local playerGui = player:WaitForChild("PlayerGui")
 local rooms = workspace:WaitForChild("TombRooms")
 
 local LINGER = 10 -- seconds in one room before the marker shows
-local COLOR = Color3.fromRGB(255, 214, 150)
+-- (fonts and colours from ReplicatedStorage > HorrorUI)
+local HorrorUI = require(game:GetService("ReplicatedStorage"):WaitForChild("HorrorUI"))
+local COLOR = HorrorUI.Colors.text -- dirty off-white, so it never reads as a monster warning
 
 local best, current, enteredAt = 0, nil, os.clock()
 
@@ -56,23 +58,23 @@ pop.Parent = group
 local function label(text, size, y, h)
 	local l = Instance.new("TextLabel")
 	l.Text = text
-	l.Font = Enum.Font.GothamBlack
+	l.FontFace = HorrorUI.Fonts.title
 	l.TextSize = size
 	l.TextColor3 = COLOR
 	l.BackgroundTransparency = 1
 	l.Position = UDim2.new(0, 0, 0, y)
 	l.Size = UDim2.new(1, 0, 0, h)
 	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(60, 30, 10)
-	stroke.Thickness = 2
+	stroke.Color = Color3.fromRGB(20, 12, 10)
+	stroke.Thickness = 1.5
 	stroke.Parent = l
 	l.Parent = group
 	return l
 end
-local title = label("E X I T", 14, 0, 18)
+local title = label("E X I T", 17, 0, 18)
 local arrow = label("▼", 44, 22, 50)
 local dist = label("", 13, 78, 16)
-dist.Font = Enum.Font.GothamBold
+dist.FontFace = HorrorUI.Fonts.tech
 
 local shown = false
 local alpha = 0 -- 0 = invisible, 1 = fully shown (faded towards `shown` every frame)

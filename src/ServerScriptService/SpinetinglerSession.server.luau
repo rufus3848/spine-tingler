@@ -17,8 +17,10 @@
 
 	TESTING IN STUDIO:
 	Teleporting does not work inside Studio (and MENU_PLACE_ID = 0 means "no menu
-	game set"). In both cases the players are simply respawned instead, so you
-	can keep testing. In a real server they are teleported.
+	game set"). Then the run is simply over: dead players stay dead and are told to
+	stop the test (they are NOT respawned: a fresh body would land back in the same
+	run with every barricade already broken). In a real server they are teleported,
+	and if the teleport keeps failing they are kicked with a "rejoin" message.
 ]]
 
 local Players = game:GetService("Players")
@@ -34,7 +36,7 @@ end
 --// CONFIG ------------------------------------------------------
 local MENU_PLACE_ID = 133133689833350 -- <-- paste the place id of your main menu game here
 local ALL_DEAD_DELAY = 8 -- seconds after the last player dies before everyone is sent to the menu
-local RESPAWN_WHEN_NO_MENU = true -- Studio / no place id set: respawn everyone instead of teleporting
+local KICK_MESSAGE = "The run is over, but the main menu could not be reached. Rejoin to play again."
 local TELEPORT_RETRIES = 3
 local DEBUG = true
 --// END CONFIG --------------------------------------------------
@@ -72,14 +74,11 @@ local function menuConfigured()
 	return MENU_PLACE_ID > 0 and not RunService:IsStudio()
 end
 
--- Respawns a player (used when there is no menu game to go to)
-local function respawn(plr)
-	dead[plr] = nil
-	task.spawn(function()
-		pcall(function()
-			plr:LoadCharacter()
-		end)
-	end)
+-- No menu game to go to: the run is over for this player. They stay dead (spectating);
+-- RunOver tells SpinetinglerSpectate to say so. (Never LoadCharacter here: that would be a
+-- free revive in a run whose barricades are already broken.)
+local function endRun(plr)
+	plr:SetAttribute("RunOver", true)
 end
 
 local function sendToMenu(list)
@@ -87,11 +86,9 @@ local function sendToMenu(list)
 		return
 	end
 	if not menuConfigured() then
-		if RESPAWN_WHEN_NO_MENU then
-			dprint("no menu game to teleport to (Studio, or MENU_PLACE_ID is 0): respawning instead")
-			for _, plr in ipairs(list) do
-				respawn(plr)
-			end
+		dprint("no menu game to teleport to (Studio, or MENU_PLACE_ID is 0): the run is over")
+		for _, plr in ipairs(list) do
+			endRun(plr)
 		end
 		return
 	end
@@ -111,9 +108,10 @@ local function sendToMenu(list)
 		warn("[Session] Teleport failed (attempt " .. attempt .. "): " .. tostring(err))
 		task.wait(1.5)
 	end
-	if RESPAWN_WHEN_NO_MENU then
-		for _, plr in ipairs(list) do
-			respawn(plr)
+	-- the menu game can't be reached: end the run properly rather than respawning
+	for _, plr in ipairs(list) do
+		if plr.Parent then
+			plr:Kick(KICK_MESSAGE)
 		end
 	end
 end
@@ -172,6 +170,7 @@ end
 
 local function onCharacter(plr, char)
 	dead[plr] = nil
+	plr:SetAttribute("RunOver", nil) -- (a teammate's revive puts them back in the run)
 	evaluate()
 	local hum = char:WaitForChild("Humanoid", 10)
 	if not hum then

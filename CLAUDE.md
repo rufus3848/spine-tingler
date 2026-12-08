@@ -99,6 +99,29 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   rooms behind the rearmost player (falls back to the furthest-back room it can).
 - Studio solo tests: when everyone is dead the round ends after 8 s, so test revives with 2+ players
   (Test tab > Clients and Servers).
+- No menu to go back to (Studio, or the lobby teleport fails): SpinetinglerSession never respawns
+  (`LoadCharacter` there was a free revive into the same run, barricades already broken). In Studio
+  it sets the player's `RunOver` attribute (SpinetinglerSpectate shows "RUN OVER"); live, a failed
+  teleport kicks with a rejoin message. Only SpinetinglerRevive may give a dead player a new body.
+- Don't leave an `execute_luau` call waiting in a Client playtest while the game changes the camera
+  (e.g. the intro handing it back): Studio's Assistant then forces the camera back to Scriptable,
+  which looks like a locked camera and an invisible player. Wait with key/mouse input tools instead.
+
+## Horror UI
+- `ReplicatedStorage.HorrorUI` (ModuleScript): palette (`Colors`), fonts (Oswald, SpecialElite,
+  RobotoMono), uploaded textures (grain 92290643447953, scratches 115715235297516, scanlines
+  132497009299672, interference 81813919336646), hover/click sounds and helpers (`panel`, `stroke`,
+  `brackets`, `texture`, `autoScale`, `glitch`). Every UI script takes its look from it: change the
+  look there. Sharp corners only (no UICorner), thin red borders, no neon.
+- Settings (main menu > SETTINGS) are player attributes for the session: `HUI_Overlay` (1/0.5/0),
+  `HUI_Grain`, `HUI_Music`; read them with `HorrorUI.getSetting`.
+- `SpinetinglerGlitch` is now the faint red proximity overlay (tint, dark edges, scanlines, pulse when
+  very close), tuned in its CONFIG; it never blocks the view.
+- `SpinetinglerPrompts` draws every ProximityPrompt (Style set to Custom on the client), touch included.
+- The menu and HUD (StarterGui) destroy any old copy of their ScreenGui first, since they re-run on
+  every spawn. Menu panels close with B / Backspace (Escape also opens Roblox's menu).
+- HUD controls: 1-4 / click / tap equip, Backspace drops, L1/R1 (LB/RB) cycle items on a controller.
+- Studio screenshots ignore CanvasGroup GroupTransparency (faded HUD/stamina still show in them).
 
 ## Stone Maze (room 200) and the Wall Crawler
 - `ReplicatedStorage.Biomes` sets the maze room (MAZE_FROM/MAZE_TO, both 200) and which monsters each

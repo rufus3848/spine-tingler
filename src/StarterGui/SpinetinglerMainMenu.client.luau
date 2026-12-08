@@ -2,18 +2,23 @@
 	SPINETINGLER - Main Menu
 	------------------------------------------------------------
 	SETUP:
-	1. In Roblox Studio, insert a LocalScript into StarterGui.
-	2. Paste this entire file into it.
-	3. (Optional) Add a Part named "MenuCamera" to Workspace and point it
-	   at a creepy scene. The menu will use it as the background shot.
-	4. Press Play to test.
+	1. LocalScript in StarterGui (the game). Uses ReplicatedStorage > HorrorUI for its look.
+	2. (Optional) Add a Part named "MenuCamera" to Workspace and point it at a creepy
+	   scene. The menu will use it as the background shot.
 
-	Everything (buttons, credits, effects) is created by this script.
+	Everything (buttons, settings, credits, loading screen, effects) is created by this script.
+
+	THE LOOK: an early-2000s survival horror title screen. A slowly swaying shot of the tomb
+	behind a dark, grainy, scanlined screen with a low red haze; the title on the left with a
+	red double image; numbered menu entries with a red marker that slides out on hover
+	(PC, mobile and controller: a controller moves through the entries with the stick / d-pad).
 ]]
 
 --// CONFIG ------------------------------------------------------
 local GAME_TITLE = "SPINETINGLER"
 local TAGLINE = "You're being watched."
+local LOCATION_TAG = "CATACOMBES DE PARIS  /  -20 M" -- the small red line above the title
+local FOOTER = "A GAME BY RUFUS" -- bottom right
 
 local CREDITS = {
 	{ role = "Created By", name = "Rufus" },
@@ -23,22 +28,8 @@ local CREDITS = {
 	{ role = "Special Thanks", name = "Claude" },
 }
 
-local COLORS = {
-	bg = Color3.fromRGB(5, 5, 7),
-	text = Color3.fromRGB(205, 200, 195),
-	dim = Color3.fromRGB(110, 105, 100),
-	blood = Color3.fromRGB(150, 12, 12),
-	bloodBright = Color3.fromRGB(220, 25, 25),
-	button = Color3.fromRGB(14, 12, 12),
-}
-
-local FONT_TITLE = Enum.Font.GothamBlack
-local FONT_BODY = Enum.Font.Gotham
-
--- Optional sounds: paste an "rbxassetid://..." id between the quotes.
-local HOVER_SOUND_ID = "rbxassetid://111612005166196"
-local CLICK_SOUND_ID = "rbxassetid://88417291126033"
 local MUSIC_ID = "rbxassetid://9038335294"
+local MUSIC_VOLUME = 0.5
 
 -- Runs when the player presses Play (after the fade to black).
 local function onGameStart()
@@ -49,29 +40,24 @@ local function onGameStart()
 			remote:FireServer()
 		end
 	end)
-	-- Put your own start logic here: teleport, spawn, begin intro, etc.
 end
 --// END CONFIG --------------------------------------------------
 
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local Lighting = game:GetService("Lighting")
+local GuiService = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
+local C, F = HorrorUI.Colors, HorrorUI.Fonts
+local make, tween = HorrorUI.make, HorrorUI.tween
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local camera = workspace.CurrentCamera
-
-local function tween(obj, time, props, style, dir)
-	local t = TweenService:Create(
-		obj,
-		TweenInfo.new(time, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out),
-		props
-	)
-	t:Play()
-	return t
-end
 
 -- A revive respawns the body (SpinetinglerRevive sets ReviveAt first, then LoadCharacter), and
 -- this script is copied in again on every spawn. A revived player is mid-run: no menu, or it
@@ -85,6 +71,12 @@ if typeof(player:GetAttribute("ReviveAt")) == "Vector3" then
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
 	end)
 	return
+end
+
+-- (never two menus at once)
+local oldMenu = playerGui:FindFirstChild("SpinetinglerMenu")
+if oldMenu then
+	oldMenu:Destroy()
 end
 
 --// Scene setup: freeze controls, hide core UI, blur, scriptable camera
@@ -108,7 +100,7 @@ end)
 local blur = Instance.new("BlurEffect")
 blur.Size = 0
 blur.Parent = Lighting
-tween(blur, 2, { Size = 10 })
+tween(blur, 2, { Size = 12 })
 
 camera.CameraType = Enum.CameraType.Scriptable
 local menuCamPart = workspace:FindFirstChild("MenuCamera")
@@ -121,316 +113,527 @@ local swayConn = RunService.RenderStepped:Connect(function()
 end)
 
 --// GUI
-local gui = Instance.new("ScreenGui")
-gui.Name = "SpinetinglerMenu"
-gui.IgnoreGuiInset = true
-gui.ResetOnSpawn = false
-gui.DisplayOrder = 100
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = playerGui
+local gui = make("ScreenGui", {
+	Name = "SpinetinglerMenu",
+	IgnoreGuiInset = true,
+	ResetOnSpawn = false,
+	DisplayOrder = 100,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+}, playerGui)
 
--- Dark backdrop (semi-transparent so a MenuCamera scene shows through)
-local backdrop = Instance.new("Frame")
-backdrop.Size = UDim2.fromScale(1, 1)
-backdrop.BackgroundColor3 = COLORS.bg
-backdrop.BackgroundTransparency = menuCamPart and 0.35 or 0.05
-backdrop.BorderSizePixel = 0
-backdrop.ZIndex = 1
-backdrop.Parent = gui
+-- ------------------------------------------------------------ background
+local backdrop = make("Frame", {
+	Name = "Backdrop",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = C.black,
+	BackgroundTransparency = menuCamPart and 0.4 or 0.05,
+	BorderSizePixel = 0,
+	ZIndex = 1,
+}, gui)
 
--- Vignette: dark gradient edges
-local function vignetteStrip(anchor, pos, size, rotation)
-	local f = Instance.new("Frame")
-	f.AnchorPoint = anchor
-	f.Position = pos
-	f.Size = size
-	f.BackgroundColor3 = Color3.new(0, 0, 0)
-	f.BorderSizePixel = 0
-	f.ZIndex = 2
-	local g = Instance.new("UIGradient")
-	g.Rotation = rotation
-	g.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0),
+-- a failing light: the scene darkens and recovers now and then
+local lamp = make("Frame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Color3.new(0, 0, 0),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ZIndex = 2,
+}, gui)
+
+-- low red haze rising from the bottom, breathing slowly
+local haze = make("Frame", {
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.fromScale(0, 1),
+	Size = UDim2.fromScale(1, 0.55),
+	BackgroundColor3 = Color3.fromRGB(70, 4, 4),
+	BackgroundTransparency = 0.55,
+	BorderSizePixel = 0,
+	ZIndex = 2,
+}, gui)
+local hazeGrad = make("UIGradient", {
+	Rotation = -90,
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.2),
+		NumberSequenceKeypoint.new(0.5, 0.75),
 		NumberSequenceKeypoint.new(1, 1),
-	})
-	g.Parent = f
-	f.Parent = gui
+	}),
+}, haze)
+
+-- vignette: dark edges, heavier on the left behind the title
+local function vignetteStrip(anchor, pos, size, rotation, strength)
+	local f = make("Frame", {
+		AnchorPoint = anchor,
+		Position = pos,
+		Size = size,
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BorderSizePixel = 0,
+		ZIndex = 3,
+	}, gui)
+	make("UIGradient", {
+		Rotation = rotation,
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1 - strength),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+	}, f)
 end
-vignetteStrip(Vector2.new(0, 0), UDim2.fromScale(0, 0), UDim2.fromScale(1, 0.3), 90) -- top
-vignetteStrip(Vector2.new(0, 1), UDim2.fromScale(0, 1), UDim2.fromScale(1, 0.3), -90) -- bottom
-vignetteStrip(Vector2.new(0, 0), UDim2.fromScale(0, 0), UDim2.fromScale(0.25, 1), 0) -- left
-vignetteStrip(Vector2.new(1, 0), UDim2.fromScale(1, 0), UDim2.fromScale(0.25, 1), 180) -- right
+vignetteStrip(Vector2.new(0, 0), UDim2.fromScale(0, 0), UDim2.fromScale(1, 0.3), 90, 1)
+vignetteStrip(Vector2.new(0, 1), UDim2.fromScale(0, 1), UDim2.fromScale(1, 0.3), -90, 1)
+vignetteStrip(Vector2.new(0, 0), UDim2.fromScale(0, 0), UDim2.fromScale(0.6, 1), 0, 0.85)
+vignetteStrip(Vector2.new(1, 0), UDim2.fromScale(1, 0), UDim2.fromScale(0.2, 1), 180, 1)
 
--- Main menu container
-local menu = Instance.new("Frame")
-menu.Name = "Menu"
-menu.Size = UDim2.fromScale(1, 1)
-menu.BackgroundTransparency = 1
-menu.ZIndex = 5
-menu.Parent = gui
+-- film grain and CRT lines over everything
+local fx = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 40 }, gui)
+HorrorUI.texture(fx, "grain", 0.86, { ZIndex = 1 })
+HorrorUI.texture(fx, "scanlines", 0.88, { ZIndex = 2 })
 
--- Title
-local title = Instance.new("TextLabel")
-title.Name = "Title"
-title.AnchorPoint = Vector2.new(0.5, 0.5)
-title.Position = UDim2.fromScale(0.5, 0.25)
-title.Size = UDim2.fromScale(0.9, 0.2)
-title.BackgroundTransparency = 1
-title.Text = GAME_TITLE
-title.Font = FONT_TITLE
-title.TextScaled = true
-title.TextColor3 = COLORS.blood
-title.TextTransparency = 1
-title.ZIndex = 6
-title.Parent = menu
-
-local titleConstraint = Instance.new("UITextSizeConstraint")
-titleConstraint.MaxTextSize = 120
-titleConstraint.Parent = title
-
-local titleStroke = Instance.new("UIStroke")
-titleStroke.Color = Color3.new(0, 0, 0)
-titleStroke.Thickness = 3
-titleStroke.Transparency = 1
-titleStroke.Parent = title
-
-local tagline = Instance.new("TextLabel")
-tagline.AnchorPoint = Vector2.new(0.5, 0.5)
-tagline.Position = UDim2.fromScale(0.5, 0.38)
-tagline.Size = UDim2.fromScale(0.6, 0.04)
-tagline.BackgroundTransparency = 1
-tagline.Text = TAGLINE
-tagline.Font = FONT_BODY
-tagline.TextScaled = true
-tagline.TextColor3 = COLORS.dim
-tagline.TextTransparency = 1
-tagline.ZIndex = 6
-tagline.Parent = menu
-
-local taglineConstraint = Instance.new("UITextSizeConstraint")
-taglineConstraint.MaxTextSize = 24
-taglineConstraint.Parent = tagline
-
--- Sounds
-local function makeSound(id, volume, looped)
-	if id == "" then
-		return nil
-	end
-	local s = Instance.new("Sound")
-	s.SoundId = id
-	s.Volume = volume
-	s.Looped = looped or false
-	s.Parent = gui
-	return s
+-- the glitch flash used when moving between screens: a few bars across the picture
+local glitchLayer = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 45 }, gui)
+local glitchBars = {}
+for i = 1, 4 do
+	glitchBars[i] = make("Frame", {
+		BackgroundColor3 = C.blood,
+		BorderSizePixel = 0,
+		Visible = false,
+	}, glitchLayer)
 end
-local hoverSound = makeSound(HOVER_SOUND_ID, 0.4)
-local clickSound = makeSound(CLICK_SOUND_ID, 0.6)
-local music = makeSound(MUSIC_ID, 0.5, true)
-if music then
-	music:Play()
-end
-
--- Button factory
-local function makeButton(text, yScale)
-	local btn = Instance.new("TextButton")
-	btn.Name = text .. "Button"
-	btn.AnchorPoint = Vector2.new(0.5, 0.5)
-	btn.Position = UDim2.fromScale(0.5, yScale)
-	btn.Size = UDim2.fromScale(0.24, 0.075)
-	btn.BackgroundColor3 = COLORS.button
-	btn.BackgroundTransparency = 1
-	btn.AutoButtonColor = false
-	btn.Text = text
-	btn.Font = FONT_BODY
-	btn.TextScaled = true
-	btn.TextColor3 = COLORS.text
-	btn.TextTransparency = 1
-	btn.ZIndex = 6
-	btn.Parent = menu
-
-	local size = Instance.new("UISizeConstraint")
-	size.MinSize = Vector2.new(180, 40)
-	size.MaxSize = Vector2.new(380, 70)
-	size.Parent = btn
-
-	local pad = Instance.new("UIPadding")
-	pad.PaddingTop = UDim.new(0.18, 0)
-	pad.PaddingBottom = UDim.new(0.18, 0)
-	pad.Parent = btn
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = COLORS.dim
-	stroke.Thickness = 1.5
-	stroke.Transparency = 1
-	stroke.Parent = btn
-
-	btn.MouseEnter:Connect(function()
-		if hoverSound then
-			hoverSound:Play()
+local function screenGlitch()
+	task.spawn(function()
+		local rng = Random.new()
+		for _ = 1, 3 do
+			for _, b in ipairs(glitchBars) do
+				b.Visible = rng:NextNumber() < 0.75
+				b.Position = UDim2.fromScale(rng:NextNumber(-0.2, 0.4), rng:NextNumber())
+				b.Size = UDim2.new(rng:NextNumber(0.3, 1), 0, 0, rng:NextInteger(2, 14))
+				b.BackgroundColor3 = rng:NextNumber() < 0.7 and C.blood or C.text
+				b.BackgroundTransparency = rng:NextNumber(0.55, 0.85)
+			end
+			task.wait(0.035)
 		end
-		tween(btn, 0.2, { TextColor3 = COLORS.bloodBright, BackgroundTransparency = 0.3 })
-		tween(stroke, 0.2, { Color = COLORS.bloodBright })
-		tween(btn, 0.2, { Size = UDim2.fromScale(0.26, 0.08) })
+		for _, b in ipairs(glitchBars) do
+			b.Visible = false
+		end
+	end)
+end
+
+-- ------------------------------------------------------------ main menu
+local menu = make("Frame", {
+	Name = "Menu",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	ZIndex = 10,
+}, gui)
+
+-- everything on the left sits in one column, built in pixels and scaled to the screen
+local column = make("Frame", {
+	Name = "Column",
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0.07, 0, 0.5, 0),
+	Size = UDim2.fromOffset(640, 620),
+	BackgroundTransparency = 1,
+	ZIndex = 10,
+}, menu)
+HorrorUI.autoScale(column, 1080, 0.5, 1.5)
+
+local locTag = HorrorUI.label(column, LOCATION_TAG, F.tech, 14, C.bloodBright, {
+	Position = UDim2.fromOffset(4, 0),
+	Size = UDim2.fromOffset(500, 18),
+	TextTransparency = 1,
+})
+
+-- the title: off-white with a red double image behind it, and scratched
+local titleBox = make("Frame", {
+	Position = UDim2.fromOffset(0, 20),
+	Size = UDim2.fromOffset(640, 132),
+	BackgroundTransparency = 1,
+	ClipsDescendants = true,
+}, column)
+local titleGhost = HorrorUI.label(titleBox, GAME_TITLE, F.title, 124, C.blood, {
+	Size = UDim2.fromScale(1, 1),
+	Position = UDim2.fromOffset(4, 2),
+	TextTransparency = 1,
+	ZIndex = 1,
+})
+local title = HorrorUI.label(titleBox, GAME_TITLE, F.title, 124, C.text, {
+	Name = "Title",
+	Size = UDim2.fromScale(1, 1),
+	TextTransparency = 1,
+	ZIndex = 2,
+})
+local titleStroke = HorrorUI.stroke(title, Color3.new(0, 0, 0), 1, 1)
+titleStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+-- worn: dark scratches across the letters
+local wear = HorrorUI.texture(titleBox, "scratches", 1, { ZIndex = 3, ImageColor3 = Color3.fromRGB(10, 6, 6) })
+
+local titleRule = HorrorUI.rule(column, { Position = UDim2.fromOffset(4, 158), Size = UDim2.fromOffset(0, 2) })
+local tagline = HorrorUI.label(column, TAGLINE, F.body, 24, C.muted, {
+	Position = UDim2.fromOffset(4, 170),
+	Size = UDim2.fromOffset(600, 30),
+	TextTransparency = 1,
+})
+
+-- menu entries
+local selectionBox = make("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })
+HorrorUI.stroke(selectionBox, C.bloodBright, 1)
+
+local entries = {}
+local function makeEntry(parent, text, index, y, width)
+	width = width or 380
+	local btn = make("TextButton", {
+		Name = text .. "Button",
+		Position = UDim2.fromOffset(0, y),
+		Size = UDim2.fromOffset(width, 56),
+		BackgroundTransparency = 1,
+		AutoButtonColor = false,
+		Text = "",
+		Selectable = true,
+		SelectionImageObject = selectionBox,
+		ZIndex = 10,
+	}, parent)
+
+	-- red wash behind the hovered entry, fading out to the right
+	local wash = make("Frame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = C.crimson,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 1,
+	}, btn)
+	make("UIGradient", {
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.6, 0.6),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+	}, wash)
+
+	local num = HorrorUI.label(btn, ("%02d"):format(index), F.tech, 13, C.dim, {
+		Position = UDim2.fromOffset(6, 0),
+		Size = UDim2.fromOffset(26, 56),
+		ZIndex = 3,
+	})
+	local marker = make("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 36, 0.5, 0),
+		Size = UDim2.fromOffset(2, 22),
+		BackgroundColor3 = C.blood,
+		BorderSizePixel = 0,
+		ZIndex = 3,
+	}, btn)
+	local label = HorrorUI.label(btn, text, F.button, 36, C.text, {
+		Position = UDim2.fromOffset(52, 0),
+		Size = UDim2.new(1, -52, 1, 0),
+		ZIndex = 3,
+	})
+	local underline = make("Frame", {
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 36, 1, 0),
+		Size = UDim2.new(1, -36, 0, 1),
+		BackgroundColor3 = C.charcoal,
+		BorderSizePixel = 0,
+		ZIndex = 2,
+	}, btn)
+	make("UIGradient", {
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+	}, underline)
+
+	local entry = { btn = btn, wash = wash, num = num, marker = marker, label = label, underline = underline, hot = false }
+
+	local function hot(on)
+		if entry.hot == on then
+			return
+		end
+		entry.hot = on
+		if on then
+			HorrorUI.playSound("hover")
+			tween(wash, 0.18, { BackgroundTransparency = 0.25 })
+			tween(marker, 0.18, { Size = UDim2.fromOffset(8, 30), BackgroundColor3 = C.bloodBright })
+			tween(label, 0.18, { Position = UDim2.fromOffset(62, 0), TextColor3 = Color3.fromRGB(236, 228, 214) })
+			tween(num, 0.18, { TextColor3 = C.bloodBright })
+			tween(underline, 0.18, { BackgroundColor3 = C.blood })
+			HorrorUI.glitch(num, 0.1)
+		else
+			tween(wash, 0.25, { BackgroundTransparency = 1 })
+			tween(marker, 0.25, { Size = UDim2.fromOffset(2, 22), BackgroundColor3 = C.blood })
+			tween(label, 0.25, { Position = UDim2.fromOffset(52, 0), TextColor3 = C.text })
+			tween(num, 0.25, { TextColor3 = C.dim })
+			tween(underline, 0.25, { BackgroundColor3 = C.charcoal })
+		end
+	end
+	btn.MouseEnter:Connect(function()
+		hot(true)
 	end)
 	btn.MouseLeave:Connect(function()
-		tween(btn, 0.25, { TextColor3 = COLORS.text, BackgroundTransparency = 0.6 })
-		tween(stroke, 0.25, { Color = COLORS.dim })
-		tween(btn, 0.25, { Size = UDim2.fromScale(0.24, 0.075) })
+		hot(false)
 	end)
-
-	return btn, stroke
+	btn.SelectionGained:Connect(function()
+		hot(true)
+	end)
+	btn.SelectionLost:Connect(function()
+		hot(false)
+	end)
+	entry.reset = function()
+		hot(false)
+	end
+	table.insert(entries, entry)
+	return btn, entry
 end
 
-local playBtn, playStroke = makeButton("PLAY", 0.55)
-local creditsBtn, creditsStroke = makeButton("CREDITS", 0.66)
+local buttonsBox = make("Frame", {
+	Position = UDim2.fromOffset(0, 250),
+	Size = UDim2.fromOffset(420, 220),
+	BackgroundTransparency = 1,
+}, column)
+local playBtn, playEntry = makeEntry(buttonsBox, "PLAY", 1, 0)
+local settingsBtn, settingsEntry = makeEntry(buttonsBox, "SETTINGS", 2, 66)
+local creditsBtn, creditsEntry = makeEntry(buttonsBox, "CREDITS", 3, 132)
+local menuEntries = { playEntry, settingsEntry, creditsEntry }
+for _, e in ipairs(menuEntries) do
+	e.btn.Visible = false
+end
 
--- Credits panel
-local creditsFrame = Instance.new("Frame")
-creditsFrame.Name = "Credits"
-creditsFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-creditsFrame.Position = UDim2.fromScale(0.5, 0.5)
-creditsFrame.Size = UDim2.fromScale(0.5, 0.7)
-creditsFrame.BackgroundColor3 = COLORS.bg
-creditsFrame.BackgroundTransparency = 0.15
-creditsFrame.Visible = false
-creditsFrame.ZIndex = 10
-creditsFrame.Parent = gui
+-- small technical readouts in the corners
+local readout = HorrorUI.label(menu, "", F.tech, 13, C.muted, {
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.new(0, 28, 1, -22),
+	Size = UDim2.fromOffset(520, 16),
+	TextTransparency = 1,
+	ZIndex = 12,
+})
+local recDot = make("Frame", {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 14, 1, -30),
+	Size = UDim2.fromOffset(7, 7),
+	BackgroundColor3 = C.bloodBright,
+	BorderSizePixel = 0,
+	BackgroundTransparency = 1,
+	ZIndex = 12,
+}, menu)
+local footer = HorrorUI.label(menu, FOOTER, F.tech, 13, C.dim, {
+	AnchorPoint = Vector2.new(1, 1),
+	Position = UDim2.new(1, -28, 1, -22),
+	Size = UDim2.fromOffset(400, 16),
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextTransparency = 1,
+	ZIndex = 12,
+})
 
-local creditsSize = Instance.new("UISizeConstraint")
-creditsSize.MinSize = Vector2.new(300, 300)
-creditsSize.MaxSize = Vector2.new(700, 600)
-creditsSize.Parent = creditsFrame
+-- ------------------------------------------------------------ panels (settings, credits)
+local function makePanel(name, heading, tagText, height)
+	local holder = make("Frame", {
+		Name = name,
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Visible = false,
+		ZIndex = 20,
+	}, gui)
+	local p = HorrorUI.panel(holder, {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(600, height),
+		BackgroundColor3 = C.black,
+		BackgroundTransparency = 0.12,
+		ZIndex = 20,
+	})
+	HorrorUI.autoScale(p, 1080, 0.5, 1.4)
+	HorrorUI.tag(p, tagText, { Position = UDim2.fromOffset(32, 26), Size = UDim2.fromOffset(400, 14), TextColor3 = C.bloodBright, ZIndex = 21 })
+	HorrorUI.label(p, heading, F.title, 46, C.text, { Position = UDim2.fromOffset(30, 40), Size = UDim2.fromOffset(500, 54), ZIndex = 21 })
+	HorrorUI.rule(p, { Position = UDim2.fromOffset(32, 100), Size = UDim2.new(1, -64, 0, 1), ZIndex = 21 })
+	local back, backEntry = makeEntry(p, "BACK", 0, height - 84, 220)
+	back.Position = UDim2.fromOffset(24, height - 80)
+	backEntry.num.Text = "<<"
+	return holder, p, back, backEntry
+end
 
-local creditsStrokeFrame = Instance.new("UIStroke")
-creditsStrokeFrame.Color = COLORS.blood
-creditsStrokeFrame.Thickness = 2
-creditsStrokeFrame.Parent = creditsFrame
-
-local creditsTitle = Instance.new("TextLabel")
-creditsTitle.Size = UDim2.fromScale(1, 0.14)
-creditsTitle.Position = UDim2.fromScale(0, 0.03)
-creditsTitle.BackgroundTransparency = 1
-creditsTitle.Text = "CREDITS"
-creditsTitle.Font = FONT_TITLE
-creditsTitle.TextScaled = true
-creditsTitle.TextColor3 = COLORS.blood
-creditsTitle.ZIndex = 11
-creditsTitle.Parent = creditsFrame
-
-local list = Instance.new("Frame")
-list.Size = UDim2.fromScale(0.86, 0.58)
-list.Position = UDim2.fromScale(0.07, 0.19)
-list.BackgroundTransparency = 1
-list.ZIndex = 11
-list.Parent = creditsFrame
-
-local layout = Instance.new("UIListLayout")
-layout.Padding = UDim.new(0.02, 0)
-layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-layout.SortOrder = Enum.SortOrder.LayoutOrder
-layout.Parent = list
-
+-- credits
+local creditsFrame, creditsPanel, backBtn, backEntry = makePanel("Credits", "CREDITS", "// FILE 03  -  PERSONNEL", 540)
 for i, entry in ipairs(CREDITS) do
-	local row = Instance.new("Frame")
-	row.LayoutOrder = i
-	row.Size = UDim2.new(1, 0, 1 / (#CREDITS + 1), 0)
-	row.BackgroundTransparency = 1
-	row.ZIndex = 11
-	row.Parent = list
-
-	local role = Instance.new("TextLabel")
-	role.Size = UDim2.fromScale(1, 0.4)
-	role.BackgroundTransparency = 1
-	role.Text = string.upper(entry.role)
-	role.Font = FONT_BODY
-	role.TextScaled = true
-	role.TextColor3 = COLORS.dim
-	role.ZIndex = 12
-	role.Parent = row
-
-	local name = Instance.new("TextLabel")
-	name.Position = UDim2.fromScale(0, 0.4)
-	name.Size = UDim2.fromScale(1, 0.6)
-	name.BackgroundTransparency = 1
-	name.Text = entry.name
-	name.Font = FONT_BODY
-	name.TextScaled = true
-	name.TextColor3 = COLORS.text
-	name.ZIndex = 12
-	name.Parent = row
+	local y = 118 + (i - 1) * 58
+	HorrorUI.label(creditsPanel, string.upper(entry.role), F.tech, 12, C.muted, {
+		Position = UDim2.fromOffset(34, y),
+		Size = UDim2.fromOffset(500, 16),
+		ZIndex = 21,
+	})
+	HorrorUI.label(creditsPanel, entry.name, F.heading, 26, C.text, {
+		Position = UDim2.fromOffset(34, y + 16),
+		Size = UDim2.fromOffset(500, 32),
+		ZIndex = 21,
+	})
 end
 
-local backBtn = Instance.new("TextButton")
-backBtn.AnchorPoint = Vector2.new(0.5, 1)
-backBtn.Position = UDim2.fromScale(0.5, 0.95)
-backBtn.Size = UDim2.fromScale(0.3, 0.09)
-backBtn.BackgroundColor3 = COLORS.button
-backBtn.BackgroundTransparency = 0.5
-backBtn.AutoButtonColor = false
-backBtn.Text = "BACK"
-backBtn.Font = FONT_BODY
-backBtn.TextScaled = true
-backBtn.TextColor3 = COLORS.text
-backBtn.ZIndex = 11
-backBtn.Parent = creditsFrame
+-- settings (kept for this visit; read by the other scripts through HorrorUI)
+local settingsFrame, settingsPanel, settingsBackBtn, settingsBackEntry = makePanel("Settings", "SETTINGS", "// FILE 02  -  CONFIGURATION", 470)
+local SETTINGS = {
+	{
+		key = "Overlay",
+		name = "WARNING OVERLAY",
+		info = "The red tint when it is close to you.",
+		options = { { "FULL", 1 }, { "LOW", 0.5 }, { "OFF", 0 } },
+	},
+	{
+		key = "Grain",
+		name = "FILM GRAIN",
+		info = "Grain over the menus and the HUD.",
+		options = { { "ON", true }, { "OFF", false } },
+	},
+	{
+		key = "Music",
+		name = "MENU MUSIC",
+		info = "The music on this screen.",
+		options = { { "ON", true }, { "OFF", false } },
+	},
+}
+local settingButtons = {}
+for i, s in ipairs(SETTINGS) do
+	local y = 122 + (i - 1) * 84
+	HorrorUI.label(settingsPanel, s.name, F.heading, 24, C.text, {
+		Position = UDim2.fromOffset(34, y),
+		Size = UDim2.fromOffset(300, 30),
+		ZIndex = 21,
+	})
+	HorrorUI.label(settingsPanel, s.info, F.body, 15, C.muted, {
+		Position = UDim2.fromOffset(34, y + 32),
+		Size = UDim2.fromOffset(330, 20),
+		ZIndex = 21,
+	})
+	local opt = make("TextButton", {
+		Name = s.key .. "Option",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.fromOffset(566, y + 4),
+		Size = UDim2.fromOffset(170, 40),
+		BackgroundColor3 = C.panel,
+		BackgroundTransparency = 0.2,
+		AutoButtonColor = false,
+		FontFace = F.techBold,
+		TextSize = 16,
+		TextColor3 = C.text,
+		Selectable = true,
+		SelectionImageObject = selectionBox,
+		ZIndex = 21,
+	}, settingsPanel)
+	local optStroke = HorrorUI.stroke(opt, C.charcoalLight, 1)
+	local function show()
+		local cur = HorrorUI.getSetting(s.key)
+		for _, o in ipairs(s.options) do
+			if o[2] == cur then
+				opt.Text = "<   " .. o[1] .. "   >"
+			end
+		end
+	end
+	show()
+	opt.MouseEnter:Connect(function()
+		HorrorUI.playSound("hover")
+		tween(optStroke, 0.15, { Color = C.bloodBright })
+	end)
+	opt.MouseLeave:Connect(function()
+		tween(optStroke, 0.2, { Color = C.charcoalLight })
+	end)
+	opt.MouseButton1Click:Connect(function()
+		HorrorUI.playSound("click")
+		local cur = HorrorUI.getSetting(s.key)
+		local idx = 1
+		for j, o in ipairs(s.options) do
+			if o[2] == cur then
+				idx = j
+			end
+		end
+		HorrorUI.setSetting(s.key, s.options[idx % #s.options + 1][2])
+		show()
+		HorrorUI.glitch(opt, 0.08)
+	end)
+	table.insert(settingButtons, opt)
+end
 
-local backPad = Instance.new("UIPadding")
-backPad.PaddingTop = UDim.new(0.15, 0)
-backPad.PaddingBottom = UDim.new(0.15, 0)
-backPad.Parent = backBtn
-
-local backStroke = Instance.new("UIStroke")
-backStroke.Color = COLORS.dim
-backStroke.Thickness = 1.5
-backStroke.Parent = backBtn
-
-backBtn.MouseEnter:Connect(function()
-	tween(backBtn, 0.2, { TextColor3 = COLORS.bloodBright })
-	tween(backStroke, 0.2, { Color = COLORS.bloodBright })
-end)
-backBtn.MouseLeave:Connect(function()
-	tween(backBtn, 0.2, { TextColor3 = COLORS.text })
-	tween(backStroke, 0.2, { Color = COLORS.dim })
-end)
+-- ------------------------------------------------------------ sounds
+local music
+if MUSIC_ID ~= "" then
+	music = make("Sound", { SoundId = MUSIC_ID, Volume = HorrorUI.getSetting("Music") and MUSIC_VOLUME or 0, Looped = true }, gui)
+	music:Play()
+	HorrorUI.settingChanged("Music", function(on)
+		if music.Parent then
+			tween(music, 0.6, { Volume = on and MUSIC_VOLUME or 0 })
+		end
+	end)
+end
 
 -- Fade-to-black overlay (used when starting the game)
-local fade = Instance.new("Frame")
-fade.Size = UDim2.fromScale(1, 1)
-fade.BackgroundColor3 = Color3.new(0, 0, 0)
-fade.BackgroundTransparency = 1
-fade.BorderSizePixel = 0
-fade.ZIndex = 50
-fade.Active = false
-fade.Parent = gui
+local fade = make("Frame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Color3.new(0, 0, 0),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ZIndex = 50,
+	Active = false,
+}, gui)
+
+-- controllers: put the selection on the first entry of whatever is showing
+local function selectFirst(btn)
+	if UserInputService.GamepadEnabled then
+		GuiService.SelectedObject = btn
+	end
+end
 
 --// Intro animation
 task.spawn(function()
 	task.wait(0.6)
+	tween(locTag, 1.2, { TextTransparency = 0 })
+	tween(titleGhost, 2.5, { TextTransparency = 0.45 })
 	tween(title, 2.5, { TextTransparency = 0 })
-	tween(titleStroke, 2.5, { Transparency = 0 })
-	task.wait(1.5)
-	tween(tagline, 2, { TextTransparency = 0.2 })
-	task.wait(0.8)
-	for _, b in ipairs({ playBtn, creditsBtn }) do
-		tween(b, 1, { TextTransparency = 0, BackgroundTransparency = 0.6 })
-		tween(b:FindFirstChildOfClass("UIStroke"), 1, { Transparency = 0.2 })
-		task.wait(0.25)
+	tween(titleStroke, 2.5, { Transparency = 0.4 })
+	tween(wear, 2.5, { ImageTransparency = 0.35 })
+	task.wait(1.2)
+	tween(titleRule, 0.8, { Size = UDim2.fromOffset(440, 2) }, Enum.EasingStyle.Quart)
+	tween(tagline, 2, { TextTransparency = 0.1 })
+	tween(readout, 2, { TextTransparency = 0.2 })
+	tween(footer, 2, { TextTransparency = 0.3 })
+	task.wait(0.6)
+	for _, e in ipairs(menuEntries) do
+		e.btn.Visible = true
+		e.label.TextTransparency = 1
+		tween(e.label, 0.5, { TextTransparency = 0 })
+		HorrorUI.glitch(e.label, 0.12)
+		task.wait(0.12)
 	end
+	selectFirst(playBtn)
 end)
 
--- Title flicker
+-- Ambient life: title flicker, ghost drift, failing light, haze, recording readout
 local running = true
 task.spawn(function()
+	local rng = Random.new()
+	local t0 = os.clock()
 	while running do
-		task.wait(math.random(15, 45) / 10)
-		if not running then
-			break
+		local t = os.clock() - t0
+		titleGhost.Position = UDim2.fromOffset(4 + math.noise(t * 0.7, 1) * 6, 2 + math.noise(t * 0.5, 2) * 2)
+		hazeGrad.Offset = Vector2.new(0, math.sin(t * 0.25) * 0.08)
+		local secs = math.floor(t)
+		readout.Text = ("REC   %02d:%02d:%02d   CAM-04   SIGNAL %d%%"):format(
+			secs // 3600,
+			(secs // 60) % 60,
+			secs % 60,
+			math.floor(18 + 9 * (math.noise(t * 0.3, 5) + 0.5))
+		)
+		recDot.BackgroundTransparency = (math.floor(t * 1.2) % 2 == 0) and 0.1 or 1
+		if rng:NextNumber() < 0.012 then
+			-- the light fails for a moment
+			lamp.BackgroundTransparency = rng:NextNumber(0.35, 0.7)
+			tween(lamp, rng:NextNumber(0.1, 0.4), { BackgroundTransparency = 1 })
 		end
-		for _ = 1, math.random(2, 5) do
-			title.TextTransparency = math.random() * 0.8
-			task.wait(0.04 + math.random() * 0.06)
+		if rng:NextNumber() < 0.006 then
+			-- the title stutters
+			task.spawn(function()
+				for _ = 1, rng:NextInteger(2, 4) do
+					title.TextTransparency = rng:NextNumber(0.2, 0.8)
+					titleGhost.Position += UDim2.fromOffset(rng:NextInteger(-10, 10), 0)
+					task.wait(0.04 + rng:NextNumber() * 0.05)
+				end
+				title.TextTransparency = 0
+			end)
 		end
-		title.TextTransparency = 0
+		task.wait(1 / 30)
 	end
 end)
 
@@ -446,66 +649,79 @@ local LOADING_LINES = {
 	"Listen for your heartbeat.",
 	"Some passages are too tight to stand up in. Not for it.",
 }
+local SEGMENTS = 32
 
-local loading = Instance.new("CanvasGroup")
-loading.Name = "Loading"
-loading.Size = UDim2.fromScale(1, 1)
-loading.BackgroundColor3 = Color3.new(0, 0, 0)
-loading.BorderSizePixel = 0
-loading.GroupTransparency = 1
-loading.Visible = false
-loading.ZIndex = 200
-loading.Parent = gui
+local loading = make("CanvasGroup", {
+	Name = "Loading",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Color3.new(0, 0, 0),
+	BorderSizePixel = 0,
+	GroupTransparency = 1,
+	Visible = false,
+	ZIndex = 200,
+}, gui)
+HorrorUI.texture(loading, "grain", 0.82, { ZIndex = 1 })
+HorrorUI.texture(loading, "scanlines", 0.85, { ZIndex = 2 })
 
-local loadTitle = Instance.new("TextLabel")
-loadTitle.AnchorPoint = Vector2.new(0.5, 0.5)
-loadTitle.Position = UDim2.fromScale(0.5, 0.42)
-loadTitle.Size = UDim2.fromScale(0.6, 0.1)
-loadTitle.BackgroundTransparency = 1
-loadTitle.Font = FONT_TITLE
-loadTitle.Text = "SPINETINGLER"
-loadTitle.TextScaled = true
-loadTitle.TextColor3 = COLORS.blood
-loadTitle.ZIndex = 201
-loadTitle.Parent = loading
+local loadBox = make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(560, 230),
+	BackgroundTransparency = 1,
+	ZIndex = 5,
+}, loading)
+HorrorUI.autoScale(loadBox, 1080, 0.55, 1.4)
 
-local loadLine = Instance.new("TextLabel")
-loadLine.AnchorPoint = Vector2.new(0.5, 0.5)
-loadLine.Position = UDim2.fromScale(0.5, 0.52)
-loadLine.Size = UDim2.fromScale(0.7, 0.035)
-loadLine.BackgroundTransparency = 1
-loadLine.Font = FONT_BODY
-loadLine.TextScaled = true
-loadLine.TextColor3 = COLORS.dim
-loadLine.ZIndex = 201
-loadLine.Parent = loading
-
-local barBack = Instance.new("Frame")
-barBack.AnchorPoint = Vector2.new(0.5, 0.5)
-barBack.Position = UDim2.fromScale(0.5, 0.6)
-barBack.Size = UDim2.new(0.3, 0, 0, 3)
-barBack.BackgroundColor3 = Color3.fromRGB(35, 30, 30)
-barBack.BorderSizePixel = 0
-barBack.ZIndex = 201
-barBack.Parent = loading
-
-local barFill = Instance.new("Frame")
-barFill.Size = UDim2.fromScale(0, 1)
-barFill.BackgroundColor3 = COLORS.bloodBright
-barFill.BorderSizePixel = 0
-barFill.ZIndex = 202
-barFill.Parent = barBack
-
-local loadStatus = Instance.new("TextLabel")
-loadStatus.AnchorPoint = Vector2.new(0.5, 0.5)
-loadStatus.Position = UDim2.fromScale(0.5, 0.64)
-loadStatus.Size = UDim2.fromScale(0.4, 0.022)
-loadStatus.BackgroundTransparency = 1
-loadStatus.Font = FONT_BODY
-loadStatus.TextScaled = true
-loadStatus.TextColor3 = Color3.fromRGB(70, 66, 62)
-loadStatus.ZIndex = 201
-loadStatus.Parent = loading
+HorrorUI.tag(loadBox, "// DESCENT IN PROGRESS", {
+	Size = UDim2.new(1, 0, 0, 16),
+	TextXAlignment = Enum.TextXAlignment.Center,
+	TextColor3 = C.bloodBright,
+	TextSize = 13,
+	ZIndex = 6,
+})
+local loadGhost = HorrorUI.label(loadBox, GAME_TITLE, F.title, 76, C.blood, {
+	Position = UDim2.fromOffset(3, 22),
+	Size = UDim2.new(1, 0, 0, 86),
+	TextXAlignment = Enum.TextXAlignment.Center,
+	TextTransparency = 0.5,
+	ZIndex = 6,
+})
+local loadTitle = HorrorUI.label(loadBox, GAME_TITLE, F.title, 76, C.text, {
+	Position = UDim2.fromOffset(0, 20),
+	Size = UDim2.new(1, 0, 0, 86),
+	TextXAlignment = Enum.TextXAlignment.Center,
+	ZIndex = 7,
+})
+local loadLine = HorrorUI.label(loadBox, "", F.body, 20, C.muted, {
+	Position = UDim2.fromOffset(0, 116),
+	Size = UDim2.new(1, 0, 0, 26),
+	TextXAlignment = Enum.TextXAlignment.Center,
+	ZIndex = 7,
+})
+-- the segmented bar
+local segBox = make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 162),
+	Size = UDim2.fromOffset(SEGMENTS * 13 - 3, 8),
+	BackgroundTransparency = 1,
+	ZIndex = 7,
+}, loadBox)
+local segs = {}
+for i = 1, SEGMENTS do
+	segs[i] = make("Frame", {
+		Position = UDim2.fromOffset((i - 1) * 13, 0),
+		Size = UDim2.fromOffset(10, 8),
+		BackgroundColor3 = C.charcoal,
+		BorderSizePixel = 0,
+		ZIndex = 7,
+	}, segBox)
+end
+local loadStatus = HorrorUI.label(loadBox, "", F.tech, 13, C.dim, {
+	Position = UDim2.fromOffset(0, 184),
+	Size = UDim2.new(1, 0, 0, 16),
+	TextXAlignment = Enum.TextXAlignment.Center,
+	ZIndex = 7,
+})
 
 local function runLoadingScreen()
 	loading.Visible = true
@@ -520,8 +736,12 @@ local function runLoadingScreen()
 		while alive do
 			local dt = task.wait()
 			shown += (progress - shown) * math.min(1, dt * 6)
-			barFill.Size = UDim2.fromScale(math.clamp(shown, 0, 1), 1)
-			loadTitle.TextTransparency = 0.1 + math.random() * (math.random() < 0.05 and 0.6 or 0.08)
+			local lit = math.floor(math.clamp(shown, 0, 1) * SEGMENTS + 0.5)
+			for i, s in ipairs(segs) do
+				s.BackgroundColor3 = i <= lit and (i == lit and C.bloodBright or C.blood) or C.charcoal
+			end
+			loadTitle.TextTransparency = 0.05 + math.random() * (math.random() < 0.05 and 0.6 or 0.06)
+			loadGhost.Position = UDim2.fromOffset(3 + (math.random() < 0.08 and math.random(-8, 8) or 0), 22)
 			if os.clock() > nextLine then
 				nextLine = os.clock() + 3
 				loadLine.Text = LOADING_LINES[math.random(1, #LOADING_LINES)]
@@ -533,7 +753,7 @@ local function runLoadingScreen()
 	end
 
 	-- 1. the character
-	loadStatus.Text = "waking up"
+	loadStatus.Text = "> WAKING UP"
 	local char = player.Character
 	while not (char and char:FindFirstChild("HumanoidRootPart") and char:FindFirstChildOfClass("Humanoid")) and not timeUp() do
 		task.wait(0.1)
@@ -542,7 +762,7 @@ local function runLoadingScreen()
 	progress = 0.25
 
 	-- 2. the tomb around it (the floor under its feet has to exist)
-	loadStatus.Text = "finding the way down"
+	loadStatus.Text = "> FINDING THE WAY DOWN"
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	while not timeUp() do
@@ -558,9 +778,9 @@ local function runLoadingScreen()
 	progress = 0.5
 
 	-- 3. sounds and anything else the game's scripts have created so far
-	loadStatus.Text = "listening"
+	loadStatus.Text = "> LISTENING"
 	local list = {}
-	for _, where in ipairs({ game:GetService("SoundService"), workspace, player:FindFirstChild("PlayerGui"), game:GetService("ReplicatedStorage") }) do
+	for _, where in ipairs({ game:GetService("SoundService"), workspace, player:FindFirstChild("PlayerGui"), ReplicatedStorage }) do
 		if where then
 			for _, d in ipairs(where:GetDescendants()) do
 				if d:IsA("Sound") and d.SoundId ~= "" then
@@ -598,23 +818,46 @@ end
 --// Button logic
 local busy = false
 
-creditsBtn.MouseButton1Click:Connect(function()
+local function openPanel(frame, firstButton)
 	if busy then
 		return
 	end
-	if clickSound then
-		clickSound:Play()
+	HorrorUI.playSound("click")
+	screenGlitch()
+	for _, e in ipairs(entries) do
+		e.reset()
 	end
 	menu.Visible = false
-	creditsFrame.Visible = true
-end)
+	frame.Visible = true
+	selectFirst(firstButton)
+end
 
-backBtn.MouseButton1Click:Connect(function()
-	if clickSound then
-		clickSound:Play()
+local function closePanels()
+	HorrorUI.playSound("click")
+	screenGlitch()
+	for _, e in ipairs(entries) do
+		e.reset()
 	end
 	creditsFrame.Visible = false
+	settingsFrame.Visible = false
 	menu.Visible = true
+	selectFirst(playBtn)
+end
+
+creditsBtn.MouseButton1Click:Connect(function()
+	openPanel(creditsFrame, backBtn)
+end)
+settingsBtn.MouseButton1Click:Connect(function()
+	openPanel(settingsFrame, settingButtons[1])
+end)
+backBtn.MouseButton1Click:Connect(closePanels)
+settingsBackBtn.MouseButton1Click:Connect(closePanels)
+
+-- (controller B / Backspace closes a panel; not Escape, which also opens Roblox's own menu)
+UserInputService.InputBegan:Connect(function(input)
+	if (input.KeyCode == Enum.KeyCode.ButtonB or input.KeyCode == Enum.KeyCode.Backspace) and (creditsFrame.Visible or settingsFrame.Visible) then
+		closePanels()
+	end
 end)
 
 playBtn.MouseButton1Click:Connect(function()
@@ -622,15 +865,16 @@ playBtn.MouseButton1Click:Connect(function()
 		return
 	end
 	busy = true
-	if clickSound then
-		clickSound:Play()
-	end
+	HorrorUI.playSound("click")
+	screenGlitch()
+	HorrorUI.glitch(column, 0.2)
+	GuiService.SelectedObject = nil
 
 	if music then
 		tween(music, 1.5, { Volume = 0 })
 	end
-	tween(fade, 1.5, { BackgroundTransparency = 0 }).Completed:Wait()
-	task.wait(0.4)
+	tween(fade, 1.2, { BackgroundTransparency = 0 }).Completed:Wait()
+	task.wait(0.3)
 
 	-- LOADING SCREEN: stays up (controls still frozen) until the character is in the
 	-- tomb, the room under it has arrived and the game's sounds are downloaded.
@@ -640,9 +884,11 @@ playBtn.MouseButton1Click:Connect(function()
 
 	-- Tell the server we're in, then wait (still frozen) until every player has pressed Play
 	onGameStart()
-	local RS = game:GetService("ReplicatedStorage")
-	while not RS:GetAttribute("GameRunning") and not player:GetAttribute("InIntro") do
-		loadStatus.Text = ("waiting for the others  %d / %d"):format(RS:GetAttribute("ReadyCount") or 0, RS:GetAttribute("PlayerCount") or 1)
+	while not ReplicatedStorage:GetAttribute("GameRunning") and not player:GetAttribute("InIntro") do
+		loadStatus.Text = ("> WAITING FOR THE OTHERS   %d / %d"):format(
+			ReplicatedStorage:GetAttribute("ReadyCount") or 0,
+			ReplicatedStorage:GetAttribute("PlayerCount") or 1
+		)
 		task.wait(0.2)
 	end
 	loadStatus.Text = ""

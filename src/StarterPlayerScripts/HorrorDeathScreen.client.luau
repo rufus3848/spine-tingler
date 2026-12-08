@@ -94,18 +94,53 @@ cracks.BackgroundTransparency = 1
 cracks.ZIndex = 3
 cracks.Parent = gui
 
+-- the death text: big condensed red letters, a darker red double image, a thin red line and a
+-- small technical line under it (the look comes from ReplicatedStorage > HorrorUI)
+local HorrorUI = require(game:GetService("ReplicatedStorage"):WaitForChild("HorrorUI"))
 local deathText = Instance.new("TextLabel")
 deathText.AnchorPoint = Vector2.new(0.5, 0.5)
-deathText.Position = UDim2.fromScale(0.5, 0.5)
-deathText.Size = UDim2.fromScale(0.8, 0.12)
+deathText.Position = UDim2.fromScale(0.5, 0.48)
+deathText.Size = UDim2.fromScale(0.8, 0.14)
 deathText.BackgroundTransparency = 1
 deathText.Text = DEATH_TEXT
-deathText.TextColor3 = Color3.fromRGB(170, 0, 0)
+deathText.TextColor3 = HorrorUI.Colors.bloodBright
 deathText.TextScaled = true
-deathText.Font = Enum.Font.GothamBlack
+deathText.FontFace = HorrorUI.Fonts.title
 deathText.TextTransparency = 1
 deathText.ZIndex = 5
 deathText.Parent = gui
+local deathGhost = deathText:Clone()
+deathGhost.TextColor3 = HorrorUI.Colors.crimson
+deathGhost.Position = UDim2.new(0.5, 5, 0.48, 3)
+deathGhost.ZIndex = 4
+deathGhost.Parent = gui
+local deathRule = HorrorUI.rule(gui, {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.fromScale(0.5, 0.56),
+	Size = UDim2.new(0.3, 0, 0, 1),
+	BackgroundTransparency = 1,
+	ZIndex = 5,
+})
+deathRule:FindFirstChildOfClass("UIGradient").Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 1),
+	NumberSequenceKeypoint.new(0.5, 0),
+	NumberSequenceKeypoint.new(1, 1),
+})
+local deathSub = HorrorUI.label(gui, "VITAL SIGNS LOST", HorrorUI.Fonts.tech, 14, HorrorUI.Colors.muted, {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.fromScale(0.5, 0.575),
+	Size = UDim2.fromScale(0.6, 0.03),
+	TextXAlignment = Enum.TextXAlignment.Center,
+	TextTransparency = 1,
+	ZIndex = 5,
+})
+-- (the double image, the line and the small text follow the big text's fade)
+deathText:GetPropertyChangedSignal("TextTransparency"):Connect(function()
+	local a = deathText.TextTransparency
+	deathGhost.TextTransparency = 1 - (1 - a) * 0.6
+	deathRule.BackgroundTransparency = a
+	deathSub.TextTransparency = a
+end)
 
 local sound
 if JUMPSCARE_SOUND ~= "" then

@@ -62,12 +62,14 @@ local SCARE_WAIT = 8 -- max seconds to wait for the death jumpscare to finish
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
+-- (the look comes from ReplicatedStorage > HorrorUI, like every other screen)
+local HorrorUI = require(game:GetService("ReplicatedStorage"):WaitForChild("HorrorUI"))
 local COLORS = {
-	bg = Color3.fromRGB(8, 8, 10),
-	text = Color3.fromRGB(205, 200, 195),
-	dim = Color3.fromRGB(110, 105, 100),
-	blood = Color3.fromRGB(150, 12, 12),
-	bloodBright = Color3.fromRGB(220, 25, 25),
+	bg = HorrorUI.Colors.panel,
+	text = HorrorUI.Colors.text,
+	dim = HorrorUI.Colors.charcoalLight,
+	blood = HorrorUI.Colors.blood,
+	bloodBright = HorrorUI.Colors.bloodBright,
 }
 
 local function damp(current, target, rate, dt)
@@ -199,6 +201,32 @@ subLabel.TextScaled = true
 subLabel.TextColor3 = COLORS.text
 subLabel.Visible = false
 subLabel.Parent = gui
+
+-- the horror UI style: sharp buttons with thin borders, condensed / typewriter / technical type
+for _, b in ipairs({ menuBtn, prevBtn, nextBtn }) do
+	b.FontFace = HorrorUI.Fonts.button
+	local s = b:FindFirstChildOfClass("UIStroke")
+	s.Thickness = 1
+	s.LineJoinMode = Enum.LineJoinMode.Miter
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	HorrorUI.texture(b, "scratches", 0.6)
+end
+menuBtn.TextSize = 20
+spectatingLabel.FontFace = HorrorUI.Fonts.tech
+spectatingLabel.TextColor3 = HorrorUI.Colors.bloodBright
+spectatingLabel.Text = "// SPECTATING"
+spectatingLabel.TextSize = 12
+nameLabel.FontFace = HorrorUI.Fonts.heading
+nameLabel.TextSize = 28
+nameStroke.Thickness = 1.5
+hintLabel.FontFace = HorrorUI.Fonts.tech
+hintLabel.TextSize = 12
+hintLabel.TextColor3 = HorrorUI.Colors.muted
+bigLabel.FontFace = HorrorUI.Fonts.title
+bigLabel.TextColor3 = HorrorUI.Colors.bloodBright
+bigStroke.Thickness = 1.5
+subLabel.FontFace = HorrorUI.Fonts.body
+subLabel.TextColor3 = HorrorUI.Colors.text
 
 --// STATE -------------------------------------------------------
 local spectating = false
@@ -437,7 +465,7 @@ nextBtn.MouseButton1Click:Connect(function()
 end)
 
 menuBtn.MouseButton1Click:Connect(function()
-	if os.clock() - menuClickedAt < 3 then
+	if os.clock() - menuClickedAt < 3 or player:GetAttribute("RunOver") then
 		return
 	end
 	menuClickedAt = os.clock()
@@ -458,7 +486,14 @@ end)
 --// EVERYONE DEAD MESSAGE ---------------------------------------
 local function refreshMessage()
 	local remaining = ReplicatedStorage:GetAttribute("AllDeadCountdown")
-	if remaining ~= nil then
+	if player:GetAttribute("RunOver") then
+		-- (SpinetinglerSession: there was no menu game to send you to, e.g. in Studio)
+		bigLabel.Text = "RUN OVER"
+		bigLabel.Visible = true
+		subLabel.Text = "No main menu to return to here. Stop the test to play again."
+		subLabel.Visible = true
+		menuBtn.Text = "RUN OVER"
+	elseif remaining ~= nil then
 		bigLabel.Text = "EVERYONE IS DEAD"
 		bigLabel.Visible = true
 		subLabel.Text = "Returning to the main menu in " .. tostring(remaining) .. "..."
@@ -474,6 +509,7 @@ local function refreshMessage()
 end
 
 ReplicatedStorage:GetAttributeChangedSignal("AllDeadCountdown"):Connect(refreshMessage)
+player:GetAttributeChangedSignal("RunOver"):Connect(refreshMessage)
 task.spawn(function()
 	while true do
 		task.wait(0.5)

@@ -315,31 +315,41 @@ holder.Parent = meterGui
 local pop = Instance.new("UIScale")
 pop.Parent = holder
 
-local label = Instance.new("TextLabel")
-label.Size = UDim2.new(1, 0, 0, 14)
-label.BackgroundTransparency = 1
-label.Font = Enum.Font.GothamBold
-label.TextSize = 12
-label.TextXAlignment = Enum.TextXAlignment.Left
-label.TextColor3 = Color3.fromRGB(225, 220, 205)
-label.Text = "FLASH  [F]"
-label.Parent = holder
+-- (the look comes from ReplicatedStorage > HorrorUI: thin, sharp, the same family as the stamina bar)
+local HorrorUI = require(game:GetService("ReplicatedStorage"):WaitForChild("HorrorUI"))
+local UIC = HorrorUI.Colors
+pop.Scale = 1
+local fitScale = HorrorUI.autoScale(holder, 1080, 0.75, 1.4)
+fitScale.Parent = nil
+local function fit()
+	-- (one UIScale does the pop, so the screen size goes into the frame's size and text sizes)
+	local s = fitScale.Scale
+	holder.Size = UDim2.fromOffset(160 * s, 30 * s)
+	holder.Position = UDim2.new(0, 28 * s, 1, -30 * s)
+end
+fitScale:GetPropertyChangedSignal("Scale"):Connect(fit)
+
+local label = HorrorUI.label(holder, "FLASH  [F]", HorrorUI.Fonts.tech, 10, UIC.text, {
+	Size = UDim2.new(1, 0, 0.4, 0),
+	TextScaled = true,
+})
+HorrorUI.make("UITextSizeConstraint", { MaxTextSize = 14 }, label)
 
 local back = Instance.new("Frame")
-back.Position = UDim2.fromOffset(0, 19)
-back.Size = UDim2.new(1, 0, 0, 7)
-back.BackgroundColor3 = Color3.new(0, 0, 0)
-back.BackgroundTransparency = 0.45
+back.Position = UDim2.fromScale(0, 0.62)
+back.Size = UDim2.new(1, 0, 0.18, 0)
+back.BackgroundColor3 = Color3.fromRGB(16, 10, 10)
+back.BackgroundTransparency = 0.15
 back.BorderSizePixel = 0
 back.Parent = holder
-Instance.new("UICorner", back).CornerRadius = UDim.new(1, 0)
+HorrorUI.stroke(back, UIC.charcoal, 1)
 
 local fill = Instance.new("Frame")
 fill.Size = UDim2.fromScale(1, 1)
 fill.BorderSizePixel = 0
-fill.BackgroundColor3 = Color3.fromRGB(255, 244, 214)
+fill.BackgroundColor3 = UIC.text
 fill.Parent = back
-Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+fit()
 local shine = Instance.new("UIGradient")
 shine.Transparency = NumberSequence.new({
 	NumberSequenceKeypoint.new(0, 0),
@@ -355,9 +365,10 @@ shine.Color = ColorSequence.new({
 })
 shine.Parent = fill
 local glow = Instance.new("UIStroke")
-glow.Color = Color3.fromRGB(255, 236, 180)
-glow.Thickness = 2
+glow.Color = UIC.bloodBright
+glow.Thickness = 1.5
 glow.Transparency = 1
+glow.LineJoinMode = Enum.LineJoinMode.Miter
 glow.Parent = back
 
 local wasReady = true
@@ -371,14 +382,14 @@ updateMeter = function(dt)
 	local eased = 1 - (1 - charge) ^ 2
 	fill.Size = UDim2.fromScale(charging and 0 or math.max(eased, 0.001), 1)
 	if ready then
-		-- full: soft breathing glow
-		fill.BackgroundColor3 = Color3.fromRGB(255, 244, 214)
-		glow.Transparency = 0.35 + 0.35 * (math.sin(meterT * 3) + 1) / 2
+		-- full: pale, with a soft breathing red edge
+		fill.BackgroundColor3 = UIC.text
+		glow.Transparency = 0.45 + 0.35 * (math.sin(meterT * 3) + 1) / 2
 		shine.Offset = Vector2.new(-1, 0)
 		label.TextTransparency = 0
 	else
-		-- charging: warm amber that whitens as it fills, with a shine sliding along it
-		fill.BackgroundColor3 = Color3.fromRGB(150, 95, 35):Lerp(Color3.fromRGB(255, 225, 160), charge)
+		-- charging: dark crimson that pales as it fills, with a shine sliding along it
+		fill.BackgroundColor3 = UIC.crimson:Lerp(UIC.text, charge)
 		glow.Transparency = 1
 		shine.Offset = Vector2.new(((meterT * 0.8) % 2) - 1, 0)
 		label.TextTransparency = 0.35

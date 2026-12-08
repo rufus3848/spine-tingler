@@ -1,50 +1,48 @@
 --[[
-	SPINETINGLER - Gameplay HUD
+	SPINETINGLER - Gameplay HUD (inventory + health)
 	------------------------------------------------------------
-	SETUP:
-	1. Insert a SECOND LocalScript into StarterGui (next to the menu script).
-	2. Paste this entire file into it.
-	3. Press Play.
+	SETUP: LocalScript in StarterGui (the game). Uses ReplicatedStorage > HorrorUI for its look.
 
-	Bottom-right: 4 inventory slots with a slim red health bar below them.
-	The HUD stays hidden until the main menu's Play button is pressed.
-	Slots show any Tools the player owns. Press 1-4 or click a slot to
-	equip / unequip. The default Roblox health bar and hotbar are hidden.
+	Bottom-right: 4 inventory slots with the health bar below them, in the survival horror style
+	(dark scratched slots, thin borders, the held item's slot outlined in red with red corner marks).
+	The HUD stays hidden until the main menu's Play button is pressed, and fades out when nothing
+	is happening (it comes back when you pick something up, use a slot or your health changes).
+
+	Slots show any Tools the player owns.
+	- Keyboard: 1-4 equip / unequip, Backspace drops the held item.
+	- Mouse / touch: click or tap a slot.
+	- Controller: L1 / R1 (LB / RB) equip the previous / next item.
+	The default Roblox health bar and hotbar are hidden.
 ]]
 
 --// CONFIG ------------------------------------------------------
 local SLOT_COUNT = 4
-local SLOT_SIZE = 52 -- pixels
+local SLOT_SIZE = 60 -- pixels at 1080p (the whole HUD scales with the screen)
 local SLOT_GAP = 8
-local BAR_HEIGHT = 10
-local MARGIN = 20 -- distance from screen edge
+local BAR_HEIGHT = 6
+local MARGIN = 26 -- distance from screen edge
+local LOW_HEALTH = 0.3 -- below this share of max health the bar pulses
 
 -- Auto-hide behaviour
 local IDLE_TRANSPARENCY = 1 -- 1 = fully invisible when idle, 0.7 = faint ghost
 local VISIBLE_TIME = 3 -- seconds the HUD stays visible after something changes
 local FADE_IN_TIME = 0.2
 local FADE_OUT_TIME = 1
-local PAD = 6 -- room so the outlines aren't clipped by the fade group
+local PAD = 10 -- room so the outlines and corner marks aren't clipped by the fade group
 
 local DEBUG = true -- prints to Output every time something makes the HUD appear
-
-local COLORS = {
-	slot = Color3.fromRGB(14, 12, 12),
-	text = Color3.fromRGB(205, 200, 195),
-	dim = Color3.fromRGB(110, 105, 100),
-	black = Color3.new(0, 0, 0),
-	health = Color3.fromRGB(190, 15, 15),
-	healthBack = Color3.fromRGB(30, 6, 6),
-	selected = Color3.fromRGB(220, 25, 25),
-}
-
-local FONT = Enum.Font.SpecialElite
 --// END CONFIG --------------------------------------------------
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local StarterGui = game:GetService("StarterGui")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
+local C, F = HorrorUI.Colors, HorrorUI.Fonts
+local make = HorrorUI.make
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -59,33 +57,54 @@ local KEYS = {
 }
 
 local TOTAL_WIDTH = SLOT_COUNT * SLOT_SIZE + (SLOT_COUNT - 1) * SLOT_GAP
+local HEADER = 16
+local CONTENT_HEIGHT = HEADER + SLOT_SIZE + 12 + 14 + BAR_HEIGHT
 
 --// GUI ---------------------------------------------------------
-local gui = Instance.new("ScreenGui")
-gui.Name = "SpinetinglerHUD"
-gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
-gui.DisplayOrder = 10
-gui.Enabled = false -- shown once the menu is gone
-gui.Parent = playerGui
+-- (this script runs again on every spawn: never leave two HUDs on screen)
+local old = playerGui:FindFirstChild("SpinetinglerHUD")
+if old then
+	old:Destroy()
+end
 
-local CONTENT_HEIGHT = SLOT_SIZE + 10 + BAR_HEIGHT
+local gui = make("ScreenGui", {
+	Name = "SpinetinglerHUD",
+	ResetOnSpawn = false,
+	IgnoreGuiInset = true,
+	DisplayOrder = 10,
+	Enabled = false, -- shown once the menu is gone
+}, playerGui)
 
 -- CanvasGroup fades everything inside it (slots, bar, outlines) as one piece
-local fadeGroup = Instance.new("CanvasGroup")
-fadeGroup.Name = "FadeGroup"
-fadeGroup.AnchorPoint = Vector2.new(1, 1)
-fadeGroup.Position = UDim2.new(1, -(MARGIN - PAD), 1, -(MARGIN - PAD))
-fadeGroup.Size = UDim2.fromOffset(TOTAL_WIDTH + PAD * 2, CONTENT_HEIGHT + PAD * 2)
-fadeGroup.BackgroundTransparency = 1
-fadeGroup.GroupTransparency = IDLE_TRANSPARENCY
-fadeGroup.Parent = gui
+local fadeGroup = make("CanvasGroup", {
+	Name = "FadeGroup",
+	AnchorPoint = Vector2.new(1, 1),
+	Position = UDim2.new(1, -(MARGIN - PAD), 1, -(MARGIN - PAD)),
+	Size = UDim2.fromOffset(TOTAL_WIDTH + PAD * 2, CONTENT_HEIGHT + PAD * 2),
+	BackgroundTransparency = 1,
+	GroupTransparency = IDLE_TRANSPARENCY,
+}, gui)
+local hudScale = HorrorUI.autoScale(fadeGroup, 1080, 0.7, 1.4)
+hudScale.Parent = nil -- (a UIScale on a CanvasGroup scales from its centre; scale it via its size instead)
+local function applyScale()
+	local s = hudScale.Scale
+	fadeGroup.Size = UDim2.fromOffset((TOTAL_WIDTH + PAD * 2) * s, (CONTENT_HEIGHT + PAD * 2) * s)
+end
+hudScale:GetPropertyChangedSignal("Scale"):Connect(applyScale)
 
-local container = Instance.new("Frame")
-container.Position = UDim2.fromOffset(PAD, PAD)
-container.Size = UDim2.fromOffset(TOTAL_WIDTH, CONTENT_HEIGHT)
-container.BackgroundTransparency = 1
-container.Parent = fadeGroup
+local container = make("Frame", {
+	Position = UDim2.fromOffset(PAD, PAD),
+	Size = UDim2.fromOffset(TOTAL_WIDTH, CONTENT_HEIGHT),
+	BackgroundTransparency = 1,
+}, fadeGroup)
+local innerScale = make("UIScale", {}, container)
+local function applyInner()
+	innerScale.Scale = hudScale.Scale
+	container.Position = UDim2.fromOffset(PAD * hudScale.Scale, PAD * hudScale.Scale)
+end
+hudScale:GetPropertyChangedSignal("Scale"):Connect(applyInner)
+applyScale()
+applyInner()
 
 -- Show the HUD, then fade it out again after VISIBLE_TIME seconds
 local hideToken = 0
@@ -105,108 +124,160 @@ local function showHUD(reason)
 	end)
 end
 
--- Inventory row (above the health bar)
-local slotRow = Instance.new("Frame")
-slotRow.Name = "Slots"
-slotRow.Position = UDim2.fromOffset(0, 0)
-slotRow.Size = UDim2.fromOffset(TOTAL_WIDTH, SLOT_SIZE)
-slotRow.BackgroundTransparency = 1
-slotRow.Parent = container
+-- header: "// INVENTORY" and the held item's name
+HorrorUI.tag(container, "// INVENTORY", { Size = UDim2.fromOffset(120, 12) })
+local heldLabel = HorrorUI.label(container, "", F.tech, 10, C.text, {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.fromScale(1, 0),
+	Size = UDim2.fromOffset(TOTAL_WIDTH - 110, 12),
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+})
 
-local rowLayout = Instance.new("UIListLayout")
-rowLayout.FillDirection = Enum.FillDirection.Horizontal
-rowLayout.Padding = UDim.new(0, SLOT_GAP)
-rowLayout.SortOrder = Enum.SortOrder.LayoutOrder
-rowLayout.Parent = slotRow
+-- Inventory row (above the health bar)
+local slotRow = make("Frame", {
+	Name = "Slots",
+	Position = UDim2.fromOffset(0, HEADER),
+	Size = UDim2.fromOffset(TOTAL_WIDTH, SLOT_SIZE),
+	BackgroundTransparency = 1,
+}, container)
 
 local slots = {}
 
 for i = 1, SLOT_COUNT do
-	local btn = Instance.new("TextButton")
-	btn.Name = "Slot" .. i
-	btn.LayoutOrder = i
-	btn.Size = UDim2.fromOffset(SLOT_SIZE, SLOT_SIZE)
-	btn.BackgroundColor3 = COLORS.slot
-	btn.BackgroundTransparency = 0.25
-	btn.AutoButtonColor = false
-	btn.Text = ""
-	btn.Parent = slotRow
+	local btn = make("TextButton", {
+		Name = "Slot" .. i,
+		Position = UDim2.fromOffset((i - 1) * (SLOT_SIZE + SLOT_GAP), 0),
+		Size = UDim2.fromOffset(SLOT_SIZE, SLOT_SIZE),
+		BackgroundColor3 = C.panel,
+		BackgroundTransparency = 0.3,
+		AutoButtonColor = false,
+		Text = "",
+		BorderSizePixel = 0,
+	}, slotRow)
+	local stroke = HorrorUI.stroke(btn, C.charcoal, 1)
+	HorrorUI.texture(btn, "scratches", 0.5)
 
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = COLORS.black
-	stroke.Thickness = 2
-	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	stroke.Parent = btn
+	-- the red glow rising from the bottom of the held item's slot
+	local glow = make("Frame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = C.blood,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 1,
+	}, btn)
+	make("UIGradient", {
+		Rotation = -90,
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.2),
+			NumberSequenceKeypoint.new(0.6, 0.9),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+	}, glow)
 
-	local icon = Instance.new("ImageLabel")
-	icon.BackgroundTransparency = 1
-	icon.AnchorPoint = Vector2.new(0.5, 0.5)
-	icon.Position = UDim2.fromScale(0.5, 0.5)
-	icon.Size = UDim2.fromScale(0.7, 0.7)
-	icon.Image = ""
-	icon.Visible = false
-	icon.Parent = btn
+	local icon = make("ImageLabel", {
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.52),
+		Size = UDim2.fromScale(0.66, 0.66),
+		Image = "",
+		Visible = false,
+		ZIndex = 3,
+	}, btn)
 
-	local nameLabel = Instance.new("TextLabel")
-	nameLabel.BackgroundTransparency = 1
-	nameLabel.AnchorPoint = Vector2.new(0.5, 0.5)
-	nameLabel.Position = UDim2.fromScale(0.5, 0.55)
-	nameLabel.Size = UDim2.fromScale(0.86, 0.5)
-	nameLabel.Text = ""
-	nameLabel.Font = FONT
-	nameLabel.TextScaled = true
-	nameLabel.TextColor3 = COLORS.text
-	nameLabel.Parent = btn
+	local nameLabel = HorrorUI.label(btn, "", F.heading, 14, C.text, {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.56),
+		Size = UDim2.fromScale(0.88, 0.5),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextScaled = true,
+		ZIndex = 3,
+	})
+	make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 8 }, nameLabel)
 
-	local nameLimit = Instance.new("UITextSizeConstraint")
-	nameLimit.MaxTextSize = 14
-	nameLimit.MinTextSize = 8
-	nameLimit.Parent = nameLabel
+	local numberLabel = HorrorUI.label(btn, tostring(i), F.techBold, 11, C.dim, {
+		Position = UDim2.fromOffset(4, 2),
+		Size = UDim2.fromOffset(14, 13),
+		TextYAlignment = Enum.TextYAlignment.Top,
+		ZIndex = 3,
+	})
 
-	local numberLabel = Instance.new("TextLabel")
-	numberLabel.BackgroundTransparency = 1
-	numberLabel.Position = UDim2.fromOffset(4, 2)
-	numberLabel.Size = UDim2.fromOffset(14, 14)
-	numberLabel.Text = tostring(i)
-	numberLabel.Font = FONT
-	numberLabel.TextSize = 12
-	numberLabel.TextColor3 = COLORS.dim
-	numberLabel.TextXAlignment = Enum.TextXAlignment.Left
-	numberLabel.TextYAlignment = Enum.TextYAlignment.Top
-	numberLabel.Parent = btn
+	local brackets, bracketParts = HorrorUI.brackets(btn, C.bloodBright, 9, 1, -4)
+	brackets.Visible = false
+
+	btn.MouseEnter:Connect(function()
+		if not slots[i].equipped then
+			TweenService:Create(stroke, TweenInfo.new(0.12), { Color = C.charcoalLight }):Play()
+		end
+	end)
+	btn.MouseLeave:Connect(function()
+		if not slots[i].equipped then
+			TweenService:Create(stroke, TweenInfo.new(0.2), { Color = C.charcoal }):Play()
+		end
+	end)
 
 	slots[i] = {
 		button = btn,
 		stroke = stroke,
+		glow = glow,
+		brackets = brackets,
 		icon = icon,
 		nameLabel = nameLabel,
 		numberLabel = numberLabel,
 		tool = nil,
+		equipped = false,
 	}
 end
 
--- Health bar (slim, red, black outline)
-local barBack = Instance.new("Frame")
-barBack.Name = "HealthBar"
-barBack.AnchorPoint = Vector2.new(0, 1)
-barBack.Position = UDim2.fromScale(0, 1)
-barBack.Size = UDim2.fromOffset(TOTAL_WIDTH, BAR_HEIGHT)
-barBack.BackgroundColor3 = COLORS.healthBack
-barBack.BorderSizePixel = 0
-barBack.Parent = container
+-- Health: label, number, segmented bar with a trail that shows the damage you just took
+local barY = HEADER + SLOT_SIZE + 12
+HorrorUI.tag(container, "VITALS", { Position = UDim2.fromOffset(0, barY - 2), Size = UDim2.fromOffset(80, 12) })
+local healthNumber = HorrorUI.label(container, "", F.techBold, 11, C.text, {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, 0, 0, barY - 2),
+	Size = UDim2.fromOffset(80, 12),
+	TextXAlignment = Enum.TextXAlignment.Right,
+})
 
-local barStroke = Instance.new("UIStroke")
-barStroke.Color = COLORS.black
-barStroke.Thickness = 2
-barStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-barStroke.Parent = barBack
+local barBack = make("Frame", {
+	Name = "HealthBar",
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.fromScale(0, 1),
+	Size = UDim2.fromOffset(TOTAL_WIDTH, BAR_HEIGHT),
+	BackgroundColor3 = Color3.fromRGB(20, 8, 8),
+	BorderSizePixel = 0,
+}, container)
+HorrorUI.stroke(barBack, C.charcoal, 1)
 
-local barFill = Instance.new("Frame")
-barFill.Name = "Fill"
-barFill.Size = UDim2.fromScale(1, 1)
-barFill.BackgroundColor3 = COLORS.health
-barFill.BorderSizePixel = 0
-barFill.Parent = barBack
+local barTrail = make("Frame", {
+	Name = "Trail",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Color3.fromRGB(110, 70, 60),
+	BorderSizePixel = 0,
+	ZIndex = 1,
+}, barBack)
+local barFill = make("Frame", {
+	Name = "Fill",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = C.blood,
+	BorderSizePixel = 0,
+	ZIndex = 2,
+}, barBack)
+make("UIGradient", {
+	Rotation = 90,
+	Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(150, 150, 150)),
+}, barFill)
+-- notches every 10%
+for n = 1, 9 do
+	make("Frame", {
+		Position = UDim2.new(n / 10, 0, 0, 0),
+		Size = UDim2.new(0, 1, 1, 0),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 0.25,
+		BorderSizePixel = 0,
+		ZIndex = 3,
+	}, barBack)
+end
 
 --// INVENTORY LOGIC ---------------------------------------------
 local order = {} -- tools in the order they were picked up
@@ -244,6 +315,7 @@ local function refreshSlots()
 	collect(player:FindFirstChildOfClass("Backpack"))
 	collect(currentCharacter)
 
+	local held = ""
 	for i, slot in ipairs(slots) do
 		local tool = order[i]
 		slot.tool = tool
@@ -256,18 +328,31 @@ local function refreshSlots()
 				slot.nameLabel.Text = ""
 			else
 				slot.icon.Visible = false
-				slot.nameLabel.Text = tool.Name
+				slot.nameLabel.Text = string.upper(tool.Name)
 			end
-			slot.button.BackgroundTransparency = 0.1
+			slot.button.BackgroundTransparency = 0.15
 		else
 			slot.icon.Visible = false
 			slot.nameLabel.Text = ""
-			slot.button.BackgroundTransparency = 0.25
+			slot.button.BackgroundTransparency = 0.35
 		end
 
-		slot.stroke.Color = equipped and COLORS.selected or COLORS.black
-		slot.numberLabel.TextColor3 = equipped and COLORS.selected or COLORS.dim
+		if equipped ~= slot.equipped then
+			slot.equipped = equipped
+			local ti = TweenInfo.new(0.15)
+			TweenService:Create(slot.stroke, ti, { Color = equipped and C.bloodBright or C.charcoal, Thickness = equipped and 1.5 or 1 }):Play()
+			TweenService:Create(slot.glow, ti, { BackgroundTransparency = equipped and 0.35 or 1 }):Play()
+			slot.brackets.Visible = equipped
+			if equipped then
+				HorrorUI.glitch(slot.icon.Visible and slot.icon or slot.nameLabel, 0.1)
+			end
+		end
+		slot.numberLabel.TextColor3 = equipped and C.bloodBright or (tool and C.muted or C.dim)
+		if equipped then
+			held = string.upper(tool.Name)
+		end
 	end
+	heldLabel.Text = held
 
 	if changed then
 		showHUD("item received or lost")
@@ -287,6 +372,24 @@ local function useSlot(i)
 	end
 end
 
+-- controller: the next / previous item that exists (wraps around)
+local function cycle(dir)
+	if not currentCharacter or #order == 0 then
+		return
+	end
+	local cur = 0
+	for i, slot in ipairs(slots) do
+		if slot.tool and slot.tool.Parent == currentCharacter then
+			cur = i
+		end
+	end
+	local count = math.min(#order, SLOT_COUNT)
+	local nextIdx = cur == 0 and (dir > 0 and 1 or count) or ((cur - 1 + dir) % count) + 1
+	if nextIdx ~= cur then
+		useSlot(nextIdx)
+	end
+end
+
 for i, slot in ipairs(slots) do
 	slot.button.MouseButton1Click:Connect(function()
 		useSlot(i)
@@ -296,7 +399,7 @@ end
 -- Drop the held item with Backspace (the server script handles the actual drop)
 local dropRemote
 task.spawn(function()
-	dropRemote = game:GetService("ReplicatedStorage"):WaitForChild("DropItem", 15)
+	dropRemote = ReplicatedStorage:WaitForChild("DropItem", 15)
 end)
 
 UserInputService.InputBegan:Connect(function(input, processed)
@@ -309,6 +412,13 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		end
 		return
 	end
+	if input.KeyCode == Enum.KeyCode.ButtonR1 then
+		cycle(1)
+		return
+	elseif input.KeyCode == Enum.KeyCode.ButtonL1 then
+		cycle(-1)
+		return
+	end
 	for i = 1, SLOT_COUNT do
 		if input.KeyCode == KEYS[i] then
 			useSlot(i)
@@ -318,12 +428,43 @@ UserInputService.InputBegan:Connect(function(input, processed)
 end)
 
 --// HEALTH LOGIC ------------------------------------------------
+local healthRatio = 1
+local trailToken = 0
 local function updateHealth(humanoid)
 	local ratio = math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1)
+	healthNumber.Text = tostring(math.max(0, math.ceil(humanoid.Health)))
 	TweenService:Create(barFill, TweenInfo.new(0.25, Enum.EasingStyle.Quad), {
 		Size = UDim2.fromScale(ratio, 1),
 	}):Play()
+	trailToken += 1
+	local token = trailToken
+	if ratio < healthRatio then
+		-- the trail holds for a moment, then drains to the new health
+		task.delay(0.45, function()
+			if token == trailToken then
+				TweenService:Create(barTrail, TweenInfo.new(0.6, Enum.EasingStyle.Quad), { Size = UDim2.fromScale(ratio, 1) }):Play()
+			end
+		end)
+	else
+		barTrail.Size = UDim2.fromScale(ratio, 1)
+	end
+	healthRatio = ratio
 end
+
+-- low health: the bar breathes a little brighter (slow, no flashing)
+RunService.Heartbeat:Connect(function()
+	if not gui.Enabled then
+		return
+	end
+	if healthRatio < LOW_HEALTH and healthRatio > 0 then
+		local p = (math.sin(os.clock() * 3) + 1) / 2
+		barFill.BackgroundColor3 = C.blood:Lerp(C.bloodBright, p)
+		healthNumber.TextColor3 = C.bloodBright
+	else
+		barFill.BackgroundColor3 = C.blood
+		healthNumber.TextColor3 = C.text
+	end
+end)
 
 --// CHARACTER SETUP ---------------------------------------------
 local function onCharacter(character)
@@ -354,7 +495,9 @@ local function onCharacter(character)
 	table.insert(connections, character.ChildAdded:Connect(refreshSlots))
 	table.insert(connections, character.ChildRemoved:Connect(refreshSlots))
 
+	healthRatio = 1
 	barFill.Size = UDim2.fromScale(1, 1)
+	barTrail.Size = UDim2.fromScale(1, 1)
 	updateHealth(humanoid)
 	refreshSlots()
 end

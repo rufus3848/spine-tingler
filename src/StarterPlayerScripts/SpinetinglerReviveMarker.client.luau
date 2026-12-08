@@ -16,8 +16,10 @@ local TweenService = game:GetService("TweenService")
 local CollectionService = game:GetService("CollectionService")
 
 --// CONFIG ------------------------------------------------------
-local COLOR = Color3.fromRGB(255, 110, 100)
-local STROKE = Color3.fromRGB(60, 8, 6)
+-- (fonts and colours from ReplicatedStorage > HorrorUI)
+local HorrorUI = require(game:GetService("ReplicatedStorage"):WaitForChild("HorrorUI"))
+local COLOR = Color3.fromRGB(226, 70, 60) -- a brighter blood red, so it reads at a distance
+local STROKE = Color3.fromRGB(28, 4, 4)
 local HOLD_HINT_RANGE = 12 -- studs: this close it says "hold R"
 --// END CONFIG --------------------------------------------------
 
@@ -25,10 +27,15 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local markers = {} -- [part] = { bb, labels..., glow, pop }
 
+local FONT_FOR = {
+	[Enum.Font.GothamBlack] = HorrorUI.Fonts.title,
+	[Enum.Font.GothamBold] = HorrorUI.Fonts.tech,
+}
+
 local function label(parent, text, size, y, h, font)
 	local l = Instance.new("TextLabel")
 	l.Text = text
-	l.Font = font or Enum.Font.GothamBlack
+	l.FontFace = FONT_FOR[font or Enum.Font.GothamBlack] or HorrorUI.Fonts.title
 	l.TextSize = size
 	l.TextColor3 = COLOR
 	l.BackgroundTransparency = 1
@@ -36,7 +43,7 @@ local function label(parent, text, size, y, h, font)
 	l.Size = UDim2.new(1, 0, 0, h)
 	local stroke = Instance.new("UIStroke")
 	stroke.Color = STROKE
-	stroke.Thickness = 2
+	stroke.Thickness = 1.5
 	stroke.Parent = l
 	l.Parent = parent
 	return l
@@ -63,11 +70,11 @@ local function add(part)
 	pop.Parent = group
 	local m = {
 		bb = bb,
-		title = label(group, "R E V I V E", 14, 0, 18),
-		name = label(group, part:GetAttribute("Who") or "?", 13, 18, 16, Enum.Font.GothamBold),
+		title = label(group, "R E V I V E", 17, 0, 18),
+		name = label(group, string.upper(part:GetAttribute("Who") or "?"), 12, 18, 16, Enum.Font.GothamBold),
 		cross = label(group, "✚", 34, 38, 44),
-		dist = label(group, "", 13, 86, 16, Enum.Font.GothamBold),
-		hint = label(group, "hold R", 12, 104, 16, Enum.Font.GothamBold),
+		dist = label(group, "", 12, 86, 16, Enum.Font.GothamBold),
+		hint = label(group, "HOLD [R]", 11, 104, 16, Enum.Font.GothamBold),
 		born = os.clock(),
 	}
 	local glow = Instance.new("PointLight")
