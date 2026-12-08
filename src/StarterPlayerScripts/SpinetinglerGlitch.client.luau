@@ -159,7 +159,7 @@ local function bruteDistance()
 	local best
 	for _, model in ipairs(CollectionService:GetTagged("Brute")) do
 		if model.Parent then
-			local state = model:GetAttribute("State")
+			local state = model:GetAttribute("Action") -- (BruteAI: what it is doing in the chase)
 			local counts = not REQUIRE_CHASE or state == "Chase" or state == "Stare" or state == "Break"
 			local p = model:FindFirstChild("BruteSkull") or model.PrimaryPart
 			if counts and p then

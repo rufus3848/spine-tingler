@@ -10,12 +10,23 @@
 	THE BRUTE:
 	- Huge, starved, completely black, with a hinged jaw full of teeth,
 	  glowing white eyes, trailing tendrils and claws that reach the floor.
-	- The first one waits FIRST_SPAWN_DELAY seconds (60) after the game starts, then appears
-	  FIRST_SPAWN_ROOMS_BEHIND rooms (5) behind the rearmost player and hunts its way up to you.
-	- After that it appears out of sight behind you, stands still for the GRACE PERIOD
-	  (4 seconds), then hunts the nearest player.
-	- It re-appears every 2-3 rooms (random). See the config below.
-	- Sometimes it waits for you in the NEXT room, behind the planks.
+	THE CYCLE (counted in ROOMS of progress, never in seconds):
+	"Progress" is the furthest room any player has reached (TombGenerator's TombRoom attribute).
+	1. GracePeriod: nothing hunts you for the first GRACE_ROOMS rooms (10).
+	2. Chasing: it comes out near (or ahead of) the players and hunts them for a random
+	   CHASE_ROOMS_MIN-CHASE_ROOMS_MAX rooms (6-10), rolled again every cycle.
+	3. Despawning: it stops, pauses, then sinks smoothly into the floor.
+	4. Underground: gone for UNDERGROUND_ROOMS rooms (4).
+	5. ReappearanceCheck: a REAPPEAR_CHANCE roll (30%). Failed: another REAPPEAR_RETRY_ROOMS
+	   rooms underground (4), then it rolls again, until it succeeds.
+	6. GroundEmergence or WallEmergence (50/50): it rises out of the floor, or pushes out of a
+	   wall and steps into the room. Then back to 2. It repeats until the round ends (RoundEnded).
+	The cycle state is in the brute model's "State" attribute (and always in
+	ReplicatedStorage's "BruteState", since there is no model while it is underground).
+	What it is doing inside a chase (Grace / Stare / Chase / Break / Blinded / Idle) is in the
+	model's "Action" attribute, which BruteAnimation and the other client scripts read.
+	There is never more than one brute. It never attacks, flinches or pathfinds while it is
+	sinking or emerging, and it never goes into the Stone Maze (Biomes).
 	- It tears planks off one at a time (1 per second) to reach you,
 	  and it hunts from a very long way away.
 
@@ -46,40 +57,49 @@ end
 --// CONFIG ------------------------------------------------------
 local CHASE_SPEED = 26
 
--- TESTING HELPER: the brute stands still for this long after appearing.
--- Set GRACE_PERIOD_ENABLED = false for the real game (it chases instantly).
+-- THE CYCLE, counted in ROOMS (the furthest room any player has reached so far)
+local GRACE_ROOMS = 10 -- rooms with no brute at the start of the round
+local CHASE_ROOMS_MIN = 6 -- each chase lasts a random number of rooms between these two
+local CHASE_ROOMS_MAX = 10
+local UNDERGROUND_ROOMS = 4 -- rooms it stays hidden after sinking
+local REAPPEAR_CHANCE = 0.3 -- chance (0-1) it comes back when those rooms are up
+local REAPPEAR_RETRY_ROOMS = 4 -- if it doesn't, it waits this many more rooms and rolls again
+local WALL_EMERGE_CHANCE = 0.5 -- 0 = always out of the floor, 1 = always out of a wall
+
+-- How it leaves (seconds)
+local DESPAWN_PAUSE = 1.5 -- it stops dead and stands there this long
+local SINK_TIME = 3 -- then sinks into the floor over this long
+
+-- How it comes back (seconds)
+local GROUND_RISE_TIME = 3 -- rising out of the floor (crouched, legs first, then it stands up)
+local WALL_PUSH_TIME = 2.2 -- pushing out of the wall
+local WALL_STEP_DISTANCE = 6 -- studs it then steps forward into the room
+local WALL_STEP_SPEED = 8 -- walking speed for that step
+local WALL_STEP_TIME = 1.5 -- gives up on the step after this long
+
+-- Where it comes back
+local EMERGE_ROOMS_AHEAD = 1 -- it comes out in a player's room or up to this many rooms ahead
+local EMERGE_SEARCH_ROOMS = 3 -- if those have no space (Narrow Passages), it looks this many rooms further either way
+local EMERGE_MIN_DISTANCE = 30 -- studs: it never comes out closer than this to any player
+local EMERGE_MAX_DISTANCE = 140 -- studs: it prefers spots at most this far from the nearest player
+local WALL_CLEARANCE = 14 -- studs of clear wall height it needs to push out of a wall
+
+-- TESTING HELPER: the brute stands still for this long after it has come out.
+-- Set GRACE_PERIOD_ENABLED = false for the real game (it goes straight to the stare).
 local GRACE_PERIOD_ENABLED = true
-local FIRST_GRACE_PERIOD = 2 -- seconds, the first brute of the game only (it starts rooms away anyway)
-local GRACE_PERIOD = 4 -- seconds, every brute after that
+local GRACE_PERIOD = 4 -- seconds
 -- While a Singing Cultist is hunting (CultistAI), the brute is slower and waits longer:
 local CULTIST_CHASE_SPEED = 18
 local CULTIST_GRACE_PERIOD = 5 -- seconds (instead of GRACE_PERIOD)
-local firstSpawned = false
 
 -- When it notices a player it stops and stares at them before the chase begins.
 -- (The player's camera slowly zooms in on its face while this happens.)
 local STARE_ENABLED = true
 local STARE_TIME = 3 -- seconds
 
--- When it appears
--- The first one: nothing hunts you for FIRST_SPAWN_DELAY seconds after the game starts (the
--- intro has finished and everyone is in Room 1). Then it appears FIRST_SPAWN_ROOMS_BEHIND rooms
--- behind the player furthest back (so behind everyone), and hunts its way up to you.
--- If there aren't that many rooms behind yet, it uses the furthest-back room it can, never
--- closer than MIN_SPAWN_DISTANCE to anyone.
-local FIRST_SPAWN_DELAY = 60 -- seconds
-local FIRST_SPAWN_ROOMS_BEHIND = 5
-local FIRST_SPAWN_ROOM = 1 -- (the later ones count rooms from where the first appeared)
-local SPAWN_EVERY_MIN = 1 -- after that it appears again every 2-3 rooms (random)
-local SPAWN_EVERY_MAX = 8
-local REPLACE_EXISTING = false -- if one is still alive when the next is due, it is replaced by a fresh one behind you
-local RESPAWN_DELAY = 1 -- seconds before a new one if it falls out of the tomb or is left far behind
-local MIN_SPAWN_DISTANCE = 18 -- it never appears closer than this to a player
-local MAX_DISTANCE = 1500 -- if it ends up this far from everyone, it is removed and respawned
-
--- Where it can appear
-local CAN_SPAWN_AHEAD = true -- sometimes it appears in the NEXT room, behind the planks, waiting for you
-local SPAWN_AHEAD_CHANCE = 0.5 -- 0 = always behind you, 1 = always ahead
+-- If it ends up this far from everyone mid-chase (someone ran far ahead, it fell out of the
+-- tomb), it sinks and comes straight back out near the players, with the same chase rooms left.
+local MAX_DISTANCE = 1500
 
 -- How far and how well it hunts
 local DIRECT_CHASE_RANGE = 90 -- studs: closer than this with a clear view it just sprints at you
@@ -478,7 +498,6 @@ end
 --// PLAYERS: WHO COUNTS AS "IN THE GAME" ------------------------
 local ready = {} -- players who pressed Play (or started walking)
 local gameRunning = false
-local gameStartedAt = nil -- os.clock() when the game started running (the first brute's timer)
 
 -- The game starts once every player in the server has pressed Play (the menu only
 -- lets them after their loading screen, so pressed Play = loaded in).
@@ -515,7 +534,6 @@ local function startGame()
 			end
 		end
 		gameRunning = true
-		gameStartedAt = os.clock() -- (the first brute's timer starts now)
 		ReplicatedStorage:SetAttribute("GameRunning", true)
 		-- (StarterPlayerScripts > SpinetinglerRoundWarning shows "RUN. DON'T LET IT CATCH YOU." once per round)
 		ReplicatedStorage:SetAttribute("RoundStartedAt", workspace:GetServerTimeNow())
@@ -606,53 +624,34 @@ local function getRooms()
 	return list
 end
 
-local function roomIndexAt(rooms, pos)
-	for _, r in ipairs(rooms) do
-		local off = pos - r.center
-		if math.abs(off.X) <= r.half and math.abs(off.Z) <= r.half and off.Y > -8 and off.Y < 40 then
-			return r.idx
-		end
-	end
-	return nil
-end
-
-local function furthestActiveRoom(rooms)
-	local furthest = 0
-	for _, plr in ipairs(Players:GetPlayers()) do
-		local _, _, hrp = activeCharacter(plr)
-		if hrp then
-			local idx = roomIndexAt(rooms, hrp.Position)
-			if idx and idx > furthest then
-				furthest = idx
-			end
-		end
-	end
-	return furthest
-end
-
--- the room of the player furthest BACK (nil if nobody is in a room it can go in)
-local function rearmostActiveRoom(rooms)
-	local rear
-	for _, plr in ipairs(Players:GetPlayers()) do
-		local _, _, hrp = activeCharacter(plr)
-		if hrp then
-			local idx = roomIndexAt(rooms, hrp.Position)
-			if idx and (not rear or idx < rear) then
-				rear = idx
-			end
-		end
-	end
-	return rear
-end
-
 --// BRUTE STATE -----------------------------------------------
-local M = nil -- the active brute
+local M = nil -- the active brute (there is never more than one)
 local beginAggro -- defined further down (starts the stare, then the chase)
 
+-- What it is doing inside a chase: Grace / Stare / Chase / Break / Blinded / Idle (and
+-- Despawn / Emerge / Step during a transition). Clients read the model's "Action".
 local function setState(m, state)
 	m.state = state
-	m.model:SetAttribute("State", state)
+	m.model:SetAttribute("Action", state)
 end
+
+-- Where it is in the cycle: Inactive / GracePeriod / Chasing / Despawning / Underground /
+-- ReappearanceCheck / GroundEmergence / WallEmergence / RoundEnded
+local cycle = "Inactive"
+local phaseEndRoom = nil -- the progress room that ends the current phase (shown for testing)
+local function setCycle(state, endRoom)
+	if state ~= cycle then
+		dprint("cycle:", cycle, "->", state, endRoom and ("(until room " .. endRoom .. ")") or "")
+	end
+	cycle = state
+	phaseEndRoom = endRoom
+	ReplicatedStorage:SetAttribute("BruteState", state)
+	ReplicatedStorage:SetAttribute("BrutePhaseEndRoom", endRoom)
+	if M and M.model.Parent then
+		M.model:SetAttribute("State", state)
+	end
+end
+setCycle("Inactive")
 
 local function play(m, key)
 	local s = m.sounds[key]
@@ -676,7 +675,7 @@ end
 
 -- a cultist starts or stops hunting mid-chase: the brute's speed changes with it
 game:GetService("ServerStorage"):GetAttributeChangedSignal("CultistActive"):Connect(function()
-	if M and M.hum.WalkSpeed > 0 then
+	if M and cycle == "Chasing" and M.hum.WalkSpeed > 0 then
 		M.hum.WalkSpeed = chaseSpeed()
 	end
 end)
@@ -702,7 +701,7 @@ local function blind(m)
 	dprint("blinded for", BLIND_TIME, "seconds")
 
 	task.delay(BLIND_TIME, function()
-		if M == m and m.model.Parent then
+		if M == m and m.model.Parent and cycle == "Chasing" and m.state == "Blinded" then
 			m.flashCount = 0
 			m.hum.WalkSpeed = chaseSpeed()
 			setState(m, "Chase")
@@ -726,19 +725,31 @@ local function registerFlash(m)
 	end
 end
 
-local function spawnBrute(spot, roomIdx)
+-- Builds the brute at `cf` (the HumanoidRootPart's CFrame), held in place (anchored) for its
+-- emergence. finishEmerge lets go of it. There is never more than one: any other is removed.
+local function spawnBrute(cf)
+	removeBrute()
+	for _, other in ipairs(CollectionService:GetTagged("Brute")) do
+		if other:IsA("Model") and other.Parent then
+			other:Destroy()
+		end
+	end
+
 	local model, hum, root, torso
 	if MESH_RIG then
 		model, hum, root, torso = buildMeshBrute()
 	else
 		model, hum, root, torso = buildBrute()
 	end
-	model:PivotTo(CFrame.new(spot + Vector3.new(0, LEG_TOTAL + 0.5, 0)))
-	model.Parent = workspace
-	pcall(function()
-		root:SetNetworkOwner(nil) -- the server simulates it, so it never lags
-	end)
+	root.Anchored = true
+	model:PivotTo(cf)
+	hum.WalkSpeed = 0
 	model:SetAttribute("Crawl", false)
+	model:SetAttribute("Action", "Emerge")
+	model:SetAttribute("FlashCount", 0)
+	model:SetAttribute("AttackCount", 0)
+	model:SetAttribute("BreakCount", 0)
+	model.Parent = workspace
 	intoGroup(model, "Brute")
 	CollectionService:AddTag(model, "Brute")
 
@@ -747,7 +758,7 @@ local function spawnBrute(spot, roomIdx)
 		hum = hum,
 		root = root,
 		torso = torso,
-		state = "Chase",
+		state = "Emerge",
 		graceUntil = 0,
 		flashCount = 0,
 		lastFlash = 0,
@@ -775,21 +786,6 @@ local function spawnBrute(spot, roomIdx)
 			attack = addSound(root, SOUNDS.attack, 1),
 		},
 	}
-	model:SetAttribute("FlashCount", 0)
-	model:SetAttribute("AttackCount", 0)
-	model:SetAttribute("BreakCount", 0)
-
-	local grace = not firstSpawned and FIRST_GRACE_PERIOD or cultistActive() and CULTIST_GRACE_PERIOD or GRACE_PERIOD
-	firstSpawned = true
-	if GRACE_PERIOD_ENABLED and grace > 0 then
-		m.graceUntil = os.clock() + grace
-		hum.WalkSpeed = 0
-		setState(m, "Grace")
-		dprint("appeared in room", roomIdx, "- it starts chasing in", grace, "seconds")
-	else
-		dprint("appeared in room", roomIdx)
-		beginAggro(m)
-	end
 
 	local breath = addSound(root, SOUNDS.breath, 0.7, true)
 	if breath then
@@ -798,47 +794,223 @@ local function spawnBrute(spot, roomIdx)
 	play(m, "spawn")
 
 	M = m
+	model:SetAttribute("State", cycle)
+	return m
 end
 
---// SPAWN LOCATION ----------------------------------------------
--- Four clear spots per room, on the lines running through the doorways.
--- (Room props never sit on those lines, so the brute can't spawn inside one.)
-local SPOT_OFFSETS = {}
-for _, d in ipairs({ 18, 28 }) do
-	table.insert(SPOT_OFFSETS, Vector3.new(d, 0, 0))
-	table.insert(SPOT_OFFSETS, Vector3.new(-d, 0, 0))
-	table.insert(SPOT_OFFSETS, Vector3.new(0, 0, d))
-	table.insert(SPOT_OFFSETS, Vector3.new(0, 0, -d))
+-- After it has come out: it stands still for the grace period (seconds), then stares, then chases
+local function beginGrace(m)
+	local grace = cultistActive() and CULTIST_GRACE_PERIOD or GRACE_PERIOD
+	if GRACE_PERIOD_ENABLED and grace > 0 then
+		m.graceUntil = os.clock() + grace
+		m.hum.WalkSpeed = 0
+		setState(m, "Grace")
+		dprint("out - it starts chasing in", grace, "seconds")
+	else
+		beginAggro(m)
+	end
 end
 
--- Picks a spot in the current room or any room behind the furthest player,
--- at least MIN_SPAWN_DISTANCE from everyone, preferring spots nobody can see.
--- With behindIdx (the first brute): a room behind `rear` (the rearmost player's room),
--- as close to room behindIdx as there is.
-local function pickSpawnSpot(rooms, furthest, behindIdx, rear)
+--// SINKING AND EMERGING ----------------------------------------
+local function smoothstep(k)
+	return k * k * (3 - 2 * k)
+end
+
+-- Slides the (anchored) brute from one CFrame to another. The whole body moves as one piece, so
+-- nothing stretches. Returns false if the brute was removed meanwhile.
+local function slide(m, from, to, duration)
+	local t0 = os.clock()
+	while true do
+		if M ~= m or not m.model.Parent then
+			return false
+		end
+		local k = math.min((os.clock() - t0) / math.max(duration, 0.01), 1)
+		m.root.CFrame = from:Lerp(to, smoothstep(k))
+		if k >= 1 then
+			return true
+		end
+		RunService.Heartbeat:Wait()
+	end
+end
+
+-- A puff of grit where it breaks out of the floor or a wall
+local function dustBurst(pos, normal)
+	local p = Instance.new("Part")
+	p.Name = "BruteDust"
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.Transparency = 1
+	p.Size = Vector3.new(6, 0.2, 6)
+	p.CFrame = CFrame.lookAt(pos, pos + normal) * CFrame.Angles(-math.pi / 2, 0, 0)
+	local e = Instance.new("ParticleEmitter")
+	e.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	e.Color = ColorSequence.new(Color3.fromRGB(70, 62, 52))
+	e.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(1, 1) })
+	e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 2), NumberSequenceKeypoint.new(1, 6) })
+	e.Lifetime = NumberRange.new(1.5, 3)
+	e.Speed = NumberRange.new(2, 7)
+	e.SpreadAngle = Vector2.new(60, 60)
+	e.Drag = 2
+	e.Rate = 0
+	e.Parent = p
+	p.Parent = workspace
+	e:Emit(45)
+	Debris:AddItem(p, 4)
+end
+
+-- How tall the body is (so it sinks / rises all the way)
+local function bodyHeight(m)
+	local _, size = m.model:GetBoundingBox()
+	return math.max(size.Y, LEG_TOTAL + 4)
+end
+
+-- Despawning: it stops dead, pauses, then sinks into the floor and is removed. No damage and
+-- no pathfinding meanwhile. `after` runs once it has gone.
+local busy = false -- a sink / emergence is playing (the main loop leaves the brute alone)
+local function despawn(after)
+	local m = M
+	if not m or not m.model.Parent then
+		removeBrute()
+		after()
+		return
+	end
+	busy = true
+	setCycle("Despawning")
+	setState(m, "Despawn")
+	m.model:SetAttribute("TargetUserId", nil)
+	m.waypoints = nil
+	m.hum.WalkSpeed = 0
+	m.hum:MoveTo(m.root.Position)
+	task.spawn(function()
+		task.wait(DESPAWN_PAUSE)
+		if M == m and m.model.Parent then
+			local start = m.root.CFrame
+			m.root.AssemblyLinearVelocity = Vector3.zero
+			m.root.Anchored = true
+			dustBurst(start.Position - Vector3.new(0, LEG_TOTAL - 0.2, 0), Vector3.yAxis)
+			slide(m, start, start - Vector3.new(0, bodyHeight(m) + 2, 0), SINK_TIME)
+		end
+		if M == m then
+			removeBrute()
+		end
+		busy = false
+		dprint("it sank into the floor")
+		after()
+	end)
+end
+
+-- Lets go of it once it is out, and starts the chase
+local function finishEmerge(m, chaseEnd)
+	m.root.Anchored = false
+	pcall(function()
+		m.root:SetNetworkOwner(nil) -- the server simulates it, so it never lags
+	end)
+	m.spawnY = m.root.Position.Y
+	m.lastStuckPos = m.root.Position
+	m.lastStuckCheck = os.clock()
+	m.stuckFor = 0
+	setCycle("Chasing", chaseEnd)
+	beginGrace(m)
+end
+
+-- Ground: it rises out of the floor crouched over its legs, then stands up.
+-- Wall: it pushes out of the wall, then steps forward into the room.
+local function emerge(spot, chaseEnd)
+	busy = true
+	local standRoot = CFrame.lookAt(spot.stand + Vector3.new(0, LEG_TOTAL, 0), spot.stand + Vector3.new(spot.face.X, LEG_TOTAL, spot.face.Z))
+	local m
+	if spot.kind == "wall" then
+		local n = spot.normal
+		local y = Vector3.new(0, spot.stand.Y + LEG_TOTAL - spot.hit.Y, 0)
+		local inWall = CFrame.lookAt(spot.hit - n * 3.5 + y, spot.hit + n * 10 + y)
+		local out = CFrame.lookAt(spot.hit + n * 3.5 + y, spot.hit + n * 10 + y)
+		setCycle("WallEmergence", chaseEnd)
+		m = spawnBrute(inWall)
+		dprint(("comes out of a wall in room %d"):format(spot.room))
+		dustBurst(spot.hit + n * 0.5 + Vector3.new(0, 5, 0), n)
+		if slide(m, inWall, out, WALL_PUSH_TIME) then
+			-- the step into the room: walking, but still no attacks or pathfinding
+			m.root.Anchored = false
+			pcall(function()
+				m.root:SetNetworkOwner(nil)
+			end)
+			setState(m, "Step")
+			m.hum.WalkSpeed = WALL_STEP_SPEED
+			m.hum:MoveTo(spot.stand)
+			local t0 = os.clock()
+			while M == m and m.model.Parent and os.clock() - t0 < WALL_STEP_TIME do
+				local off = spot.stand - m.root.Position
+				if Vector3.new(off.X, 0, off.Z).Magnitude < 1.5 then
+					break
+				end
+				task.wait(0.05)
+			end
+		end
+	else
+		local below = standRoot - Vector3.new(0, LEG_TOTAL + 9, 0)
+		setCycle("GroundEmergence", chaseEnd)
+		m = spawnBrute(below)
+		local height = bodyHeight(m)
+		below = standRoot - Vector3.new(0, height + 1, 0)
+		m.root.CFrame = below
+		dprint(("rises out of the floor in room %d"):format(spot.room))
+		dustBurst(spot.stand + Vector3.new(0, 0.2, 0), Vector3.yAxis)
+		slide(m, below, standRoot, GROUND_RISE_TIME)
+	end
+	busy = false
+	if M == m and m.model.Parent then
+		m.hum:MoveTo(m.root.Position)
+		finishEmerge(m, chaseEnd)
+		return true
+	end
+	return false
+end
+
+--// WHERE IT COMES OUT ------------------------------------------
+local GRID_STEP = 6.5 -- studs between the floor spots it tries in a room
+local SIDES = { Vector3.xAxis, -Vector3.xAxis, Vector3.zAxis, -Vector3.zAxis }
+
+-- Picks a spot in a generated room the Brute is allowed in: in a room a player is in, or up to
+-- EMERGE_ROOMS_AHEAD rooms ahead of one, never within EMERGE_MIN_DISTANCE of anyone, and only
+-- where a path leads from it to the players. If none of those rooms has the space (a run of
+-- Narrow Passages), it looks one room further ahead / behind at a time, up to EMERGE_SEARCH_ROOMS.
+-- wantWall = a spot in front of a wall it can push out of. Returns nil if there is none right now.
+local function pickEmergeSpot(rooms, wantWall)
 	local positions, ignore = {}, {}
+	local tierOf = {} -- room number -> how far outside the preferred rooms it is (0 = preferred)
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local char, _, hrp = activeCharacter(plr)
 		if hrp then
 			table.insert(positions, hrp.Position)
 			table.insert(ignore, char)
+			local r = plr:GetAttribute("TombRoom")
+			if typeof(r) == "number" then
+				for i = r - EMERGE_SEARCH_ROOMS, r + EMERGE_ROOMS_AHEAD + EMERGE_SEARCH_ROOMS do
+					local tier = i < r and r - i or math.max(0, i - (r + EMERGE_ROOMS_AHEAD))
+					tierOf[i] = math.min(tierOf[i] or math.huge, tier)
+				end
+			end
 		end
 	end
 	if #positions == 0 then
 		return nil
 	end
-	if M then
-		table.insert(ignore, M.model)
+	for _, d in ipairs(CollectionService:GetTagged("Brute")) do
+		table.insert(ignore, d)
 	end
 
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = ignore
 	params.RespectCanCollide = true
-
-	-- a spot inside solid ground (the dirt tunnels) or inside a solid part (passage stone, props) is no good
 	local overlap = OverlapParams.new()
+	overlap.FilterType = Enum.RaycastFilterType.Exclude
+	overlap.FilterDescendantsInstances = ignore
 	overlap.RespectCanCollide = true
+
+	-- solid ground (the dirt tunnels) or a solid part (stone, props, bone walls) where it would stand
 	local function blocked(spot)
 		local p = spot + Vector3.new(0, 4, 0)
 		local region = Region3.new(p - Vector3.new(2, 2, 2), p + Vector3.new(2, 2, 2)):ExpandToGrid(4)
@@ -852,82 +1024,149 @@ local function pickSpawnSpot(rooms, furthest, behindIdx, rear)
 				end
 			end
 		end
-		return #workspace:GetPartBoundsInRadius(p, 2, overlap) > 0
+		return #workspace:GetPartBoundsInBox(CFrame.new(spot + Vector3.new(0, 6.5, 0)), Vector3.new(6, 11, 6), overlap) > 0
+	end
+	-- the floor under a point (nil if there is none close below)
+	local function floorAt(p)
+		local hit = workspace:Raycast(p + Vector3.new(0, 4, 0), Vector3.new(0, -10, 0), params)
+		return hit and hit.Normal.Y > 0.7 and hit.Position or nil
+	end
+	-- room to stand up straight
+	local function headroom(floor)
+		return workspace:Raycast(floor + Vector3.new(0, 1, 0), Vector3.new(0, WALL_CLEARANCE, 0), params) == nil
+	end
+	local function nearestTo(p)
+		local best = math.huge
+		for _, q in ipairs(positions) do
+			best = math.min(best, (q - p).Magnitude)
+		end
+		return best
+	end
+	local function seenFromPlayers(p)
+		for _, q in ipairs(positions) do
+			if workspace:Raycast(q, p - q, params) == nil then
+				return true
+			end
+		end
+		return false
 	end
 
-	-- Rolls whether it appears BEHIND the planks in the next room (ahead of the
-	-- player) or in a room the player has already been through.
-	local function collect(wantAhead)
-		local out = {}
+	local out = {}
+	for tier = 0, EMERGE_SEARCH_ROOMS do
 		for _, r in ipairs(rooms) do
-			local roomOk
-			if behindIdx then
-				roomOk = r.idx < rear or (wantAhead and r.idx <= rear) -- (wantAhead here: nothing behind yet)
-			elseif wantAhead then
-				roomOk = r.idx == furthest + 1
-			else
-				roomOk = r.idx <= furthest
-			end
-			if roomOk then
-				for _, off in ipairs(SPOT_OFFSETS) do
-					local spot = r.center + off
-					local nearest, seen = math.huge, false
-					for _, p in ipairs(positions) do
-						nearest = math.min(nearest, (p - spot).Magnitude)
-						if not seen then
-							local from = spot + Vector3.new(0, 5, 0)
-							if workspace:Raycast(from, p - from, params) == nil then
-								seen = true
+			if tierOf[r.idx] == tier then
+				if wantWall then
+					for _, dir in ipairs(SIDES) do
+						local side = Vector3.new(-dir.Z, 0, dir.X)
+						for _, lateral in ipairs({ -24, -12, 12, 24 }) do
+							local base = r.center + side * lateral
+							local hit = workspace:Raycast(base + Vector3.new(0, 7, 0), dir * (r.half + 12), params)
+							if hit and math.abs(hit.Normal.Y) < 0.3 then
+								local n = Vector3.new(hit.Normal.X, 0, hit.Normal.Z).Unit
+								local d0 = (hit.Position - (base + Vector3.new(0, 7, 0))).Magnitude
+								-- the wall must be solid from the floor to WALL_CLEARANCE (not a doorway)
+								local solid = true
+								for _, h in ipairs({ 1.5, 4, WALL_CLEARANCE - 1 }) do
+									local h2 = workspace:Raycast(base + Vector3.new(0, h, 0), dir * (r.half + 12), params)
+									if not h2 or math.abs((h2.Position - (base + Vector3.new(0, h, 0))).Magnitude - d0) > 1.5 then
+										solid = false
+										break
+									end
+								end
+								local wallPoint = Vector3.new(hit.Position.X, r.center.Y, hit.Position.Z)
+								local stand = solid and floorAt(wallPoint + n * (3.5 + WALL_STEP_DISTANCE))
+								if stand and headroom(stand) and not blocked(stand) then
+									-- the strip of floor it pushes out over must be clear
+									local mid = wallPoint + n * ((3.5 + WALL_STEP_DISTANCE) / 2 + 0.5) + Vector3.new(0, WALL_CLEARANCE / 2 + 1, 0)
+									local box = CFrame.lookAt(mid, mid + n)
+									local clear = #workspace:GetPartBoundsInBox(box, Vector3.new(7, WALL_CLEARANCE - 2, 3.5 + WALL_STEP_DISTANCE - 1), overlap) == 0
+									-- and nobody may see the back of the wall it starts in
+									local back = wallPoint - n * 5 + Vector3.new(0, 6, 0)
+									local dist = nearestTo(stand)
+									if clear and dist >= EMERGE_MIN_DISTANCE and not seenFromPlayers(back) then
+										table.insert(out, {
+											kind = "wall",
+											stand = stand,
+											hit = Vector3.new(hit.Position.X, stand.Y, hit.Position.Z),
+											normal = n,
+											face = n,
+											room = r.idx,
+											dist = dist,
+										})
+									end
+								end
 							end
 						end
 					end
-					if nearest >= MIN_SPAWN_DISTANCE and not blocked(spot) then
-						table.insert(out, { spot = spot, dist = nearest, seen = seen, room = r.idx })
+				else
+					local reach = r.half - 6
+					for x = -reach, reach, GRID_STEP do
+						for z = -reach, reach, GRID_STEP do
+							local stand = floorAt(r.center + Vector3.new(x, 0, z))
+							if stand and nearestTo(stand) >= EMERGE_MIN_DISTANCE and headroom(stand) and not blocked(stand) then
+								table.insert(out, { kind = "ground", stand = stand, room = r.idx, dist = nearestTo(stand) })
+							end
+						end
 					end
 				end
 			end
 		end
-		return out
-	end
-
-	if behindIdx then
-		local candidates = collect(false)
-		if #candidates == 0 then
-			candidates = collect(true) -- not enough rooms behind everyone yet: the rearmost one
+		if #out > 0 then
+			break -- (the nearest rooms that have space win)
 		end
-		if #candidates == 0 then
-			return nil
-		end
-		table.sort(candidates, function(a, b)
-			local da, db = math.abs(a.room - behindIdx), math.abs(b.room - behindIdx)
-			if da ~= db then
-				return da < db -- as near the wanted room as possible
-			end
-			if a.seen ~= b.seen then
-				return not a.seen -- then out of sight
-			end
-			return a.dist > b.dist -- then as far from everyone as possible
-		end)
-		return candidates[1].spot, candidates[1].room
 	end
-
-	local ahead = CAN_SPAWN_AHEAD and rng:NextNumber() < SPAWN_AHEAD_CHANCE
-	local candidates = collect(ahead)
-	if #candidates == 0 then
-		candidates = collect(not ahead)
-	end
-	if #candidates == 0 then
+	if #out == 0 then
 		return nil
 	end
 
-	table.sort(candidates, function(a, b)
-		if a.seen ~= b.seen then
-			return not a.seen -- unseen spots first
+	-- within EMERGE_MAX_DISTANCE first, then the room furthest along (ahead of the players), then the closest
+	table.sort(out, function(a, b)
+		local ia, ib = a.dist <= EMERGE_MAX_DISTANCE, b.dist <= EMERGE_MAX_DISTANCE
+		if ia ~= ib then
+			return ia
 		end
-		return a.dist < b.dist -- then the closest
+		if a.room ~= b.room then
+			return a.room > b.room
+		end
+		return a.dist < b.dist
 	end)
-	local pick = candidates[rng:NextInteger(1, math.min(3, #candidates))]
-	return pick.spot, pick.room
+
+	-- a few of the best, in random order, and the first one with a path to the players wins
+	local pool = {}
+	for i = 1, math.min(4, #out) do
+		table.insert(pool, out[i])
+	end
+	for i = #pool, 2, -1 do
+		local j = rng:NextInteger(1, i)
+		pool[i], pool[j] = pool[j], pool[i]
+	end
+	local path = PathfindingService:CreatePath({
+		AgentRadius = 2.5,
+		AgentHeight = 9.5,
+		AgentCanJump = false,
+		AgentCanClimb = false,
+	})
+	for _, spot in ipairs(pool) do
+		-- face the nearest player
+		local best, bestD = positions[1], math.huge
+		for _, q in ipairs(positions) do
+			local d = (q - spot.stand).Magnitude
+			if d < bestD then
+				best, bestD = q, d
+			end
+		end
+		if spot.kind == "ground" then
+			local f = Vector3.new(best.X - spot.stand.X, 0, best.Z - spot.stand.Z)
+			spot.face = f.Magnitude > 0.1 and f.Unit or Vector3.zAxis
+		end
+		local ok = pcall(function()
+			path:ComputeAsync(spot.stand + Vector3.new(0, 1, 0), best - Vector3.new(0, 3, 0))
+		end)
+		if ok and path.Status == Enum.PathStatus.Success then
+			return spot
+		end
+	end
+	return nil
 end
 
 --// CHASING -----------------------------------------------------
@@ -1230,8 +1469,8 @@ local function chaseStep(m, now)
 		play(m, "attack")
 		local model, root = m.model, m.root
 		task.delay(ATTACK_WINDUP, function()
-			if not model.Parent or m.state == "Blinded" then
-				return
+			if not model.Parent or M ~= m or m.state == "Blinded" or cycle ~= "Chasing" then
+				return -- (blinded, sinking or gone: no damage)
 			end
 			local char = target.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1286,7 +1525,7 @@ flashRemote.OnServerEvent:Connect(function(plr, look, chargeTime)
 	local m = M
 	local char, _, _ = activeCharacter(plr)
 	local head = char and char:FindFirstChild("Head")
-	if not (m and head and m.model.Parent) or m.state == "Blinded" or m.state == "Grace" then
+	if not (m and head and m.model.Parent) or cycle ~= "Chasing" or m.state == "Blinded" or m.state == "Grace" then
 		return
 	end
 
@@ -1331,7 +1570,8 @@ task.spawn(function()
 		for _, model in ipairs(CollectionService:GetTagged("Brute")) do
 			local root = model:FindFirstChild("HumanoidRootPart")
 			local hum = model:FindFirstChildOfClass("Humanoid")
-			if root and hum and model.Parent then
+			local action = model:GetAttribute("Action")
+			if root and hum and model.Parent and action ~= "Emerge" and action ~= "Despawn" then
 				local ignore = { model }
 				for _, plr in ipairs(Players:GetPlayers()) do
 					if plr.Character then
@@ -1360,125 +1600,205 @@ task.spawn(function()
 	end
 end)
 
---// MAIN LOOP ---------------------------------------------------
-local function rollInterval()
-	local lo = math.max(1, math.floor(SPAWN_EVERY_MIN))
-	local hi = math.max(lo, math.floor(SPAWN_EVERY_MAX))
+--// MAIN LOOP: THE CYCLE ----------------------------------------
+-- Progress = the furthest room any player in the game has reached (TombGenerator's TombRoom).
+-- It only ever goes up, so going back, dying, a late joiner in room 1 or someone leaving never
+-- winds the cycle back. Every phase ends when progress reaches its end room.
+local progress = 0
+local function updateProgress()
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local r = plr:GetAttribute("TombRoom")
+		if ready[plr] and typeof(r) == "number" and r > progress then
+			progress = r
+		end
+	end
+end
+
+local function rollChaseRooms()
+	local lo = math.max(1, math.floor(CHASE_ROOMS_MIN))
+	local hi = math.max(lo, math.floor(CHASE_ROOMS_MAX))
 	return rng:NextInteger(lo, hi)
 end
 
-local nextSpawnRoom = FIRST_SPAWN_ROOM -- the room that triggers the next appearance
-local respawnAt = nil -- set when the brute got lost and needs replacing
-local nextSpawnCheck = 0
+-- The round is over once everyone in it is really dead (SpinetinglerSession's countdown back to
+-- the menu is running), or every player has left.
+local function roundIsOver()
+	if ReplicatedStorage:GetAttribute("AllDeadCountdown") ~= nil then
+		return true
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if ready[plr] then
+			return false
+		end
+	end
+	return true
+end
+
+local emergePending = false -- it is due to come out and is looking for a spot
+local emergeChaseEnd = nil -- the room that chase will end at
+local catchUp = false -- it was lost mid-chase: come straight back out, no roll
+local nextEmergeTry = 0
 local startTime = os.clock()
 local warnedRooms = false
 local lastWaitMessage = 0
+
+local function goUnderground(rooms)
+	catchUp = false
+	emergePending = false
+	setCycle("Underground", progress + rooms)
+end
+
+local function tryEmerge(rooms, now)
+	if now < nextEmergeTry then
+		return
+	end
+	if emergeChaseEnd and emergeChaseEnd <= progress then
+		-- (it was coming back after getting lost, but its chase is already over)
+		emergeChaseEnd = nil
+		goUnderground(UNDERGROUND_ROOMS)
+		return
+	end
+	nextEmergeTry = now + 1
+	local wantWall = rng:NextNumber() < WALL_EMERGE_CHANCE
+	local spot = pickEmergeSpot(rooms, wantWall) or pickEmergeSpot(rooms, not wantWall)
+	if not spot then
+		if now - lastWaitMessage > 5 then
+			lastWaitMessage = now
+			dprint("due to come out, but there is no reachable spot near the players yet")
+		end
+		return
+	end
+	if cycle == "RoundEnded" then
+		return
+	end
+	emergePending = false
+	catchUp = false
+	local chaseEnd = emergeChaseEnd or (progress + rollChaseRooms())
+	emergeChaseEnd = nil
+	dprint("it comes out: this chase lasts until room", chaseEnd)
+	task.spawn(function()
+		if not emerge(spot, chaseEnd) then
+			goUnderground(UNDERGROUND_ROOMS) -- (it was removed while coming out)
+		end
+	end)
+end
 
 task.spawn(function()
 	while true do
 		task.wait(0.1)
 		local now = os.clock()
 		local rooms = getRooms()
+		updateProgress()
 
 		if not rooms then
 			if not warnedRooms and now - startTime > 15 then
 				warnedRooms = true
 				warn("[Brute] workspace.TombRooms was not found. Is the tomb generator a normal Script in ServerScriptService?")
 			end
-		else
-			local furthest = furthestActiveRoom(rooms)
-
-			-- Keep an existing brute running
+		elseif not gameRunning then
+			if WAIT_FOR_PLAYER_START and not gameStarting and now - lastWaitMessage > 10 and now - startTime > 10 then
+				lastWaitMessage = now
+				dprint("waiting for every player to press Play:", ReplicatedStorage:GetAttribute("ReadyCount"), "/", ReplicatedStorage:GetAttribute("PlayerCount"))
+			end
+		elseif busy then
+			-- sinking or emerging: nothing else happens until it has finished
+		elseif cycle == "RoundEnded" then
+			-- the round is over: it stays gone
+		elseif roundIsOver() then
+			emergePending = false
 			if M then
-				if not M.model.Parent then
-					M = nil
-					respawnAt = now + RESPAWN_DELAY
+				despawn(function()
+					setCycle("RoundEnded")
+				end)
+			else
+				setCycle("RoundEnded")
+			end
+		elseif cycle == "Inactive" then
+			progress = math.max(progress, 1)
+			setCycle("GracePeriod", progress + GRACE_ROOMS)
+		elseif cycle == "GracePeriod" then
+			if progress >= phaseEndRoom then
+				tryEmerge(rooms, now) -- (the first appearance needs no roll)
+			end
+		elseif cycle == "Underground" then
+			if progress >= phaseEndRoom then
+				if catchUp then
+					tryEmerge(rooms, now)
 				else
-					local _, _, nearestDist = nearestPlayer(M)
-					local fell = M.root.Position.Y < M.spawnY - 40
-					local tooFar = nearestDist ~= math.huge and nearestDist > MAX_DISTANCE
-					-- it may never set foot in the Stone Maze, and leaves if everyone it could chase went in
-					local mazeRoom = Biomes.mazeRoomAt(M.root.Position)
-					local nobody = false
-					if nearestDist == math.huge then
-						for _, plr in ipairs(Players:GetPlayers()) do
-							nobody = nobody or Biomes.playerInMaze(plr)
-						end
-					end
-					if mazeRoom or nobody then
-						dprint(mazeRoom and "it wandered into the Stone Maze, removing it" or "nobody left it can reach, removing it")
-						removeBrute()
-						respawnAt = now + RESPAWN_DELAY
-					elseif fell or tooFar then
-						dprint("it got lost, removing it. A new one will appear soon")
-						removeBrute()
-						respawnAt = now + RESPAWN_DELAY
-					elseif M.state == "Grace" then
-						if now >= M.graceUntil then
-							dprint("grace period over")
-							beginAggro(M)
-						end
-					elseif M.state == "Stare" then
-						faceTarget(M)
-						if now >= M.stareUntil then
-							M.model:SetAttribute("TargetUserId", nil)
-							M.hum.WalkSpeed = chaseSpeed()
-							setState(M, "Chase")
-							dprint("chasing!")
-						end
-					elseif M.state ~= "Blinded" then
-						chaseStep(M, now)
+					setCycle("ReappearanceCheck")
+					if rng:NextNumber() < REAPPEAR_CHANCE then
+						dprint("reappearance roll: it comes back")
+						emergePending = true
+					else
+						dprint("reappearance roll: it stays down for", REAPPEAR_RETRY_ROOMS, "more rooms")
+						goUnderground(REAPPEAR_RETRY_ROOMS)
 					end
 				end
 			end
-
-			-- The first brute: only once FIRST_SPAWN_DELAY has passed since the game started
-			if not firstSpawned and furthest > 0 then
-				local started = gameStartedAt or (not WAIT_FOR_PLAYER_START and startTime) or nil
-				if started and now >= started + FIRST_SPAWN_DELAY and now >= nextSpawnCheck then
-					nextSpawnCheck = now + 1
-					local rear = rearmostActiveRoom(rooms) or furthest
-					local want = math.max(1, rear - FIRST_SPAWN_ROOMS_BEHIND)
-					local spot, roomIdx = pickSpawnSpot(rooms, furthest, want, rear)
-					if spot then
-						dprint(("the first brute: rearmost player is in room %d, it appears in room %d"):format(rear, roomIdx))
-						spawnBrute(spot, roomIdx)
-						nextSpawnRoom = furthest + rollInterval()
-						respawnAt = nil
-						dprint("next one is due in room", nextSpawnRoom)
-					elseif now - lastWaitMessage > 5 then
-						lastWaitMessage = now
-						dprint("the first brute is due but found no spot behind everyone yet")
+		elseif cycle == "ReappearanceCheck" then
+			if emergePending then
+				tryEmerge(rooms, now)
+			else
+				goUnderground(REAPPEAR_RETRY_ROOMS)
+			end
+		elseif cycle == "Chasing" then
+			if not (M and M.model.Parent) then
+				M = nil
+				dprint("it vanished mid-chase: underground")
+				goUnderground(UNDERGROUND_ROOMS)
+			else
+				local _, _, nearestDist = nearestPlayer(M)
+				local fell = M.root.Position.Y < M.spawnY - 40
+				local tooFar = nearestDist ~= math.huge and nearestDist > MAX_DISTANCE
+				-- it may never set foot in the Stone Maze, and leaves if everyone it could chase went in
+				local mazeRoom = Biomes.mazeRoomAt(M.root.Position)
+				local nobody = false
+				if nearestDist == math.huge then
+					for _, plr in ipairs(Players:GetPlayers()) do
+						nobody = nobody or Biomes.playerInMaze(plr)
 					end
 				end
-			-- Decide whether a brute should appear
-			elseif furthest > 0 and now >= nextSpawnCheck then
-				local due = furthest >= nextSpawnRoom
-				local respawnDue = M == nil and respawnAt ~= nil and now >= respawnAt
-
-				if due and M and not REPLACE_EXISTING then
-					-- one is already hunting: skip this one and schedule the next
-					nextSpawnRoom = furthest + rollInterval()
-				elseif due or respawnDue then
-					nextSpawnCheck = now + 1
-					local spot, roomIdx = pickSpawnSpot(rooms, furthest)
-					if spot then
-						if M then
-							dprint("replacing the old brute")
-							removeBrute()
-						end
-						spawnBrute(spot, roomIdx)
-						nextSpawnRoom = furthest + rollInterval()
-						respawnAt = nil
-						dprint("next one is due in room", nextSpawnRoom)
-					elseif now - lastWaitMessage > 5 then
-						lastWaitMessage = now
-						dprint("wants to appear but found no spot at least", MIN_SPAWN_DISTANCE, "studs away yet")
+				if mazeRoom then
+					dprint("it wandered into the Stone Maze, removing it")
+					removeBrute()
+					goUnderground(UNDERGROUND_ROOMS)
+				elseif progress >= phaseEndRoom or nobody then
+					dprint(nobody and "nobody left it can reach: it sinks away" or "the chase is over: it sinks away")
+					despawn(function()
+						goUnderground(UNDERGROUND_ROOMS)
+					end)
+				elseif fell or tooFar then
+					-- lost (fell out of the tomb, or the players are far away): straight back out near
+					-- them, keeping the chase rooms it has left
+					dprint("it got lost: it comes back out near the players")
+					local chaseEnd = phaseEndRoom
+					local function back()
+						setCycle("Underground", progress)
+						catchUp = true
+						emergeChaseEnd = chaseEnd
 					end
+					if fell then
+						removeBrute()
+						back()
+					else
+						despawn(back)
+					end
+				elseif M.state == "Grace" then
+					if now >= M.graceUntil then
+						dprint("grace period over")
+						beginAggro(M)
+					end
+				elseif M.state == "Stare" then
+					faceTarget(M)
+					if now >= M.stareUntil then
+						M.model:SetAttribute("TargetUserId", nil)
+						M.hum.WalkSpeed = chaseSpeed()
+						setState(M, "Chase")
+						dprint("chasing!")
+					end
+				elseif M.state ~= "Blinded" then
+					chaseStep(M, now)
 				end
-			elseif furthest == 0 and WAIT_FOR_PLAYER_START and not gameRunning and now - lastWaitMessage > 10 and now - startTime > 10 then
-				lastWaitMessage = now
-				dprint("waiting for every player to press Play:", ReplicatedStorage:GetAttribute("ReadyCount"), "/", ReplicatedStorage:GetAttribute("PlayerCount"))
 			end
 		end
 	end

@@ -109,8 +109,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - LocalScripts directly in StarterGui re-run on every spawn.
 - BruteAI sets `ReplicatedStorage.RoundStartedAt` (server time) when the game starts running;
   `SpinetinglerRoundWarning` shows "RUN. DON'T LET IT CATCH YOU." once per value of it.
-- The first Brute waits FIRST_SPAWN_DELAY (60 s) after that, then spawns FIRST_SPAWN_ROOMS_BEHIND (5)
-  rooms behind the rearmost player (falls back to the furthest-back room it can).
+- The Brute runs a cycle counted in ROOMS, not seconds (see "Brute cycle" below).
 - Studio solo tests: when everyone is dead the round ends after 8 s, so test revives with 2+ players
   (Test tab > Clients and Servers).
 - No menu to go back to (Studio, or the lobby teleport fails): SpinetinglerSession never respawns
@@ -169,6 +168,27 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `WallCrawlerClient` animates the arm and runs the victim's scare (face out of the hole, screams).
   Admin menu: "Teleport to the stone maze".
 - Studio's screen capture does not draw BillboardGuis (check them by reading properties).
+
+## Brute cycle (BruteAI)
+- Progress = the highest `TombRoom` any ready player has reached; it only goes up (backtracking,
+  late joiners in room 1, deaths and leavers never wind it back). Every phase ends at a progress room.
+- Cycle: GracePeriod (GRACE_ROOMS 10) > Ground/WallEmergence > Chasing (CHASE_ROOMS_MIN-MAX 6-10,
+  rolled per cycle) > Despawning (pause, then sinks) > Underground (UNDERGROUND_ROOMS 4) >
+  ReappearanceCheck (REAPPEAR_CHANCE 0.3; failed = REAPPEAR_RETRY_ROOMS 4 more underground) >
+  emergence (WALL_EMERGE_CHANCE 0.5)... RoundEnded once `AllDeadCountdown` is set or no ready player is left.
+- The cycle state is the model's `State` and always `ReplicatedStorage.BruteState` (no model while
+  underground), plus `BrutePhaseEndRoom`. What it does inside a chase (Grace/Stare/Chase/Break/Blinded/
+  Idle, plus Emerge/Step/Despawn) is the model's `Action`: BruteAnimation, SpinetinglerBruteSounds,
+  SpinetinglerGlitch and SpinetinglerGlitchless read `Action`, never `State`.
+- Sinking/emerging anchor the root and slide it (the rig's AnimationConstraints are kinematic, so the
+  body moves rigidly: no stretching). No attacks, flashes or pathfinding unless the cycle is Chasing.
+- Emergence spots: a grid over rooms the players are in (or EMERGE_ROOMS_AHEAD ahead), widening by up to
+  EMERGE_SEARCH_ROOMS when they have no space. Narrow Passage rooms have none (10-stud ceilings); it
+  needs WALL_CLEARANCE (14) headroom, EMERGE_MIN_DISTANCE from everyone, and a path to the nearest player.
+- Lost mid-chase (fell, or > MAX_DISTANCE from everyone): it comes straight back out near the players
+  with the same chase end, without a roll. Walking into the Stone Maze removes it (Underground).
+- Testing: lower the room counts with `TEMP TEST`, run solo, and walk rooms from the Server with
+  `ServerStorage.AdminTeleportToCave:Invoke(player, room)`. Put the values back afterwards.
 
 ## Graphify first (owner's standing instruction)
 Use Graphify (repo `rufus3848/spine-tingler`) as fully as possible, every session:

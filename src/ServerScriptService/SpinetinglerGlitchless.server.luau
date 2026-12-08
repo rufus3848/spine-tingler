@@ -106,9 +106,9 @@ local function watchBrute(model)
 		return
 	end
 	watched[model] = true
-	local last = model:GetAttribute("State")
-	model:GetAttributeChangedSignal("State"):Connect(function()
-		local state = model:GetAttribute("State")
+	local last = model:GetAttribute("Action") -- (BruteAI: what it is doing in the chase)
+	model:GetAttributeChangedSignal("Action"):Connect(function()
+		local state = model:GetAttribute("Action")
 		if state ~= last and (state == "Stare" or state == "Chase") then
 			local userId = model:GetAttribute("TargetUserId")
 			local target = typeof(userId) == "number" and Players:GetPlayerByUserId(userId)

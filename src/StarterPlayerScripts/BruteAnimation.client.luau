@@ -6,8 +6,10 @@
 	this in. Replace the old contents completely.
 
 	This animates the brute's joints on each player's own screen, so it is
-	perfectly smooth. It reads the brute's "State", "FlashCount",
+	perfectly smooth. It reads the brute's "Action" (what it is doing: Idle,
+	Grace, Stare, Chase, Break, Blinded, Emerge, Step, Despawn), "FlashCount",
 	"AttackCount" and "BreakCount" attributes set by the BruteAI script.
+	(The model's "State" is BruteAI's room cycle: Chasing, GroundEmergence...)
 
 	Poses:
 	- Idle:    uneven stance, slow breathing, jaw hanging open, head slowly
@@ -18,6 +20,8 @@
 	           the claws spread, jaw chattering, tendrils streaming back.
 	- Break:   braced stance, alternating swipes at the planks, one per plank.
 	- Blinded: staggers with its claws over its face, screaming.
+	- Emerge:  folded into a deep crouch over its bent legs while it rises out
+	           of the floor or pushes out of a wall, then it straightens up.
 	- Attack:  a fast lunging swipe with its right arm, jaw snapping wide.
 	- Random twitches: head snaps, finger flicks, jaw snaps, eye flickers.
 
@@ -65,6 +69,9 @@ local STATE_STRENGTH = {
 	Idle = 0.7,
 	Chase = 0.55,
 	Blinded = 0.35,
+	Emerge = 0.9,
+	Step = 0.8,
+	Despawn = 0.6,
 }
 --// END CONFIG --------------------------------------------------
 
@@ -311,6 +318,7 @@ local function register(model)
 			moveAmt = 0,
 			stareAmt = 0,
 			graceAmt = 0,
+			emergeAmt = 0,
 			breakAmt = 0,
 			blindAmt = 0,
 			scareAmt = 0,
@@ -546,7 +554,7 @@ local function animate(m, dt)
 	local model = m.model
 	local vel = m.root.AssemblyLinearVelocity
 	local speed = Vector3.new(vel.X, 0, vel.Z).Magnitude
-	local state = model:GetAttribute("State") or "Idle"
+	local state = model:GetAttribute("Action") or "Idle"
 	local scared = model:GetAttribute("Jumpscare") == true
 	local crawling = model:GetAttribute("Crawl") == true
 
@@ -561,7 +569,7 @@ local function animate(m, dt)
 	end
 
 	local runTarget = 0
-	if state == "Chase" or state == "Grace" then
+	if state == "Chase" or state == "Grace" or state == "Step" then
 		runTarget = math.clamp(speed / 8, 0, 1)
 	end
 	m.moveAmt = damp(m.moveAmt, crawling and 0 or runTarget, 10, dt)
@@ -569,6 +577,7 @@ local function animate(m, dt)
 	m.crawlGo = damp(m.crawlGo, math.clamp(speed / 8, 0, 1), 8, dt)
 	m.stareAmt = damp(m.stareAmt, state == "Stare" and 1 or 0, 8, dt)
 	m.graceAmt = damp(m.graceAmt, state == "Grace" and 1 or 0, 4, dt)
+	m.emergeAmt = damp(m.emergeAmt, state == "Emerge" and 1 or 0, 2.5, dt)
 	m.breakAmt = damp(m.breakAmt, state == "Break" and 1 or 0, 9, dt)
 	m.blindAmt = damp(m.blindAmt, state == "Blinded" and 1 or 0, 12, dt)
 	m.scareAmt = damp(m.scareAmt, scared and 1 or 0, 14, dt)
@@ -578,7 +587,7 @@ local function animate(m, dt)
 
 	local t = m.t
 	local mv, st, br, bl, js, cr = m.moveAmt, m.stareAmt, m.breakAmt, m.blindAmt, m.scareAmt, m.crawlAmt
-	st = math.max(st, m.graceAmt * 0.35)
+	st = math.max(st, m.graceAmt * 0.35, m.emergeAmt)
 
 	-- swipe amounts
 	local rs, ls = 0, 0
@@ -634,6 +643,21 @@ local function animate(m, dt)
 		pose.RShoulder[1] += 1.2 * fl
 		pose.LShoulder[1] += 1.2 * fl
 		sc.jaw += 0.4 * fl
+	end
+
+	-- coming out of the floor / a wall (additive): folded down over its bent legs, head tucked
+	local em = m.emergeAmt
+	if em > 0.01 then
+		pose.RootJoint[4] -= 0.9 * em
+		pose.Waist[1] -= 0.45 * em
+		pose.Spine[1] -= 0.2 * em
+		pose.Neck[1] += 0.25 * em
+		pose.HeadJoint[1] += 0.2 * em
+		for _, side in ipairs({ "R", "L" }) do
+			pose[side .. "Hip"][1] += 0.6 * em
+			pose[side .. "Knee"][1] -= 0.9 * em
+			pose[side .. "Ankle"][1] += 0.3 * em
+		end
 	end
 
 	-- attack (additive), three kinds picked by BruteAI's "AttackKind"
@@ -1029,7 +1053,7 @@ local function bruteStrength(m, cam, now)
 		return 0
 	end
 
-	local state = m.model:GetAttribute("State") or "Idle"
+	local state = m.model:GetAttribute("Action") or "Idle"
 	local strength = STATE_STRENGTH[state] or 0.5
 	if state == "Stare" then
 		local target = m.model:GetAttribute("TargetUserId")

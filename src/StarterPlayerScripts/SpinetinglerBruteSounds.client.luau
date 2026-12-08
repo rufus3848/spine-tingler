@@ -98,7 +98,7 @@ local function chaseIntensity()
 	end
 	local best = nil
 	for _, model in ipairs(CollectionService:GetTagged("Brute")) do
-		if model.Parent and model:GetAttribute("State") == "Chase" then
+		if model.Parent and model:GetAttribute("Action") == "Chase" then
 			local p = brutePos(model)
 			if p then
 				local d = (p - root.Position).Magnitude
