@@ -38,18 +38,23 @@ duplicate instead of deleting it). Delete the old one in Studio by hand if you r
 
 ## Not in the repo (lives only in the place file)
 - `ServerStorage.BruteRig`: the skinned mesh monster (R15, AnimationConstraints,
-  14.3 studs, attributes `MeshRig`, `RootToSole`, `CrawlHipHeight`, `HasEyes`, `FingerCurlSign`).
+  14.3 studs, attributes `MeshRig`, `RootToSole`, `CrawlHipHeight`, `HasEyes`, `ClipRig`).
   Its head part is `BruteSkull` (no `Head`), the same name the block fallback built in
   BruteAI uses, so code that looks for the monster's head should look for `BruteSkull`.
   Since 10 Dec 2026 it is the Blender redesign (huge mouth, tiny glowing eyes; source, textures
   and build scripts in `assets/BruteRedesign/`, model asset 99695449452883). Extra bones: `Jaw`
-  in BruteSkull (BruteAnimation drives it from the `jaw` value, JAW_BONE_* in its CONFIG) and
-  3-joint Index/Middle/Thumb fingers. Eyes are in the mesh (`HasEyes` false) + a SurfaceAppearance
-  emissive mask on BruteSkull and the `EyeLight` under its `EyeGlow` attachment. RootToSole is its
-  geometric root height + the old rig's +2 studs (the animation lowers it by bending the knees).
+  in BruteSkull and 3-joint Index/Middle/Thumb fingers. Its animations are Blender clips made for this
+  skeleton (`assets/BruteRedesign/source/anim_*.py`, exported to `ReplicatedStorage.BruteClipData`)
+  and played by `ReplicatedStorage.BruteClips`: BruteAnimation hands any brute with the `ClipRig`
+  attribute to it and skips its old procedural poses (made for the old skeleton). Walk/run/crawl
+  cycles advance by the distance the body moves on screen; the crawl blend follows the body's real
+  height above the floor. Eyes are in the mesh (`HasEyes` false) + a SurfaceAppearance emissive mask
+  on BruteSkull and the `EyeLight` under its `EyeGlow` attachment. RootToSole (6.367) is the root
+  part's centre height above the soles. Its Humanoid has `AutomaticScalingEnabled` false: on, it
+  rebuilt the root part at 0.02 studs when the brute spawned.
   Re-importing: insert the asset, ANCHOR every part before `ScaleTo` (unanchored, the joints keep
   the old spacing and the rig falls apart), then unlink the package.
-- `ServerStorage.BruteRigOld` (the previous burnt-flesh brute, `FingerCurlSign` defaults to -1),
+- `ServerStorage.BruteRigOld` (the previous burnt-flesh brute),
   `ServerStorage.BruteRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
 - `Workspace.MenuCamera`: optional menu camera part.
 - `ServerStorage.CultistRig` (Hood, Robe, ArmL, ArmR, HandL, HandR) and `ServerStorage.DemonRig`

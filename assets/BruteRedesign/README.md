@@ -59,17 +59,24 @@ creature. Metalness is not needed (it defaults to 0).
    - RoughnessMap = BruteRoughness
    - EmissiveMaskContent = BruteEmissive, EmissiveStrength ≈ 2-4, EmissiveTint white
 
-## Swapping it in for the current Brute (not done yet)
+## In the game
 
-`BruteAI` and `BruteAnimation` read `ServerStorage.BruteRig`. To use this model there:
+It is `ServerStorage.BruteRig` (attribute `ClipRig` = true) since 10 Dec 2026.
 
-- Rename `Head` to **`BruteSkull`**. The death screen and AI look the head up by that name.
-- Give the model the attributes `MeshRig = true` and `HasEyes = false` (the eyes are part of the
-  mesh now, not the separate eye parts). Measure `RootToSole` and `CrawlHipHeight` on the new
-  rig: its hips are lower (≈6.6 studs) than the old one's.
-- The joints must be **AnimationConstraints** named `Root`, `Waist`, `Neck`, `LeftShoulder`...
-  (that is what BruteAnimation drives). An R15 import may give Motor6Ds instead, which would need
-  converting.
-- The `Jaw` bone isn't animated yet. BruteAnimation already computes a `jaw` value for the old
-  block Brute, and driving this bone from it takes a few lines.
-- Keep the old `BruteRig` as a backup (e.g. `BruteRigOld`) until the new one is tested.
+## Animations
+
+All the Brute's animations are authored in Blender for this skeleton, in `source/`:
+
+- `anim_rig.py`: loads `BruteRedesign.blend`, adds IK targets for the hands and feet and the pose helpers.
+- `anim_clips.py`: the 18 clips (Idle, Walk, Run, Stare, BreakStance, SwipeR/L, Blinded, Flinch,
+  Attack1-3, Crawl, Emerge, Despawn, Scare, ScareWind, ScareStrike), written as functions of time.
+  Walk, Run and Crawl have a `stride`: how far the body travels in one cycle with a foot planted.
+- `anim_export.py`: bakes them into `src/ReplicatedStorage/BruteClipData.luau` (joint rotations per
+  frame, packed) and `BruteRedesign_Animated.blend` (every clip on one timeline, with markers).
+- `anim_preview.py` (contact sheets), `anim_verify.py` (rebuilds the poses the way Roblox will and
+  checks the feet and hands land exactly where Blender put them).
+
+The scripts use `/home/claude/brute` as their working folder (like `common.py`): copy `source/`,
+`BruteRedesign.blend` and `textures/` there, then run `blender -b -P anim_export.py` (or `python3`
+with the `bpy` module) and copy the new `BruteClipData.luau` into `src/ReplicatedStorage/`.
+`src/ReplicatedStorage/BruteClips.luau` plays them in game.

@@ -41,6 +41,7 @@ local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local BruteClips = require(ReplicatedStorage:WaitForChild("BruteClips"))
 
 --// CONFIG ------------------------------------------------------
 local TAG = "Brute"
@@ -146,12 +147,7 @@ local MESH_RIG_JOINTS = {
 -- finger bones of the mesh creature, curled by the "curl" value
 local FINGER_BONES = { "Index", "Middle", "Thumb" }
 local FINGER_CURL_AXIS = Vector3.new(1, 0, 0) -- which way its finger bones bend
-local FINGER_CURL_SIGN = -1 -- a rig can override this with a FingerCurlSign attribute
--- the redesigned creature's "Jaw" bone: its mouth is modelled hanging open, so the idle jaw
--- value leaves it as modelled and bigger values wrench it wider
-local JAW_BONE_REST = 0.35 -- jaw value that matches the modelled mouth
-local JAW_BONE_OPEN = 0.4 -- radians it opens per unit of jaw value above that
-local JAW_BONE_AXIS = Vector3.new(-1, 0, 0) -- rotating this rig's jaw bone about +X closes it
+local FINGER_CURL_SIGN = -1
 
 local SCALAR_KEYS = { "jaw", "curl", "spread", "flow", "whip", "eyeW", "track" }
 
@@ -173,7 +169,7 @@ local function register(model)
 	task.spawn(function()
 		local root = model:WaitForChild("HumanoidRootPart", 10)
 		local joints = {}
-		local rigJoints, fingerBones, jawBone = nil, nil, nil
+		local rigJoints, fingerBones = nil, nil
 		if model:GetAttribute("MeshRig") then
 			rigJoints, fingerBones = {}, {}
 			for _ = 1, 80 do
@@ -184,9 +180,6 @@ local function register(model)
 					elseif d:IsA("Motor6D") then
 						joints[d.Name] = d
 					elseif d:IsA("Bone") then
-						if d.Name == "Jaw" then
-							jawBone = d
-						end
 						for _, f in ipairs(FINGER_BONES) do
 							if d.Name:find("Hand" .. f) then
 								table.insert(fingerBones, d)
@@ -311,8 +304,6 @@ local function register(model)
 			head = model:FindFirstChild("BruteSkull") or model:FindFirstChild("Head"),
 			rigJoints = rigJoints,
 			fingerBones = fingerBones,
-			fingerSign = model:GetAttribute("FingerCurlSign") or FINGER_CURL_SIGN,
-			jawBone = jawBone,
 			thigh = thigh,
 			shin = shin,
 			eyes = eyes,
@@ -355,6 +346,10 @@ local function register(model)
 			-- camera effect bookkeeping
 			vis = false, visDist = 0, visAngle = 0, nextVis = 0,
 		}
+		-- the redesigned brute has clips authored for its own skeleton (ReplicatedStorage.BruteClips)
+		if rigJoints and model:GetAttribute("ClipRig") then
+			m.clips = BruteClips.bind(m)
+		end
 		brutes[model] = m
 
 		model:GetAttributeChangedSignal("FlashCount"):Connect(function()
@@ -606,6 +601,14 @@ local function animate(m, dt)
 	local t = m.t
 	local mv, st, br, bl, js, cr = m.moveAmt, m.stareAmt, m.breakAmt, m.blindAmt, m.scareAmt, m.crawlAmt
 	st = math.max(st, m.graceAmt * 0.35, m.emergeAmt)
+
+	if m.clips then
+		BruteClips.update(m, dt, state)
+		if m.eyeLight then
+			m.eyeLight.Brightness = (0.35 + 0.6 * st) * (1 - bl * 0.9)
+		end
+		return
+	end
 
 	-- swipe amounts
 	local rs, ls = 0, 0
@@ -929,14 +932,9 @@ local function animate(m, dt)
 		local curl = math.clamp(sc.curl, -0.2, 1.4)
 		for i, b in ipairs(m.fingerBones) do
 			if b.Parent then
-				local amt = (curl * 0.55 + math.sin(t * 2.3 + i) * 0.06 + m.ff * 0.3) * m.fingerSign
+				local amt = (curl * 0.55 + math.sin(t * 2.3 + i) * 0.06 + m.ff * 0.3) * FINGER_CURL_SIGN
 				b.Transform = CFrame.fromAxisAngle(FINGER_CURL_AXIS, amt)
 			end
-		end
-		-- its jaw hangs as modelled at rest and wrenches wider when it stares, screams and lunges
-		if m.jawBone and m.jawBone.Parent then
-			local open = math.clamp(sc.jaw - JAW_BONE_REST, -0.3, 1.4) * JAW_BONE_OPEN
-			m.jawBone.Transform = CFrame.fromAxisAngle(JAW_BONE_AXIS, open)
 		end
 	end
 
