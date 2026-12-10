@@ -36,10 +36,19 @@ duplicate instead of deleting it). Delete the old one in Studio by hand if you r
 
 ## Not in the repo (lives only in the place file)
 - `ServerStorage.BruteRig`: the skinned mesh monster (R15, AnimationConstraints,
-  ~13 studs, attributes `MeshRig`, `RootToSole`, `CrawlHipHeight`, `HasEyes`).
+  14.3 studs, attributes `MeshRig`, `RootToSole`, `CrawlHipHeight`, `HasEyes`, `FingerCurlSign`).
   Its head part is `BruteSkull` (no `Head`), the same name the block fallback built in
   BruteAI uses, so code that looks for the monster's head should look for `BruteSkull`.
-- `ServerStorage.BruteRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
+  Since 10 Dec 2026 it is the Blender redesign (huge mouth, tiny glowing eyes; source, textures
+  and build scripts in `assets/BruteRedesign/`, model asset 99695449452883). Extra bones: `Jaw`
+  in BruteSkull (BruteAnimation drives it from the `jaw` value, JAW_BONE_* in its CONFIG) and
+  3-joint Index/Middle/Thumb fingers. Eyes are in the mesh (`HasEyes` false) + a SurfaceAppearance
+  emissive mask on BruteSkull and the `EyeLight` under its `EyeGlow` attachment. RootToSole is its
+  geometric root height + the old rig's +2 studs (the animation lowers it by bending the knees).
+  Re-importing: insert the asset, ANCHOR every part before `ScaleTo` (unanchored, the joints keep
+  the old spacing and the rig falls apart), then unlink the package.
+- `ServerStorage.BruteRigOld` (the previous burnt-flesh brute, `FingerCurlSign` defaults to -1),
+  `ServerStorage.BruteRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
 - `Workspace.MenuCamera`: optional menu camera part.
 - `ServerStorage.CultistRig` (Hood, Robe, ArmL, ArmR, HandL, HandR) and `ServerStorage.DemonRig`
   (Head, Torso, ArmL, Blade, LegL, LegR): generated meshes, feet on the origin, facing -Z. The
