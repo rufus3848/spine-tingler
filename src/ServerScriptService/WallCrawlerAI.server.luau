@@ -32,6 +32,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
 
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
+local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
 
 --// CONFIG ------------------------------------------------------
 local DAMAGE = 45 -- health taken by one grab (exactly)
@@ -367,6 +368,7 @@ local function runAttack(target, spot)
 	while true do
 		local k = math.clamp((os.clock() - start) / extendTime, 0, 1)
 		local hand = P + dir * (length * (1 - (1 - k) * (1 - k))) -- (the same easing the clients draw)
+		EntityIndex.near("WallCrawler", hand) -- (the Entity Index: anyone close who can see the arm)
 		local best = GRAB_RADIUS
 		for _, plr in ipairs(Players:GetPlayers()) do
 			local vc, _, vhrp = validTarget(plr)
@@ -394,6 +396,7 @@ local function runAttack(target, spot)
 			vhum.Health = math.max(0, vhum.Health - DAMAGE)
 			dprint(("grabbed %s for %d"):format(victim.Name, DAMAGE))
 			event:FireAllClients({ kind = "Grab", id = id, userId = victim.UserId, hold = GRAB_HOLD })
+			EntityIndex.discover(victim, "WallCrawler") -- (the Entity Index: it caught you)
 			scareRemote:FireClient(victim, { id = id, pos = P, normal = N, hold = GRAB_HOLD, pull = PULL_TIME })
 			-- held while it has them, and dragged across to the wall it came out of
 			-- (let go is scheduled first, so they can never be left stuck)

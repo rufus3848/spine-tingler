@@ -18,6 +18,8 @@ catacomb, chopping through plank barricades while a monster hunts them. Owner: R
   `SpinetinglerMainMenu` is only the loading screen, which marks the player ready (GameStarted)
   by itself and hands over to the intro.
 - `ReplicatedStorage.HorrorUI` must be identical in both places (copy the repo file into both).
+  So must the Entity Index files (`EntityRegistry`, `EntityIndexUI`, `EntityModels` in ReplicatedStorage;
+  `EntityIndex` + `EntityIndexServer` in ServerScriptService): the lobby has its own copies.
 
 ## Layout (Rojo, see `default.project.json`)
 - `src/ServerScriptService/*.server.luau`: Scripts
@@ -63,7 +65,8 @@ All RemoteEvents/BindableEvents are created at runtime by the scripts (nothing t
 `GameStarted`, `FlashlightFlash` (BruteAI), `DigScare` (DigAI), `SpinetinglerSFX`, `DropItem`,
 `ServerStorage.PlankBreakSound` (TombGenerator), `ReturnToMenu` (SpinetinglerSession).
 `CultistScare` (CultistAI), `DemonKill` (DemonAI), `AdminCommand` (SpinetinglerAdmin: admins by UserId in its CONFIG; the menu is
-`SpinetinglerAdminMenu`, key P), `ServerStorage.AdminTeleportToCave` (TombGenerator).
+`SpinetinglerAdminMenu`, key P), `ServerStorage.AdminTeleportToCave` (TombGenerator),
+`EntityDiscovered` (EntityIndex, server -> client only: the NEW ENTRY note).
 Monster state is shared through attributes on the monster model (`State`, `FlashCount`,
 `AttackCount`, `BreakCount`, `Crawl`, `TargetUserId`, `Jumpscare`). `Room_1` carries a
 `MonsterStart` attribute (centre of the cultist chamber behind it), where the first monster spawns. Lights tagged
@@ -234,6 +237,25 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `ReplicatedStorage.StaminaConfig`; SpinetinglerSprint reads them.
 - Testing: lower the room counts with `TEMP TEST`, run solo, and walk rooms from the Server with
   `ServerStorage.AdminTeleportToCave:Invoke(player, room)`. Put the values back afterwards.
+
+## Entity Index (both places)
+- A creature archive: ENTITY INDEX on the lobby title screen (LobbyMenuClient), and in the game a small
+  button at the top left / J / D-pad up (`EntityIndexClient`, only while UIState is InGame or Dead; it
+  frees the mouse and blocks the hotbar/flashlight keys while open). Look and layout: `EntityIndexUI`.
+- `ReplicatedStorage.EntityRegistry` is the list of creatures (name, habitat, threat, description,
+  behaviour, field notes, discovery radius, preview camera). The text must match what the scripts do.
+- Previews: `ReplicatedStorage.EntityModels` (`src/ReplicatedStorage/EntityModels.rbxm`), one anchored,
+  script-free Model per creature named after the entry's `model`, facing -Z, feet on the origin. They were
+  baked in Studio from the real rigs/modules (BruteRig, CultistModel, DemonModel, DigModel, MimicModel,
+  FrightModel, WallCrawlerModel, FleshWall) with their joints flattened. Re-bake if a creature's look changes.
+- Discovery is server-only (`ServerScriptService.EntityIndex`): each AI calls `EntityIndex.near(id, point,
+  model)` from its own loop (within the entry's radius with line of sight) and `EntityIndex.discover(player,
+  id)` when it attacks or scares someone. The Wall of Flesh has no AI: EntityIndex checks the `FleshWall` tag.
+- Saved in its own DataStore `SpinetinglerEntityIndex_v1`, key `u_<UserId>`, `{ v = 1, found = { id = time } }`,
+  shared by both places. Every write is an UpdateAsync union (never loses an unlock), saved on discovery.
+  Clients read the player attributes `EntityIndex` (comma list) and `EntityIndexStatus` (Loading/Ready/Offline).
+- New creature: a registry entry, a preview model in EntityModels, `near`/`discover` calls in its AI, then copy
+  the registry and EntityModels into the lobby too.
 
 ## Graphify first (owner's standing instruction)
 Use Graphify (repo `rufus3848/spine-tingler`) as fully as possible, every session:

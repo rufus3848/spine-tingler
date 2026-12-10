@@ -46,6 +46,7 @@ local CollectionService = game:GetService("CollectionService")
 
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local MimicModel = require(ReplicatedStorage:WaitForChild("MimicModel"))
+local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
 
 --// CONFIG ------------------------------------------------------
 -- appearing
@@ -692,6 +693,7 @@ local function hurt(plr, limb)
 		char:SetAttribute("KilledBy", "Mimic") -- (health 0 = downed: SpinetinglerRevive takes it from here)
 	end
 	h:TakeDamage(dmg)
+	EntityIndex.discover(plr, "Mimic") -- (the Entity Index: a limb hit you)
 	dprint(("its %s hit %s for %.0f"):format(limb, plr.Name, dmg))
 end
 
@@ -835,6 +837,8 @@ local function chase(gen)
 		if not Biomes.mazeRoomAt(root.Position) then
 			return collapse(gen, "it got out of the maze")
 		end
+		-- the Entity Index: anyone close who can see its true form
+		EntityIndex.near("Mimic", root.Position, mimic)
 		local have = MimicModel.limbSet(mimic:GetAttribute("Limbs"))
 		local legs = (have.LegL and 1 or 0) + (have.LegR and 1 or 0)
 		hum.WalkSpeed = (legs == 2 and CHASE_SPEED) or (legs == 1 and LIMP_SPEED) or CRAWL_SPEED
@@ -945,6 +949,7 @@ local function reveal(gen)
 	old:Destroy()
 	alive = true
 	event:FireAllClients({ kind = "Reveal", pos = cf.Position, look = look, userId = target.UserId })
+	EntityIndex.discover(target, "Mimic") -- (the Entity Index: it showed itself to you)
 	task.wait(REVEAL_TIME)
 	if gen ~= generation then
 		return

@@ -45,6 +45,7 @@ local PathfindingService = game:GetService("PathfindingService")
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
+local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
 local RunService = game:GetService("RunService")
 local Debris = game:GetService("Debris")
 local PhysicsService = game:GetService("PhysicsService")
@@ -1738,6 +1739,7 @@ local function chaseStep(m, now)
 				dir = (dir + root.CFrame.RightVector * -0.9).Unit
 			end
 			hitRemote:FireClient(target, dir, kind, KNOCKBACK)
+			EntityIndex.discover(target, "Brute") -- (the Entity Index: it hit you)
 		end)
 	end
 end
@@ -1818,6 +1820,9 @@ task.spawn(function()
 			local root = model:FindFirstChild("HumanoidRootPart")
 			local hum = model:FindFirstChildOfClass("Humanoid")
 			local action = model:GetAttribute("Action")
+			if root and model.Parent then
+				EntityIndex.near("Brute", root.Position + Vector3.new(0, 2, 0), model) -- (the Entity Index: anyone close who can see it)
+			end
 			if root and hum and model.Parent and action ~= "Emerge" and action ~= "Despawn" then
 				local ignore = { model }
 				for _, plr in ipairs(Players:GetPlayers()) do

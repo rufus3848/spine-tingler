@@ -21,6 +21,7 @@ local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local CollectionService = game:GetService("CollectionService")
 
 local FrightModel = require(ReplicatedStorage:WaitForChild("FrightModel"))
+local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
 local T = FrightModel.TIMING
 
 --// CONFIG ------------------------------------------------------
@@ -128,6 +129,7 @@ local function scare(plr, fright)
 	local standCF = hrp.CFrame
 	hrp.Anchored = true
 	scareRemote:FireClient(plr, fright)
+	EntityIndex.discover(plr, "Fright") -- (the Entity Index: it got you)
 	print("[Fright] got " .. plr.Name)
 
 	task.wait(T.snap + T.lunge)
@@ -194,4 +196,16 @@ end)
 
 Players.PlayerRemoving:Connect(function(plr)
 	busy[plr] = nil
+end)
+
+-- the Entity Index: anyone close who can see a hanging Fright has met it (looking at it is enough)
+task.spawn(function()
+	while true do
+		task.wait(0.5)
+		for _, fright in ipairs(CollectionService:GetTagged("Fright")) do
+			if fright.PrimaryPart and fright:IsDescendantOf(workspace) and fright:GetAttribute("State") == "Hanging" then
+				EntityIndex.near("Fright", fright.PrimaryPart.Position, fright)
+			end
+		end
+	end
 end)

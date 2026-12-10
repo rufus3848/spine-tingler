@@ -23,6 +23,7 @@ local Debris = game:GetService("Debris")
 local TweenService = game:GetService("TweenService")
 
 local DigModel = require(ReplicatedStorage:WaitForChild("DigModel"))
+local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
 local T = DigModel.TIMING
 
 --// CONFIG ------------------------------------------------------
@@ -405,6 +406,7 @@ local function scare(plr, model)
 	hrp.Anchored = true -- frozen where you stand
 	char:SetAttribute("KilledBy", "Dig") -- (so the death screen doesn't show the brute instead)
 	scareRemote:FireClient(plr, model)
+	EntityIndex.discover(plr, "Dig") -- (the Entity Index: it got you)
 	print("[Dig] got " .. plr.Name)
 
 	task.wait(T.kill)
@@ -447,6 +449,8 @@ while true do
 			digs[model] = nil
 		elseif state == "Watch" or state == "Burst" then
 			local root = model:GetAttribute("Root").Position
+			-- the Entity Index: anyone close who can see it
+			EntityIndex.near("Dig", root + Vector3.new(0, (model:GetAttribute("Height") or 10) * 0.6, 0), model)
 			local victim
 			for _, plr in ipairs(Players:GetPlayers()) do
 				local _, _, hrp = alive(plr)

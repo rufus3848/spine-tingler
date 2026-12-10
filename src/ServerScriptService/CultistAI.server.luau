@@ -30,6 +30,7 @@ local PathfindingService = game:GetService("PathfindingService")
 local ServerStorage = game:GetService("ServerStorage")
 
 local CultistModel = require(ReplicatedStorage:WaitForChild("CultistModel"))
+local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
 local S = CultistModel.SCARE
 
 --// CONFIG ------------------------------------------------------
@@ -308,6 +309,7 @@ local function scare(c, plr)
 	c.model:SetAttribute("State", "Scare")
 	c.model:SetAttribute("T0", t0)
 	scareRemote:FireClient(plr, c.model)
+	EntityIndex.discover(plr, "Cultist") -- (the Entity Index: it got you)
 	task.delay(S.strike, function()
 		local _, hum = alive(plr)
 		if hum then
@@ -354,6 +356,8 @@ local function step(c, dt)
 	if not model.Parent then
 		return
 	end
+	-- the Entity Index: anyone close who can see it (statue or not)
+	EntityIndex.near("Cultist", model:GetPivot().Position + Vector3.new(0, CultistModel.HEIGHT * 0.6, 0), model)
 	-- everyone has left its stretch (reached the caves, or died): it's gone for good
 	if c.state ~= "Statue" and not pickTarget(c) and c.state ~= "Scare" and c.state ~= "Behind" then
 		dprint("nobody left in its stretch: gone")

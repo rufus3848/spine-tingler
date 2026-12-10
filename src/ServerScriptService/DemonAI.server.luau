@@ -33,6 +33,7 @@ local RunService = game:GetService("RunService")
 local PathfindingService = game:GetService("PathfindingService")
 
 local DemonModel = require(ReplicatedStorage:WaitForChild("DemonModel"))
+local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
 local KILL = DemonModel.KILL
 
 --// CONFIG ------------------------------------------------------
@@ -444,6 +445,7 @@ local function kill(plr)
 	D.model:SetAttribute("Victim", plr.UserId)
 	setState("Kill")
 	killRemote:FireClient(plr, D.model, true)
+	EntityIndex.discover(plr, "Demon") -- (the Entity Index: it caught you)
 	dprint("caught " .. plr.Name)
 
 	task.delay(KILL.strike, function()
@@ -474,6 +476,9 @@ end
 
 local function step(dt)
 	local now = os.clock()
+	if D.model and D.model.Parent then -- (the Entity Index: anyone close who can see it)
+		EntityIndex.near("Demon", D.model:GetPivot().Position + Vector3.new(0, DemonModel.HEIGHT * 0.6, 0), D.model)
+	end
 	if D.state == "Kill" then
 		-- the victim left the game or was taken by something else before the blow
 		local plr = D.victim

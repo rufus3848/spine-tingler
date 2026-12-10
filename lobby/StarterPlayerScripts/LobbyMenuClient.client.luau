@@ -4,12 +4,15 @@
 	SETUP: LocalScript in StarterPlayer > StarterPlayerScripts of the LOBBY place.
 	Needs ReplicatedStorage > HorrorUI (the same module as the game place), the LobbyRemotes
 	folder and the LobbyServer script. PerkMenuClient draws the perks screen and the player card.
+	The ENTITY INDEX entry needs ReplicatedStorage > EntityIndexUI, EntityRegistry and EntityModels,
+	and ServerScriptService > EntityIndex + EntityIndexServer (all the same as the game place).
 
 	THE LOOK: the same early-2000s survival horror title screen as the game: dark, grainy,
 	scanlined, low red haze, the title on the left with a red double image, numbered entries.
 	- PLAY      opens the lobbies: create one (optional name), join one, start it (host) or leave.
 	            When the host starts, everyone in the lobby is teleported into the game.
 	- PERKS     opens the perks screen (PerkMenuClient). The P key does too.
+	- ENTITY INDEX  the creature archive (EntityIndexUI): every creature you've met in the game.
 	- SETTINGS  warning overlay, film grain, music volume. These follow the player into the game.
 	- CREDITS
 	PC, mobile and controller (stick / d-pad moves between entries, B or Backspace goes back).
@@ -17,7 +20,7 @@
 ]]
 
 --// CONFIG ------------------------------------------------------
-local GAME_TITLE = "SPINETINGLER"
+local GAME_TITLE = "UNDER BELOW"
 local TAGLINE = "You're being watched."
 local LOCATION_TAG = "CATACOMBES DE PARIS  /  SURFACE" -- the small red line above the title
 local FOOTER = "A GAME BY RUFUS" -- bottom right
@@ -42,6 +45,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
 
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
+local EntityIndexUI = require(ReplicatedStorage:WaitForChild("EntityIndexUI"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 local make, tween = HorrorUI.make, HorrorUI.tween
 
@@ -206,7 +210,7 @@ local column = make("Frame", {
 	Name = "Column",
 	AnchorPoint = Vector2.new(0, 0.5),
 	Position = UDim2.new(0.07, 0, 0.5, 0),
-	Size = UDim2.fromOffset(640, 660),
+	Size = UDim2.fromOffset(640, 726),
 	BackgroundTransparency = 1,
 	ZIndex = 10,
 }, menu)
@@ -350,14 +354,15 @@ end
 
 local buttonsBox = make("Frame", {
 	Position = UDim2.fromOffset(0, 250),
-	Size = UDim2.fromOffset(420, 280),
+	Size = UDim2.fromOffset(420, 346),
 	BackgroundTransparency = 1,
 }, column)
 local playBtn, playEntry = makeEntry(buttonsBox, "PLAY", 1, 0)
 local perksBtn, perksEntry = makeEntry(buttonsBox, "PERKS", 2, 66)
-local settingsBtn, settingsEntry = makeEntry(buttonsBox, "SETTINGS", 3, 132)
-local creditsBtn, creditsEntry = makeEntry(buttonsBox, "CREDITS", 4, 198)
-local menuEntries = { playEntry, perksEntry, settingsEntry, creditsEntry }
+local indexBtn, indexEntry = makeEntry(buttonsBox, "ENTITY INDEX", 3, 132)
+local settingsBtn, settingsEntry = makeEntry(buttonsBox, "SETTINGS", 4, 198)
+local creditsBtn, creditsEntry = makeEntry(buttonsBox, "CREDITS", 5, 264)
+local menuEntries = { playEntry, perksEntry, indexEntry, settingsEntry, creditsEntry }
 for _, e in ipairs(menuEntries) do
 	e.btn.Visible = false
 end
@@ -379,7 +384,7 @@ drawPoints()
 
 -- what lobby you're in, under the entries
 local lobbyHint = HorrorUI.label(column, "", F.tech, 14, C.muted, {
-	Position = UDim2.fromOffset(4, 540),
+	Position = UDim2.fromOffset(4, 606),
 	Size = UDim2.fromOffset(600, 18),
 })
 
@@ -576,7 +581,7 @@ local leaveButton = smallButton(mine, "LEAVE", {
 }, "plain")
 
 -- ---------------------------------------------- credits
-local creditsFrame, creditsPanel, creditsBack = makePanel("Credits", "CREDITS", "// FILE 04  -  PERSONNEL", 600, 540)
+local creditsFrame, creditsPanel, creditsBack = makePanel("Credits", "CREDITS", "// FILE 05  -  PERSONNEL", 600, 540)
 for i, entry in ipairs(CREDITS) do
 	local y = 118 + (i - 1) * 58
 	HorrorUI.label(creditsPanel, string.upper(entry.role), F.tech, 12, C.muted, { Position = UDim2.fromOffset(34, y), Size = UDim2.fromOffset(500, 16), ZIndex = 21 })
@@ -584,7 +589,7 @@ for i, entry in ipairs(CREDITS) do
 end
 
 -- ---------------------------------------------- settings (they follow the player into the game)
-local settingsFrame, settingsPanel, settingsBack = makePanel("Settings", "SETTINGS", "// FILE 03  -  CONFIGURATION", 600, 470)
+local settingsFrame, settingsPanel, settingsBack = makePanel("Settings", "SETTINGS", "// FILE 04  -  CONFIGURATION", 600, 470)
 local SETTINGS = {
 	{
 		key = "Overlay",
@@ -742,7 +747,11 @@ end)
 local myLobby = nil -- the lobby we're in (from the server), or nil
 local openFrame = nil -- the panel showing, or nil for the title
 local perksOpen = false
+local indexOpen = false
 local descending = false
+
+-- the Entity Index (the creature archive): its own screen, over the title
+local entityIndex = EntityIndexUI.new({ displayOrder = 110 })
 
 local function selectFirst(btn)
 	if UserInputService.GamepadEnabled and btn then
@@ -751,7 +760,7 @@ local function selectFirst(btn)
 end
 
 local function refreshMenu()
-	menu.Visible = openFrame == nil and not perksOpen and not descending
+	menu.Visible = openFrame == nil and not perksOpen and not indexOpen and not descending
 end
 
 local function perkGui()
@@ -776,6 +785,7 @@ local function showPanel(frame, firstButton)
 	end
 	if frame then
 		setPerks(false)
+		entityIndex:close()
 	end
 	openFrame = frame
 	if frame then
@@ -945,6 +955,25 @@ perksBtn.Activated:Connect(function()
 	end
 	setPerks(true)
 end)
+indexBtn.Activated:Connect(function()
+	for _, e in ipairs(entries) do
+		e.reset()
+	end
+	if openFrame then
+		openFrame.Visible = false
+		openFrame = nil
+	end
+	setPerks(false)
+	screenGlitch()
+	entityIndex:open()
+end)
+entityIndex.OpenChanged.Event:Connect(function(open)
+	indexOpen = open
+	refreshMenu()
+	if not open then
+		selectFirst(indexBtn)
+	end
+end)
 settingsBtn.Activated:Connect(function()
 	showPanel(settingsFrame, settingButtons[1])
 end)
@@ -968,6 +997,9 @@ task.spawn(function()
 			openFrame.Visible = false
 			openFrame = nil
 		end
+		if perksOpen then
+			entityIndex:close()
+		end
 		refreshMenu()
 		if was and not perksOpen then
 			selectFirst(perksBtn)
@@ -979,8 +1011,8 @@ end)
 
 -- keys: M opens the lobbies; B / Backspace goes back (not while typing; not Escape: Roblox's menu)
 UserInputService.InputBegan:Connect(function(input, processed)
-	if processed or UserInputService:GetFocusedTextBox() or descending then
-		return
+	if processed or UserInputService:GetFocusedTextBox() or descending or entityIndex:isOpen() then
+		return -- (the Entity Index handles its own B / Backspace)
 	end
 	if input.KeyCode == Enum.KeyCode.ButtonB or input.KeyCode == Enum.KeyCode.Backspace then
 		if openFrame then
@@ -1010,6 +1042,7 @@ local function showDescent(on)
 			openFrame = nil
 		end
 		setPerks(false)
+		entityIndex:close()
 		descent.Visible = true
 		descentLine.Text = "> OPENING THE WAY DOWN"
 		tween(descent, 0.6, { GroupTransparency = 0 })
@@ -1060,7 +1093,7 @@ task.spawn(function()
 		HorrorUI.glitch(e.label, 0.12)
 		task.wait(0.12)
 	end
-	if not openFrame and not perksOpen then
+	if not openFrame and not perksOpen and not indexOpen then
 		selectFirst(playBtn)
 	end
 end)
