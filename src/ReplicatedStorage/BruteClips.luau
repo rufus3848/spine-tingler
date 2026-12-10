@@ -33,6 +33,13 @@ local STOP_MOTION = true -- standing / staring it snaps between held poses
 local STARE_JAW_GROWTH = 0.12 -- radians per second its jaw keeps stretching while it stares (max 0.45)
 --// END CONFIG --------------------------------------------------
 
+-- Where the clips expect its root part: its centre 6.367 studs above the soles standing, 3 lower
+-- crawling (fixed by the Blender skeleton). BruteAI keeps the old brute's taller root (the rig's
+-- RootToSole / CrawlHipHeight) so it moves, collides and crawls exactly as before; the body is
+-- shifted down by the difference so the feet still meet the floor.
+local CLIP_ROOT_HEIGHT = 6.367
+local CLIP_CRAWL_DROP = 3.0
+
 local rng = Random.new()
 local NJ = #Data.joints
 local ROOT_AT = NJ * 3 + 1 -- index of the Root offset in a frame
@@ -176,7 +183,7 @@ function BruteClips.bind(m)
 		runW = 0,
 		lastPos = nil,
 		crawlW = 0,
-		-- how far its body sits above the floor standing, and how much lower crawling (from the rig)
+		-- how high BruteAI holds its root part standing, and how much lower crawling (from the rig)
 		standH = m.model:GetAttribute("RootToSole") or 6.4,
 		crawlDrop = (m.model:GetAttribute("RootToSole") or 6.4) - (m.model:GetAttribute("CrawlHipHeight") or 1.5) - m.root.Size.Y / 2,
 		rayParams = rayParams(m.model),
@@ -228,6 +235,7 @@ function BruteClips.update(m, dt, state)
 	end
 	c.crawlW = damp(c.crawlW, crawlTo, 20, dt)
 	local crawlW = c.crawlW
+	local rootShift = (CLIP_ROOT_HEIGHT - CLIP_CRAWL_DROP * crawlW) - (c.standH - c.crawlDrop * crawlW)
 	local moveK = math.clamp(c.moveSpeed / MOVE_FULL, 0, 1) * (1 - crawlW)
 	c.despawnAmt = damp(c.despawnAmt, state == "Despawn" and 1 or 0, 4, dt)
 
@@ -306,7 +314,9 @@ function BruteClips.update(m, dt, state)
 	for i, joint in ipairs(c.joints) do
 		if joint and joint.Parent then
 			local cf = pose.cf[i]
-			if i == 3 then -- Neck
+			if i == 1 then -- Root: down to where the clips expect it
+				cf = CFrame.new(0, rootShift, 0) * cf
+			elseif i == 3 then -- Neck
 				cf = CFrame.Angles(c.pitch, c.yaw, 0) * CFrame.identity:Lerp(c.snapCF, c.snap) * cf
 			end
 			joint.Transform = cf

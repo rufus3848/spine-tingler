@@ -49,9 +49,12 @@ duplicate instead of deleting it). Delete the old one in Studio by hand if you r
   attribute to it and skips its old procedural poses (made for the old skeleton). Walk/run/crawl
   cycles advance by the distance the body moves on screen; the crawl blend follows the body's real
   height above the floor. Eyes are in the mesh (`HasEyes` false) + a SurfaceAppearance emissive mask
-  on BruteSkull and the `EyeLight` under its `EyeGlow` attachment. RootToSole (6.367) is the root
-  part's centre height above the soles. Its Humanoid has `AutomaticScalingEnabled` false: on, it
-  rebuilt the root part at 0.02 studs when the brute spawned.
+  on BruteSkull and the `EyeLight` under its `EyeGlow` attachment. Its `RootToSole` (9.708),
+  `CrawlHipHeight` (2.86) and Humanoid jump/walk values are copied from BruteRigOld, so BruteAI
+  moves, collides, crawls and attacks exactly as the old brute did; the clips expect the root 6.367
+  above the soles, so BruteClips shifts the body down by the difference (CLIP_ROOT_HEIGHT /
+  CLIP_CRAWL_DROP). Its Humanoid has `AutomaticScalingEnabled` false: on, it rebuilt the root part
+  at 0.02 studs when the brute spawned.
   Re-importing: insert the asset, ANCHOR every part before `ScaleTo` (unanchored, the joints keep
   the old spacing and the rig falls apart), then unlink the package.
 - `ServerStorage.BruteRigOld` (the previous burnt-flesh brute),
