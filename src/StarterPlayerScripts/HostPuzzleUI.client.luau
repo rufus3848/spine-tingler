@@ -30,6 +30,7 @@ local make, label, tween = HorrorUI.make, HorrorUI.label, HorrorUI.tween
 local TOGGLE_KEY = Enum.KeyCode.G
 local TOGGLE_PAD = Enum.KeyCode.ButtonY
 local HOLD_TIME = 1.0 -- seconds to hold LOCK IN
+local OPEN_DELAY = 1.5 -- seconds after it finishes its bow (and starts asking) before the puzzle screen slides up
 local PANEL_SIZE = Vector2.new(860, 600)
 -- the chess pieces are uploaded images (Roblox's fonts have no chess symbols), two layers each:
 -- the body and its outline. Yours (white) are pale with a dark outline, its are black with a red one.
@@ -751,16 +752,29 @@ end)
 
 --// FROM THE SERVER -------------------------------------------------------
 local lastPhase, lastVictim
+local opened = false -- the screen has come up (or been called up) for this game
 local function onState(snap)
 	local newGame = not state or state.id ~= snap.id
 	local prevPhase = state and state.phase
 	state = snap
 	if newGame then
 		myPick = nil
-		open = true
+		open = false -- (not straight away: it bows and introduces itself first)
+		opened = false
 		lastPhase, lastVictim = nil, nil
-		scaler.Position = UDim2.fromScale(0.5, 0.6)
-		tween(scaler, 0.45, { Position = UDim2.fromScale(0.5, 0.53) }, Enum.EasingStyle.Quint)
+	end
+	-- the screen slides up a moment after it has finished its bow and started asking
+	if not opened and snap.phase ~= "Intro" and snap.phase ~= "Waiting" then
+		opened = true
+		local id = snap.id
+		task.delay(OPEN_DELAY, function()
+			if state and state.id == id and not open then
+				open = true
+				scaler.Position = UDim2.fromScale(0.5, 0.6)
+				tween(scaler, 0.45, { Position = UDim2.fromScale(0.5, 0.53) }, Enum.EasingStyle.Quint)
+				refresh()
+			end
+		end)
 	end
 	-- (my pick follows what the server has for me)
 	local mine = snap.selections and snap.selections[myId()]

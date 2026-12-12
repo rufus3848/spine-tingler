@@ -35,7 +35,10 @@ local function serverNow()
 end
 
 --// SPEECH ----------------------------------------------------------------
-local bubbles = setmetatable({}, { __mode = "k" })
+-- (plain tables, NOT weak ones: Roblox can drop an Instance key from a weak table while the Host
+-- is still there, which made a fresh speech bubble pile up on top of the old one and replayed the
+-- flicker-in every few seconds. Entries are removed when the Host goes away, below.)
+local bubbles = {}
 local function bubbleFor(model)
 	local b = bubbles[model]
 	if b and b.gui.Parent then
@@ -100,6 +103,9 @@ local function updateSpeech(model)
 	b.gui.StudsOffsetWorldSpace = Vector3.new(0, 4.6 + 0.04 * math.sin(age * 30), 0)
 end
 
+--// POSING EVERY HOST -----------------------------------------------------
+local hiddenState = {} -- [model] = { hidden, since, shown }
+
 -- when a Host goes away (it left, or its room was cleared), its speech goes with it
 CollectionService:GetInstanceRemovedSignal("TheHost"):Connect(function(model)
 	local b = bubbles[model]
@@ -107,10 +113,8 @@ CollectionService:GetInstanceRemovedSignal("TheHost"):Connect(function(model)
 		b.gui:Destroy()
 		bubbles[model] = nil
 	end
+	hiddenState[model] = nil
 end)
-
---// POSING EVERY HOST -----------------------------------------------------
-local hiddenState = setmetatable({}, { __mode = "k" }) -- [model] = { hidden, since }
 
 local function updateHidden(model)
 	local want = model:GetAttribute("Hidden") == true

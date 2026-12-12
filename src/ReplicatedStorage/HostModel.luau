@@ -284,9 +284,16 @@ function HostModel.build()
 end
 
 --// POSING ----------------------------------------------------------------
-local rigs = setmetatable({}, { __mode = "k" })
+local rigs = {} -- [model] = its posable parts (a plain table: a weak one can lose a live model)
 local function rigOf(model)
 	local r = rigs[model]
+	if not r then
+		model.AncestryChanged:Connect(function()
+			if not model:IsDescendantOf(game) then
+				rigs[model] = nil
+			end
+		end)
+	end
 	local count = #model:GetChildren()
 	if r and r.count == count and #r.parts > 0 and r.parts[1].part.Parent == model then
 		return r
