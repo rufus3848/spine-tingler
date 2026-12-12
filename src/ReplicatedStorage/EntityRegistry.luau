@@ -214,15 +214,16 @@ EntityRegistry.ENTRIES = {
 		radius = 40,
 		model = "Sakasama",
 		view = { yaw = 160, pitch = -10, zoom = 1.05 },
-		description = "Something that was a woman once, pale as a peeled root and far too long. Its arms reach the "
-			.. "floor when it stands. It mostly doesn't stand. Its mouth runs most of the way across its face, and its "
-			.. "black hair always hangs straight down, even when it is on the ceiling.",
-		behaviour = "It crawls through the old house on the floors, the walls and the ceilings. Sometimes it just "
-			.. "watches from the end of a corridor; look straight at it and it scuttles away. If it sees you, it comes "
-			.. "fast, and dropping off the ceiling onto you is its favourite trick. Break its line of sight and it "
-			.. "loses you.\n\nHide in the wardrobes and cupboards. It can't see you in there and doesn't know which "
-			.. "one you chose, but it does open some of them. If it opens yours, it eats you.\n\nFind the five papers "
-			.. "to break the seal on the door out.",
+		description = "A tall, thin woman in a dirty white burial kimono, barefoot, with black hair hanging to her "
+			.. "waist and down over her face. Her hands are grey and the fingers are too long. You will not see her face "
+			.. "unless she is close enough to touch you, and by then the mouth is open.",
+		behaviour = "She walks the old house slowly, upright, room to room, and stops to listen. She opens wardrobes "
+			.. "and cupboards: the ones in the room she has stopped in, the ones she passes, and every one near where "
+			.. "she last saw you. She can't see you in there and doesn't know which one you chose, but if she opens "
+			.. "yours, she eats you.\n\nWhen she wants to frighten you she drops to all fours: across the ceiling, down "
+			.. "the walls, or suddenly scuttling at you in the middle of a chase. Dropping off the ceiling onto you is "
+			.. "her favourite trick. Break her line of sight and she loses you.\n\nFind the five papers to break the "
+			.. "seal on the door out.",
 		lore = "Sakasama: \"upside down\". The family kept the doors taped shut from the outside.",
 	},
 }

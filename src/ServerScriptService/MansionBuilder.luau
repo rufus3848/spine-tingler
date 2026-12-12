@@ -39,12 +39,12 @@ MansionBuilder.CEILING = 14 -- ceiling height
 MansionBuilder.PAPERS = 5 -- how many papers are laid out (MansionAI needs this many)
 local DOOR_W, DOOR_H = 6.5, 9.5 -- an inner doorway
 local EXIT_W, EXIT_H = 12, 12 -- the sealed way out (room 202's doorway is 12 wide)
-local LIT_LAMP_CHANCE = 0.55 -- chance each lantern still burns (the rest are dark)
+local LIT_LAMP_CHANCE = 0.45 -- chance each lantern still burns (the rest are dark)
 local LAMP_COLOR = Color3.fromRGB(255, 146, 72) -- warm, dim paper-lantern light
 local LAMP_BRIGHTNESS = 0.85
 local LAMP_RANGE = 17
 local MOON_COLOR = Color3.fromRGB(128, 150, 205) -- cold moonlight through the windows
-local DECAY = 1 -- how much grime, damage and clutter (0 = clean, 1 = normal, 2 = a wreck)
+local DECAY = 1.8 -- how much grime, damage and clutter (0 = clean, 1 = tidy-ish, 2 = a wreck)
 --// END CONFIG --------------------------------------------------
 
 local S = MansionBuilder.SIZE / 2 -- 108
@@ -320,12 +320,18 @@ local function moonWindow(cf, w, h)
 	for _, dy in ipairs({ -h / 2, h / 2 }) do
 		deco(p, "WindowSill", Vector3.new(w + 0.8, 0.4, 0.5), cf * CFrame.new(0, dy, -0.2), WOOD_DARK, Enum.Material.Wood)
 	end
+	-- boarded up long ago: planks nailed across, the light only gets in through the cracks
+	for k = 1, 4 do
+		if chance(0.85) then
+			deco(p, "WindowBoard", Vector3.new(w + R(0.6, 1.6), R(0.6, 0.9), 0.25), cf * CFrame.new(R(-0.3, 0.3), -h / 2 + (k - 0.5) * h / 4, -0.42) * CFrame.Angles(0, 0, R(-0.18, 0.18)), WOOD_OLD:Lerp(GRIME, R(0.3, 0.6)), Enum.Material.WoodPlanks, true)
+		end
+	end
 	local glow = deco(p, "Moonlight", Vector3.new(w, h, 0.1), cf * CFrame.new(0, 0, -0.3), MOON_COLOR, Enum.Material.SmoothPlastic)
 	glow.Transparency = 1
 	local s = Instance.new("SpotLight")
 	s.Face = Enum.NormalId.Front -- (the part's front faces into the house)
 	s.Color = MOON_COLOR
-	s.Brightness = 1.6
+	s.Brightness = 0.9
 	s.Range = 30
 	s.Angle = 70
 	s.Shadows = true
@@ -342,7 +348,7 @@ local function moonWindow(cf, w, h)
 	beam.Width0 = w
 	beam.Width1 = w * 1.6
 	beam.Color = ColorSequence.new(MOON_COLOR)
-	beam.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.86), NumberSequenceKeypoint.new(1, 1) })
+	beam.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.92), NumberSequenceKeypoint.new(1, 1) })
 	beam.LightEmission = 0.4
 	beam.FaceCamera = true
 	beam.Segments = 2
@@ -476,7 +482,7 @@ local ROOMS = {
 		doors = { { "N", 0, 9 }, { "W", 62 }, { "E", 62 } } },
 	{ id = "Ritual", name = "Ritual Hall", x1 = -31, x2 = 31, z1 = -IN, z2 = -41, floor = "wood", style = "plaster",
 		doors = { { "S", 0, 9 }, { "W", -62 }, { "E", -62 } } },
-	{ id = "Courtyard", name = "Courtyard", x1 = -31, x2 = 31, z1 = -31, z2 = 31, floor = "garden", style = "shoji", open = true,
+	{ id = "Courtyard", name = "Ancestral Hall", x1 = -31, x2 = 31, z1 = -31, z2 = 31, floor = "ruin", style = "shoji",
 		doors = { { "N", 0, 8 }, { "S", 0, 8 }, { "W", 0, 8 }, { "E", 0, 8 } } },
 	{ id = "Tea", name = "Tea Room", x1 = -IN, x2 = -41, z1 = -31, z2 = 0, floor = "tatami", style = "shoji",
 		doors = { { "E", -15 }, { "N", -88 }, { "S", -75 } } },
@@ -1061,83 +1067,73 @@ CONTENTS.Ritual = function(r)
 end
 
 CONTENTS.Courtyard = function(r)
+	-- the Ancestral Hall: the heart of the house, roofed in, where the family gathered and something
+	-- went very wrong. A sunken hearth, rows of overturned cushions, a smashed altar, the ceiling sagging.
 	local cx, cz = C(r)
-	-- an engawa (veranda) running round inside the walls, a dead tree, stone lanterns and an old well
-	for _, s in ipairs({ { 0, r.z1 + 3.5, 60, 5 }, { 0, r.z2 - 3.5, 60, 5 }, { r.x1 + 3.5, 0, 5, 50 }, { r.x2 - 3.5, 0, 5, 50 } }) do
-		deco(P, "Engawa", Vector3.new(s[3], 0.5, s[4]), L(s[1], 0.25, s[2]), WOOD_OLD:Lerp(GRIME, 0.3), Enum.Material.WoodPlanks)
+	-- the irori (sunken hearth) in the middle: a sooty frame, ash, a kettle on its hook
+	local h = L(0, 0, 0)
+	for _, e in ipairs({ { 0, -2.6, 6, 0.8 }, { 0, 2.6, 6, 0.8 }, { -2.6, 0, 0.8, 4.4 }, { 2.6, 0, 0.8, 4.4 } }) do
+		solid(P, "HearthFrame", Vector3.new(e[3], 0.6, e[4]), h * CFrame.new(e[1], 0.3, e[2]), WOOD_DARK:Lerp(GRIME, 0.5), Enum.Material.Wood)
 	end
-	-- the tree: a twisted trunk and bare branches
-	local trunkBase = L(-9, 0, -8)
-	local seg = trunkBase * CFrame.new(0, 2, 0)
-	for i = 1, 6 do
-		local len = 3.2
-		deco(P, "Trunk", Vector3.new(1.6 - i * 0.18, len, 1.6 - i * 0.18), seg, Color3.fromRGB(38, 32, 28), Enum.Material.Wood, true)
-		seg = seg * CFrame.new(0, len / 2, 0) * CFrame.Angles(R(-0.3, 0.3), R(-0.5, 0.5), R(-0.3, 0.3)) * CFrame.new(0, len / 2, 0)
-		if i >= 3 then
-			for _ = 1, 2 do
-				local b = seg * CFrame.Angles(R(-1.3, 1.3), R(0, 6.28), R(0.6, 1.3)) * CFrame.new(0, 2.5, 0)
-				deco(P, "Branch", Vector3.new(0.35, 5, 0.35), b, Color3.fromRGB(34, 28, 24), Enum.Material.Wood, true)
-			end
+	deco(P, "Ash", Vector3.new(4.4, 0.08, 4.4), h * CFrame.new(0, 0.1, 0), Color3.fromRGB(40, 38, 36), Enum.Material.Sand)
+	deco(P, "HearthHook", Vector3.new(0.18, CH - 4, 0.18), h * CFrame.new(0, (CH + 4) / 2, 0), Color3.fromRGB(30, 26, 22), Enum.Material.Metal)
+	ball(P, "Kettle", Vector3.new(1.8, 1.3, 1.8), h * CFrame.new(0.3, 3.2, 0) * CFrame.Angles(0, 0, 0.25), Color3.fromRGB(26, 24, 22), Enum.Material.Metal)
+	stain(P, Vector3.new(9, 0.05, 9), h * CFrame.new(0, 0.12, 0), Color3.fromRGB(6, 5, 4), 0.35)
+	-- the family's places round it: cushions kicked over, cups spilled, low tables on their sides
+	for i = 0, 9 do
+		local a = i / 10 * math.pi * 2
+		local at = h * CFrame.Angles(0, a, 0) * CFrame.new(0, 0, -R(7, 9))
+		if chance(0.75) then
+			cushion(P, at * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), chance(0.35) and 1.4 or 0), Color3.fromRGB(96, 34, 30):Lerp(GRIME, R(0.3, 0.7)))
+		end
+		if chance(0.4) then
+			cup(P, at * CFrame.new(R(-1, 1), 0, R(-1, 1)), true)
 		end
 	end
-	solid(P, "TreeTrunk", Vector3.new(2, 10, 2), trunkBase * CFrame.new(0, 5, 0), Color3.fromRGB(38, 32, 28), Enum.Material.Wood).Transparency = 1
-	toro(P, L(10, 0, -16), true)
-	toro(P, L(-16, 0, 14), chance(0.5))
-	-- the well, with its lid pushed aside
-	local well = L(12, 0, 10)
-	for i = 0, 7 do
-		local a = i / 8 * math.pi * 2
-		solid(P, "WellStone", Vector3.new(2.4, 2.6, 0.9), well * CFrame.Angles(0, a, 0) * CFrame.new(0, 1.3, -2.6), STONE, Enum.Material.Rock)
+	for _ = 1, 2 do
+		lowTable(P, L(R(-14, 14), 0, R(-14, 14)) * CFrame.Angles(0, R(0, 6.28), 0) * CFrame.Angles(0, 0, math.rad(80)) * CFrame.new(0.6, 0, 0), 4, 2.4)
 	end
-	deco(P, "WellDark", Vector3.new(4.6, 0.1, 4.6), well * CFrame.new(0, 0.6, 0), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
-	deco(P, "WellLid", Vector3.new(5, 0.3, 5), well * CFrame.new(3.6, 0.5, 2) * CFrame.Angles(0.2, 0.6, 0.1), WOOD_OLD, Enum.Material.WoodPlanks, true)
-	for _, sx in ipairs({ -1, 1 }) do
-		deco(P, "WellPost", Vector3.new(0.5, 7, 0.5), well * CFrame.new(sx * 3, 3.5, 0), WOOD_DARK, Enum.Material.Wood)
+	-- the family altar against the far wall: smashed, the photographs face down
+	local alt = freeWallFace(r, "N", 10, 0) or wallFace(r, "N", -14, 0)
+	solid(P, "Altar", Vector3.new(8, 3.2, 2.4), alt * CFrame.new(0, 1.6, -1.3), RED_LACQUER:Lerp(GRIME, 0.55), Enum.Material.Wood)
+	deco(P, "AltarTop", Vector3.new(8.6, 0.3, 2.8), alt * CFrame.new(0, 3.35, -1.3) * CFrame.Angles(0, 0, 0.08), WOOD_DARK, Enum.Material.Wood, true)
+	for k = -2, 2 do
+		local fr = deco(P, "PhotoFrame", Vector3.new(1, 1.3, 0.1), alt * CFrame.new(k * 1.5, 3.55, -1.3) * CFrame.Angles(math.rad(chance(0.7) and -84 or -8), 0, 0), Color3.fromRGB(20, 16, 14), Enum.Material.Wood)
+		fr.CastShadow = false
 	end
-	deco(P, "WellBeam", Vector3.new(7, 0.5, 0.5), well * CFrame.new(0, 7, 0), WOOD_DARK, Enum.Material.Wood)
-	deco(P, "WellRope", Vector3.new(0.12, 5, 0.12), well * CFrame.new(0, 4.5, 0), Color3.fromRGB(110, 92, 60), Enum.Material.Fabric)
-	handprints(P, well * CFrame.new(0, 2, -3.1) * CFrame.Angles(0, math.pi, 0), 3)
-	paperSpot(well * CFrame.new(-3.6, 0.12, -2.8) * CFrame.Angles(0, 0.4, 0), r.id, 2)
-	-- a little stone shrine (hokora) with an offering
-	local hk = L(-18, 0, -18)
-	solid(P, "Hokora", Vector3.new(3, 3, 3), hk * CFrame.new(0, 1.5, 0), STONE, Enum.Material.Rock)
-	deco(P, "HokoraRoof", Vector3.new(4, 0.6, 4), hk * CFrame.new(0, 3.3, 0) * CFrame.Angles(0, math.rad(45), 0), Color3.fromRGB(60, 62, 58), Enum.Material.Rock, true)
-	paperSpot(hk * CFrame.new(0, 0.12, -2.4), r.id, 2)
-	-- a few stepping stones and dead grass
-	for i = 1, 10 do
-		deco(P, "SteppingStone", Vector3.new(R(2, 3), 0.3, R(1.6, 2.6)), L(R(-20, 20), 0.15, R(-20, 20)) * CFrame.Angles(0, R(0, 6.28), 0), STONE:Lerp(GRIME, R(0, 0.4)), Enum.Material.Rock)
-		if i <= 8 then
-			for _ = 1, 5 do
-				deco(P, "Grass", Vector3.new(0.08, R(0.8, 2), 0.08), L(R(-26, 26), 0.6, R(-26, 26)) * CFrame.Angles(R(-0.4, 0.4), 0, R(-0.4, 0.4)), Color3.fromRGB(70, 66, 40), Enum.Material.Grass)
-			end
-		end
+	for _ = 1, 3 do
+		doll(P, alt * CFrame.new(R(-3, 3), 0, -R(3, 5)) * CFrame.Angles(R(-1.4, 1.4), R(0, 6.28), 0), R(0.8, 1.1))
 	end
-	-- the sky: open above, a black night with the moon's cold light falling in
-	local sky = part(P, "NightSky", Vector3.new(80, 1, 80), L(0, CH + 30, 0), Color3.fromRGB(4, 5, 9), Enum.Material.SmoothPlastic, false)
-	local moon = part(P, "Moon", Vector3.new(4, 1, 4), L(-30, CH + 29, -40), Color3.fromRGB(180, 190, 210), Enum.Material.Neon, false)
-	moon.Shape = Enum.PartType.Cylinder
-	moon.Size = Vector3.new(0.5, 8, 8)
-	moon.CFrame = L(-30, CH + 28, -38) * CFrame.Angles(0, 0, math.rad(90))
-	local sl = Instance.new("SpotLight")
-	sl.Face = Enum.NormalId.Bottom
-	sl.Color = MOON_COLOR
-	sl.Brightness = 1.4
-	sl.Range = 60
-	sl.Angle = 75
-	sl.Shadows = true
-	sl.Parent = sky
-	-- an invisible lid so nobody can climb out
-	local cap = part(P, "Cap", Vector3.new(r.x2 - r.x1, 1, r.z2 - r.z1), L(cx, CH + 3, cz), Color3.new(), Enum.Material.SmoothPlastic, false)
-	cap.Transparency = 1
-	cap.CanCollide = true
-	-- eaves round the opening
-	for _, e in ipairs({ { 0, r.z1 + 1.5, 64, 4 }, { 0, r.z2 - 1.5, 64, 4 }, { r.x1 + 1.5, 0, 4, 64 }, { r.x2 - 1.5, 0, 4, 64 } }) do
-		deco(P, "Eave", Vector3.new(e[3], 0.5, e[4]), L(e[1], CH + 0.6, e[2]), Color3.fromRGB(34, 32, 30), Enum.Material.Slate, true)
+	candleGroup(P, alt * CFrame.new(0, 3.5, -1.4), 4, chance(0.6))
+	wallOfuda(P, alt * CFrame.new(0, 7.5, 0), 6)
+	-- the ceiling has started to come down over one side: boards hanging, plaster heaped below
+	local sag = L(R(-16, -8), 0, R(8, 16))
+	for _ = 1, 5 do
+		deco(P, "HangingBoard", Vector3.new(R(0.8, 1.4), R(4, 8), 0.25), sag * CFrame.new(R(-5, 5), CH - R(2, 3.5), R(-5, 5)) * CFrame.Angles(R(-0.6, 0.6), R(0, 6.28), R(-0.6, 0.6)), Color3.fromRGB(38, 28, 22), Enum.Material.WoodPlanks, true)
 	end
-	dust(P, L(0, 8, 0), Vector3.new(50, 12, 50))
-	node(0, 0, r.name)
+	for _ = 1, 9 do
+		deco(P, "Rubble", Vector3.new(R(0.8, 2.6), R(0.3, 1), R(0.8, 2.6)), sag * CFrame.new(R(-5, 5), 0.35, R(-5, 5)) * CFrame.Angles(R(-0.4, 0.4), R(0, 6), R(-0.4, 0.4)), PLASTER_DARK:Lerp(GRIME, R(0.2, 0.6)), Enum.Material.Plaster, true)
+	end
+	deco(P, "FallenBeam", Vector3.new(1.2, 1.2, 16), sag * CFrame.new(0, 3.6, 0) * CFrame.Angles(math.rad(24), R(0, 6.28), 0), WOOD_DARK, Enum.Material.Wood, true)
+	-- the struggle: a long smear from the hearth to the far corner, hair, handprints
+	dragMark(P, Vector3.new(2, 0, -3), Vector3.new(R(18, 24), 0, -R(18, 24)))
+	hairClump(P, R(-6, 6), R(-6, 6))
+	handprints(P, wallFace(r, "E", R(-20, 20), 4), 4)
+	ceilingScratches(P, R(-10, 10), R(-10, 10))
+	screen(P, L(R(18, 22), 0, R(12, 20)) * CFrame.Angles(0, R(-0.6, 0.6), math.rad(70)), 4, true)
+	chochin(P, -14, -14, chance(LIT_LAMP_CHANCE))
+	chochin(P, 14, 14, chance(LIT_LAMP_CHANCE))
+	andon(P, L(-22, 0, -22), chance(0.6))
+	paperSpot(h * CFrame.new(0, 0.1, 3.9), r.id, 2)
+	paperSpot(alt * CFrame.new(R(-2, 2), 3.55, -1.6), r.id, 2)
+	hideIn(r, "Closet")
+	hideIn(r, "Cupboard")
+	dust(P, L(0, 7, 0), Vector3.new(50, 12, 50))
+	node(0, 8, r.name)
 	node(-16, 16, r.name)
 	node(16, -16, r.name)
+	node(-16, -16, r.name)
+	node(16, 16, r.name)
 end
 
 CONTENTS.Tea = function(r)
@@ -1437,18 +1433,21 @@ end
 
 CONTENTS.Collapsed = function(r)
 	local cx, cz = C(r)
-	-- the roof has fallen in: beams down across the room, rubble, weeds through the floor, moonlight
+	-- the floor above has fallen through: beams down across the room, rubble, boards hanging off the ceiling
 	for _ = 1, 4 do
 		deco(P, "FallenBeam", Vector3.new(1.4, 1.4, R(14, 22)), L(cx + R(-8, 8), R(2, 5), cz + R(-14, 14)) * CFrame.Angles(R(-0.4, 0.4), R(-0.6, 0.6), R(-0.2, 0.2)), WOOD_DARK, Enum.Material.Wood, true)
 	end
 	for _ = 1, 10 do
 		deco(P, "Rubble", Vector3.new(R(1, 3), R(0.4, 1.4), R(1, 3)), L(cx + R(-12, 12), 0.4, cz + R(-25, 25)) * CFrame.Angles(R(-0.4, 0.4), R(0, 6), R(-0.4, 0.4)), PLASTER_DARK:Lerp(GRIME, R(0, 0.5)), Enum.Material.Plaster, true)
 	end
-	for _ = 1, 30 do
-		deco(P, "Weed", Vector3.new(0.1, R(1, 3), 0.1), L(cx + R(-13, 13), 0.8, cz + R(-27, 27)) * CFrame.Angles(R(-0.4, 0.4), 0, R(-0.4, 0.4)), Color3.fromRGB(52, 66, 36), Enum.Material.Grass)
+	for _ = 1, 10 do
+		deco(P, "HangingBoard", Vector3.new(R(0.8, 1.4), R(4, 9), 0.25), L(cx + R(-12, 12), CH - R(2, 4), cz + R(-25, 25)) * CFrame.Angles(R(-0.7, 0.7), R(0, 6.28), R(-0.7, 0.7)), Color3.fromRGB(38, 28, 22), Enum.Material.WoodPlanks, true)
 	end
 	for _ = 1, 6 do
-		deco(P, "Vine", Vector3.new(0.15, R(5, 11), 0.15), L(chance(0.5) and r.x2 - 1.2 or r.x1 + 1.2, R(6, 10), cz + R(-25, 25)) * CFrame.Angles(R(-0.2, 0.2), 0, R(-0.2, 0.2)), Color3.fromRGB(40, 54, 30), Enum.Material.Grass)
+		stain(P, Vector3.new(R(4, 8), R(4, 7), 0.05), wallFace(r, chance(0.5) and "E" or "W", cz + R(-24, 24), R(3, 10)), Color3.fromRGB(20, 26, 14), R(0.3, 0.55)) -- (black mould where the rain got in)
+	end
+	for _ = 1, 5 do
+		floorStain(P, cx + R(-10, 10), cz + R(-22, 22), R(3, 6), R(3, 6), Color3.fromRGB(10, 12, 10), R(0.2, 0.4)) -- (old puddles)
 	end
 	-- a staircase that went up to the floor that isn't there any more
 	local st = L(cx + 4, 0, r.z2 - 10)
@@ -1461,6 +1460,59 @@ CONTENTS.Collapsed = function(r)
 	dust(P, L(cx, 8, cz), Vector3.new(26, 12, 50))
 	node(cx - 4, cz - 12, r.name)
 	node(cx - 4, cz + 12, r.name)
+end
+
+--// DECAY (every room) ----------------------------------------------
+-- years of nobody: mould and water down the walls, the ceiling coming apart, plaster and junk on the
+-- floor, smashed pottery, paper everywhere, holes in the boards. All decoration (nothing to snag on).
+local function ruinRoom(r)
+	local cx, cz = C(r)
+	local w, d = r.x2 - r.x1, r.z2 - r.z1
+	local area = w * d
+	local n = function(per)
+		return math.floor(area / per * DECAY + R(0, 1))
+	end
+	-- mould and water streaks running down the walls (rooms only: corridors borrow the rooms' walls)
+	for _ = 1, r.corridor and 0 or n(400) do
+		local side = pick({ "N", "S", "W", "E" })
+		local along = (side == "N" or side == "S") and R(r.x1 + 3, r.x2 - 3) or R(r.z1 + 3, r.z2 - 3)
+		local cf = wallFace(r, side, along, R(5, 10))
+		stain(P, Vector3.new(R(2, 6), R(5, 11), 0.05), cf * CFrame.new(0, 0, -0.06), chance(0.5) and Color3.fromRGB(18, 22, 12) or Color3.fromRGB(28, 20, 12), R(0.25, 0.5))
+	end
+	-- boards hanging down from the ceiling
+	for _ = 1, n(900) do
+		deco(P, "HangingBoard", Vector3.new(R(0.8, 1.3), R(3, 6), 0.2), L(R(r.x1 + 3, r.x2 - 3), CH - R(1.5, 2.8), R(r.z1 + 3, r.z2 - 3)) * CFrame.Angles(R(-0.5, 0.5), R(0, 6.28), R(-0.5, 0.5)), Color3.fromRGB(38, 28, 22), Enum.Material.WoodPlanks, true)
+	end
+	-- plaster fallen off the walls, heaped along their feet
+	for _ = 1, r.corridor and 0 or n(250) do
+		local side = pick({ "N", "S", "W", "E" })
+		local along = (side == "N" or side == "S") and R(r.x1 + 2, r.x2 - 2) or R(r.z1 + 2, r.z2 - 2)
+		local cf = wallFace(r, side, along, 0) * CFrame.new(R(-1, 1), 0.25, -R(0.6, 2))
+		deco(P, "Plaster", Vector3.new(R(0.5, 1.8), R(0.15, 0.5), R(0.5, 1.4)), cf * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-0.3, 0.3)), PLASTER:Lerp(GRIME, R(0.2, 0.6)), Enum.Material.Plaster)
+	end
+	-- smashed pottery, scattered papers, rags
+	for _ = 1, n(350) do
+		deco(P, "Shard", Vector3.new(R(0.3, 0.8), 0.08, R(0.3, 0.6)), L(R(r.x1 + 2, r.x2 - 2), 0.1, R(r.z1 + 2, r.z2 - 2)) * CFrame.Angles(R(-0.2, 0.2), R(0, 6.28), 0), pick({ Color3.fromRGB(170, 160, 140), Color3.fromRGB(60, 70, 90), Color3.fromRGB(110, 60, 40) }), Enum.Material.Glass)
+	end
+	for _ = 1, n(300) do
+		local sheet = deco(P, "Scrap", Vector3.new(R(0.6, 1.2), 0.03, R(0.8, 1.5)), L(R(r.x1 + 2, r.x2 - 2), 0.1, R(r.z1 + 2, r.z2 - 2)) * CFrame.Angles(R(-0.15, 0.15), R(0, 6.28), R(-0.15, 0.15)), PAPER_DIRTY:Lerp(GRIME, R(0.1, 0.6)), Enum.Material.Fabric)
+		sheet.CastShadow = false
+	end
+	for _ = 1, n(900) do
+		deco(P, "Rag", Vector3.new(R(1, 2.2), 0.06, R(0.8, 1.6)), L(R(r.x1 + 2, r.x2 - 2), 0.12, R(r.z1 + 2, r.z2 - 2)) * CFrame.Angles(R(-0.2, 0.2), R(0, 6.28), 0), CLOTH:Lerp(GRIME, R(0.4, 0.8)), Enum.Material.Fabric)
+	end
+	-- rotten patches in the floor
+	for _ = 1, n(1200) do
+		brokenBoards(P, R(r.x1 + 4, r.x2 - 4), R(r.z1 + 4, r.z2 - 4))
+	end
+	-- more cobwebs, strung between the ceiling beams too
+	for _ = 1, n(600) do
+		cobweb(P, L(R(r.x1 + 2, r.x2 - 2), CH - 0.9, R(r.z1 + 2, r.z2 - 2)))
+	end
+	-- now and then, old blood
+	if chance(0.35 * DECAY) then
+		floorStain(P, cx + R(-w / 4, w / 4), cz + R(-d / 4, d / 4), R(2, 4), R(2, 4), BLOOD, R(0.2, 0.4))
+	end
 end
 
 --// BUILD ------------------------------------------------------------
@@ -1487,41 +1539,21 @@ function MansionBuilder.build(m, center, facing, entryW, random)
 	-- the floor (walked on), and the ceiling in tiles, left open over the courtyard and the collapse
 	local floor = part(m, "Floor", Vector3.new(2 * S, 2, 2 * S), L(0, -1, 0), WOOD:Lerp(WOOD_DARK, 0.5), Enum.Material.WoodPlanks, true)
 	floor.CastShadow = false
-	-- (big slabs round the open courtyard and the hole over the collapsed wing: x 82..104, z 58..86)
-	local function ceiling(ax, bx, az, bz)
-		structure("Ceiling", Vector3.new(bx - ax, 1.5, bz - az), L((ax + bx) / 2, CH + 0.75, (az + bz) / 2), Color3.fromRGB(38, 28, 22), Enum.Material.WoodPlanks)
-	end
-	ceiling(-S, S, -S, -31) -- far side
-	ceiling(-S, -31, -31, 31) -- either side of the courtyard
-	ceiling(31, S, -31, 31)
-	ceiling(-S, S, 31, 58) -- near side, round the hole
-	ceiling(-S, S, 86, S)
-	ceiling(-S, 82, 58, 86)
-	ceiling(104, S, 58, 86)
-	-- the ceiling's beams (crossing every 12 studs, not over the open courtyard)
+	-- the ceiling: one whole slab (nothing in the house is open to the sky), sagging and patched
+	structure("Ceiling", Vector3.new(2 * S, 1.5, 2 * S), L(0, CH + 0.75, 0), Color3.fromRGB(34, 25, 20), Enum.Material.WoodPlanks)
+	-- the ceiling's beams, crossing every 12 studs; a few have cracked and dropped at one end
 	for k = -S + 12, S - 12, 12 do
-		if math.abs(k) < 31 then
-			deco(P, "Beam", Vector3.new(IN - 31, 0.7, 0.6), L(-(IN + 31) / 2, CH - 0.35, k), WOOD_DARK, Enum.Material.Wood)
-			deco(P, "Beam", Vector3.new(IN - 31, 0.7, 0.6), L((IN + 31) / 2, CH - 0.35, k), WOOD_DARK, Enum.Material.Wood)
+		if chance(0.15 * DECAY) then
+			deco(P, "Beam", Vector3.new(2 * S - 4, 0.7, 0.6), L(0, CH - 0.35, k), WOOD_DARK, Enum.Material.Wood)
+			local x = R(-80, 80)
+			deco(P, "CrackedBeam", Vector3.new(14, 0.7, 0.6), L(x, CH - 2.2, k) * CFrame.Angles(0, 0, math.rad(R(12, 18)) * (chance(0.5) and 1 or -1)), WOOD_DARK:Lerp(GRIME, 0.3), Enum.Material.Wood, true)
 		else
 			deco(P, "Beam", Vector3.new(2 * S - 4, 0.7, 0.6), L(0, CH - 0.35, k), WOOD_DARK, Enum.Material.Wood)
 		end
 	end
-	local cap = part(P, "HoleCap", Vector3.new(26, 1, 32), L(93, CH + 3, 72), Color3.new(), Enum.Material.SmoothPlastic, false)
-	cap.Transparency = 1
-	cap.CanCollide = true
-	local holeSky = part(P, "NightSky", Vector3.new(40, 1, 40), L(93, CH + 28, 72), Color3.fromRGB(4, 5, 9), Enum.Material.SmoothPlastic, false)
-	local hl = Instance.new("SpotLight")
-	hl.Face = Enum.NormalId.Bottom
-	hl.Color = MOON_COLOR
-	hl.Brightness = 1.6
-	hl.Range = 50
-	hl.Angle = 50
-	hl.Shadows = true
-	hl.Parent = holeSky
-	-- broken edges of the hole
-	for _ = 1, 8 do
-		deco(P, "BrokenTile", Vector3.new(R(2, 5), 1.2, R(1, 3)), L(R(82, 104), CH + 0.3, chance(0.5) and 58 or 86) * CFrame.Angles(R(-0.5, 0.5), R(0, 6), R(-0.5, 0.5)), Color3.fromRGB(38, 28, 22), Enum.Material.WoodPlanks, true)
+	-- water stains spreading across the ceiling boards
+	for _ = 1, math.floor(18 * DECAY) do
+		stain(P, Vector3.new(R(4, 10), 0.05, R(4, 10)), L(R(-100, 100), CH - 0.05, R(-100, 100)) * CFrame.Angles(0, R(0, 6.28), 0), Color3.fromRGB(16, 12, 8), R(0.3, 0.6))
 	end
 
 	-- the outer walls, the way in from the maze (near side, middle) and the sealed way out (far side)
@@ -1571,6 +1603,7 @@ function MansionBuilder.build(m, center, facing, entryW, random)
 		if fill then
 			fill(r)
 		end
+		ruinRoom(r)
 		task.wait()
 	end
 
@@ -1582,6 +1615,7 @@ function MansionBuilder.build(m, center, facing, entryW, random)
 		local mid = alongX and (z1 + z2) / 2 or (x1 + x2) / 2
 		local len = alongX and (x2 - x1) or (z2 - z1)
 		local start = alongX and x1 or z1
+		ruinRoom({ x1 = x1, x2 = x2, z1 = z1, z2 = z2, corridor = true })
 		-- a runner down the middle
 		deco(P, "Runner", alongX and Vector3.new(len - 2, 0.06, 3) or Vector3.new(3, 0.06, len - 2), L(alongX and 0 or mid, 0.05, alongX and mid or 0), Color3.fromRGB(64, 30, 26):Lerp(GRIME, 0.5), Enum.Material.Fabric)
 		for t = 12, len - 12, 26 do

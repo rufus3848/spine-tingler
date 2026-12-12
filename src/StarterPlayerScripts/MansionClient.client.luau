@@ -599,7 +599,10 @@ local function updateCreature(c, dt)
 		look = vh and vh.Position or look
 	end
 	Sakasama.pose(c.rig, c.cf, dt, {
-		posture = root:GetAttribute("Posture") or 0,
+		-- (it walks upright on the floor; on a wall or the ceiling it is always on all fours)
+		posture = surface == "Floor" and (root:GetAttribute("Posture") or 1) or 0,
+		-- the hair parts to show the face when it stares into your hiding place
+		reveal = (state == "Inspect" and inspectK > 0.85) and 1 or 0,
 		look = look,
 		inspect = inspectK,
 		inspectAt = inspectAt,

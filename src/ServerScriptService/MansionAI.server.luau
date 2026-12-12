@@ -15,12 +15,15 @@
 	client builds and animates the body (SakasamaModel). It walks the floor, climbs the walls and
 	crawls along the ceilings (TombGenerator's paths are worked out on the floor and followed on
 	the ceiling where there is one), and drops down when it wants you.
-	  Roam    wanders room to room (mostly near you), stopping to look around, sometimes standing
-	          up; on the ceiling now and then. Now and then it checks a hiding place it passes.
+	  Roam    walks upright, slowly, room to room (mostly the rooms, mostly near you), stopping
+	          to look around; when it stops in a room it often goes and opens a hiding place there
+	          (ROOM_HIDE_CHECK_CHANCE), and it checks ones it passes (ROAM_INSPECT_CHANCE). Now and
+	          then it crawls along the ceiling instead (CEILING_CHANCE): that's the scare.
 	  Stalk   sometimes, when it sees you from a distance, it doesn't come: it watches, perfectly
 	          still. Look straight at it and it scuttles away. Get close and it comes for you.
 	  Chase   it saw you: it comes fast (faster than walking, slower than sprinting), drops off
-	          the ceiling onto you, and a catch takes HIT_DAMAGE (heavy, not always fatal).
+	          the ceiling onto you, and every few seconds may drop to all fours and scuttle at you
+	          even faster (CRAWL_BURST_CHANCE, CRAWL_SPEED), and a catch takes HIT_DAMAGE (heavy, not always fatal).
 	          Break line of sight for LOSE_TIME and it has lost you.
 	  Search  it goes where it last saw (or heard) you and looks around, then picks hiding places
 	          near there and, each with INSPECT_CHANCE, looks inside. It never just knows which
@@ -80,13 +83,19 @@ local CATCH_RANGE = 4.6 -- studs: close enough to grab you
 local HIT_DAMAGE = 55 -- a catch during a chase (scaled by the player's DamageTaken perk)
 local HIT_COOLDOWN = 2.4 -- seconds it stays on the spot afterwards (your chance to run)
 local DROP_RANGE = 16 -- on the ceiling, it drops when its target is this close
-local CEILING_CHANCE = 0.4 -- chance a long roam goes along the ceiling
+local CEILING_CHANCE = 0.25 -- chance a long roam goes along the ceiling (it crawls up there)
+local CRAWL_BURST_CHANCE = 0.3 -- every few seconds of a chase, the chance it drops to all fours for a burst
+local CRAWL_SPEED = 29 -- how fast it scuttles on all fours (players sprint at 38)
+local ROOM_CHANCE = 0.85 -- chance a wander goes to a room rather than somewhere along a corridor
+local STAY_IN_ROOM_CHANCE = 0.65 -- after stopping in a room, the chance its next wander stays in that same room
 
-local INSPECT_CHANCE = 0.4 -- chance (0-1) it looks inside a hiding place it is searching
+local INSPECT_CHANCE = 0.6 -- chance (0-1) it looks inside a hiding place it is searching
 local SEEN_HIDE_INSPECT_CHANCE = 0.65 -- ...a hiding place it saw its target climb into
-local ROAM_INSPECT_CHANCE = 0.12 -- ...one it happens to pass while wandering
+local ROAM_INSPECT_CHANCE = 0.3 -- ...one it happens to pass while wandering
+local ROOM_HIDE_CHECK_CHANCE = 0.6 -- each time it stops in a room, the chance it goes and checks a hiding place there
+local RECHECK_TIME = 35 -- seconds before it will open the same hiding place again (unless it saw you get in)
 local SEARCH_RADIUS = 30 -- hiding places this close to where it lost you are checked
-local SEARCH_CHECKS = 3 -- at most this many per search
+local SEARCH_CHECKS = 5 -- at most this many per search
 local SEARCH_TIME = 26 -- seconds before it gives up searching
 local INSPECT_APPROACH = 1.8 -- seconds bringing its face to the doors
 local INSPECT_LOOK = 2.4 -- seconds staring in
@@ -713,10 +722,36 @@ end
 
 --// THE CREATURE: WHAT IT DOES ----------------------------------------
 local nodes = {}
+local roomNodes = {} -- (the ones inside rooms, not along the corridors: where it mostly goes)
+local nodeArea = {} -- [position] = the room it's in
+local function areaAt(point) -- (the room of the room node nearest `point`, if one is close)
+	local best, bd = nil, 4
+	for _, n in ipairs(roomNodes) do
+		local d = flat(n - point).Magnitude
+		if d < bd then
+			best, bd = n, d
+		end
+	end
+	return best and nodeArea[best]
+end
 local function randomNode(nearPlayer)
 	if #nodes == 0 then
 		return nil
 	end
+	-- often it just moves to another spot in the room it is already in
+	if E.area and rng:NextNumber() < STAY_IN_ROOM_CHANCE then
+		local same = {}
+		for _, n in ipairs(roomNodes) do
+			if nodeArea[n] == E.area and flat(n - E.cf.Position).Magnitude > 6 then
+				table.insert(same, n)
+			end
+		end
+		E.area = nil
+		if #same > 0 then
+			return same[rng:NextInteger(1, #same)]
+		end
+	end
+	local pool = (#roomNodes > 0 and rng:NextNumber() < ROOM_CHANCE) and roomNodes or nodes
 	if nearPlayer then
 		local list = {}
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -728,7 +763,7 @@ local function randomNode(nearPlayer)
 		if #list > 0 then
 			local p = list[rng:NextInteger(1, #list)]
 			local near = {}
-			for _, n in ipairs(nodes) do
+			for _, n in ipairs(pool) do
 				local d = flat(n - p).Magnitude
 				if d > 16 and d < 70 then
 					table.insert(near, n)
@@ -739,7 +774,7 @@ local function randomNode(nearPlayer)
 			end
 		end
 	end
-	return nodes[rng:NextInteger(1, #nodes)]
+	return pool[rng:NextInteger(1, #pool)]
 end
 
 local function anyoneSees(point)
@@ -785,7 +820,7 @@ local function startRoam()
 	setState("Roam")
 	E.target = nil
 	setAttr("TargetUserId", 0)
-	setAttr("Posture", 0)
+	setAttr("Posture", 1)
 	E.roamWait = nil
 	E.passed = {}
 	stopPath()
@@ -796,6 +831,10 @@ local function startChase(plr, pos)
 		eventRemote:FireAllClients("Spotted", plr.UserId)
 		EntityIndex.discover(plr, "Sakasama")
 	end
+	if E.state ~= "Chase" and rng:NextNumber() < 0.4 then
+		E.crawlUntil = os.clock() + R(1.2, 2) -- (sometimes it comes for you on all fours straight away)
+		E.crawlRoll = os.clock() + 3
+	end
 	setState("Chase")
 	E.target = plr
 	E.lastSeen = now()
@@ -803,7 +842,7 @@ local function startChase(plr, pos)
 	E.sawHide = nil
 	E.repathAt = 0
 	setAttr("TargetUserId", plr.UserId)
-	setAttr("Posture", 0)
+	setAttr("Posture", 1)
 end
 
 local function startStalk(plr, pos)
@@ -816,12 +855,12 @@ local function startStalk(plr, pos)
 	E.creeping = false
 	stopPath()
 	setAttr("TargetUserId", plr.UserId)
-	setAttr("Posture", E.surface == "Floor" and rng:NextNumber() < 0.35 and 1 or 0)
+	setAttr("Posture", 1)
 end
 
 local function startRetreat()
 	setState("Retreat")
-	setAttr("Posture", 0)
+	setAttr("Posture", 1)
 	setAttr("TargetUserId", 0)
 	E.target = nil
 	stopPath()
@@ -831,7 +870,7 @@ end
 
 local function startSearch(point, suspect)
 	setState("Search")
-	setAttr("Posture", 0)
+	setAttr("Posture", 1)
 	setAttr("TargetUserId", 0)
 	E.target = nil
 	E.searchAt = point
@@ -858,10 +897,11 @@ end
 
 -- go and look into hiding place h (or, if not `really`, just stop outside it for a moment)
 local function startInspect(h, really, back)
+	E.checked[h.id] = os.clock()
 	setState(really and "InspectGo" or "LingerGo")
 	E.inspect = h
 	E.inspectBack = back
-	setAttr("Posture", 0)
+	setAttr("Posture", 1)
 	stopPath()
 	if E.surface == "Ceiling" then
 		drop()
@@ -982,16 +1022,31 @@ local function think()
 				return
 			end
 			E.roamWait = nil
-			setAttr("Posture", 0)
+			setAttr("Posture", 1)
 		end
 		if not E.path and not E.pathing then
 			if E.goal and atGoal(3) then
-				-- arrived: stop and look about, sometimes standing up to its full height
+				-- arrived along the ceiling: it drops down into the room first (then stops, as below)
+				if E.surface == "Ceiling" then
+					drop()
+					return
+				elseif E.surface ~= "Floor" or E.keys then
+					return
+				end
+				-- arrived: stop and look about
+				E.area = areaAt(E.goal)
 				E.goal = nil
 				setState("Watch")
-				E.watchUntil = t + R(1.6, 4.2)
-				if E.surface == "Floor" and rng:NextNumber() < 0.3 then
-					setAttr("Posture", 1)
+				E.watchUntil = t + R(2.5, 6)
+				-- now and then it goes and opens a hiding place in the room it has stopped in
+				if E.surface == "Floor" and rng:NextNumber() < ROOM_HIDE_CHECK_CHANCE then
+					local list = nearbyHides(E.cf.Position, 24)
+					for _, item in ipairs(list) do
+						if t - (E.checked[item.h.id] or -999) > RECHECK_TIME then
+							startInspect(item.h, rng:NextNumber() < 0.75, "Roam")
+							break
+						end
+					end
 				end
 				return
 			end
@@ -1009,7 +1064,7 @@ local function think()
 		-- passing a hiding place: now and then it looks in, or stops outside it
 		if E.surface == "Floor" and E.path then
 			for _, h in pairs(M.hides) do
-				if not E.passed[h.id] and flat(h.model.Peek.Position - E.cf.Position).Magnitude < 5 then
+				if not E.passed[h.id] and flat(h.model.Peek.Position - E.cf.Position).Magnitude < 8 and t - (E.checked[h.id] or -999) > RECHECK_TIME then
 					E.passed[h.id] = true
 					local r = rng:NextNumber()
 					if r < ROAM_INSPECT_CHANCE then
@@ -1067,7 +1122,7 @@ local function think()
 			if not E.creeping then
 				E.creeping = true
 				E.stalkUntil = t + 3
-				setAttr("Posture", 0)
+				setAttr("Posture", 1)
 				pathTo(hrp.Position, STALK_SPEED)
 			elseif rng:NextNumber() < 0.5 then
 				startChase(plr, hrp.Position)
@@ -1118,9 +1173,22 @@ local function think()
 			hit(plr)
 			return
 		end
+		-- every few seconds it may drop to all fours and scuttle at you, then stand again
+		if E.surface == "Floor" and t >= (E.crawlRoll or 0) then
+			E.crawlRoll = t + R(3, 5)
+			if rng:NextNumber() < CRAWL_BURST_CHANCE then
+				E.crawlUntil = t + R(1.5, 2.6)
+			end
+		end
+		local crawling = E.surface == "Floor" and t < (E.crawlUntil or 0)
+		setAttr("Posture", crawling and 0 or 1)
+		local speed = crawling and CRAWL_SPEED or CHASE_SPEED
+		if E.path then
+			E.speed = speed
+		end
 		if t >= (E.repathAt or 0) then
 			E.repathAt = t + 0.35
-			pathTo(E.lastSeenPos, CHASE_SPEED)
+			pathTo(E.lastSeenPos, speed)
 		end
 	elseif E.state == "Search" then
 		local heard = hearSomething()
@@ -1172,6 +1240,9 @@ local function think()
 			if not item or E.checks >= SEARCH_CHECKS then
 				startRoam()
 				return
+			end
+			if item.h.id ~= E.suspect and t - (E.checked[item.h.id] or -999) < RECHECK_TIME * 0.5 then
+				return -- (it only just looked in that one)
 			end
 			E.checks += 1
 			local chance = (item.h.id == E.suspect) and SEEN_HIDE_INSPECT_CHANCE or INSPECT_CHANCE
@@ -1284,11 +1355,12 @@ local function spawnCreature(at)
 		cf = floorFrame(at, Vector3.new(0, 0, -1)),
 		state = nil,
 		passed = {},
+		checked = {}, -- [hide id] = when it last opened (or stopped at) it
 		fails = 0,
 	}
 	root.CFrame = E.cf
 	root:SetAttribute("Surface", "Floor")
-	root:SetAttribute("Posture", 0)
+	root:SetAttribute("Posture", 1)
 	root:SetAttribute("TargetUserId", 0)
 	root:SetAttribute("Inspect", 0)
 	root:SetAttribute("Victim", 0)
@@ -1327,8 +1399,14 @@ local function setupMansion(model)
 	table.clear(ceilCache)
 	structureParams.FilterDescendantsInstances = { model:WaitForChild("Structure") }
 	table.clear(nodes)
+	table.clear(roomNodes)
+	table.clear(nodeArea)
 	for _, n in ipairs(model:WaitForChild("Nodes"):GetChildren()) do
 		table.insert(nodes, n.Position)
+		if not string.find(n:GetAttribute("Area") or "", "Corridor") then
+			table.insert(roomNodes, n.Position)
+			nodeArea[n.Position] = n:GetAttribute("Area")
+		end
 	end
 	for _, hm in ipairs(model:WaitForChild("Hides"):GetChildren()) do
 		local id = hm:GetAttribute("HideId")

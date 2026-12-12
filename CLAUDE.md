@@ -229,8 +229,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - `Biomes.MANSION_FROM/TO` = 201 (right after the maze, `Biomes.isMansion`, `ONLY.Mansion = { Sakasama }`, so no
   other monster gets in). TombGenerator gives it `spec.kind = "mansion"`: the 216-stud square is centred one
   half-size past the maze's exit gap, same exit direction, so room 202's entrance lines up with its exit.
-  `ServerScriptService.MansionBuilder` (ModuleScript) builds it: rooms around a # of corridors and an open
-  courtyard; folders Structure (walls/ceilings: what the AI raycasts against), Props, Hides, Papers, Nodes.
+  `ServerScriptService.MansionBuilder` (ModuleScript) builds it: rooms around a # of corridors and a roofed
+  ancestral hall in the middle (nothing outdoors); folders Structure (walls/ceilings: what the AI raycasts against), Props, Hides, Papers, Nodes.
 - No `ExitPos` until the seal breaks (so the exit marker hides); `SealedExitPos` holds it. Room attributes
   `PapersNeeded`, `PapersFound`, `SealBroken`.
 - `MansionAI` (server): hide prompts (anchors the HRP at `Inside`, char attribute `Hiding` = HideId, hide's
@@ -239,8 +239,9 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   InspectT0, Victim). Floor paths from PathfindingService, followed along the ceiling via upward raycasts.
   Chase catch = HIT_DAMAGE (downs, `KilledBy` "Sakasama"); found in a hide = real death (AllowDeath).
   Remotes: `MansionEvent` (server -> clients), `MansionAction` (client -> server, only "Unhide", rate-limited).
-- `SakasamaModel` (ReplicatedStorage) builds/poses the body procedurally (IK limbs, crawl/stand, head stays
-  world-upright); `MansionClient` draws it, its sounds, the hiding view, jumpscare and PAPERS COLLECTED UI.
+- `SakasamaModel` (ReplicatedStorage) builds/poses the body procedurally: a yurei in a white kimono, hair over
+  the face (it parts, `reveal`, when it stares into a hide). Posture 1 (walking upright) is the default; it crawls
+  only off the floor and in MansionAI's chase bursts (IK limbs, head stays world-upright); `MansionClient` draws it, its sounds, the hiding view, jumpscare and PAPERS COLLECTED UI.
 - Admin menu: "Teleport to the mansion", "Collect all 5 papers", "Spawn the Sakasama"
   (`ServerStorage.AdminMansion:Invoke(player, "papers" | "spawn" | "inspect")`).
 
