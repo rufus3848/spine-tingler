@@ -31,8 +31,8 @@ local TOGGLE_KEY = Enum.KeyCode.G
 local TOGGLE_PAD = Enum.KeyCode.ButtonY
 local HOLD_TIME = 1.0 -- seconds to hold LOCK IN
 local PANEL_SIZE = Vector2.new(860, 600)
--- the chess pieces are lettered discs (Roblox's fonts have no chess symbols):
--- a pale disc is yours (white), a black disc with a red letter is theirs
+-- the chess pieces are lettered tiles (Roblox's fonts have no chess symbols):
+-- a pale tile is yours (white), a black tile with a red letter is theirs
 local PIECE_NAMES = { K = "King", Q = "Queen", R = "Rook", B = "Bishop", N = "Knight", P = "Pawn" }
 local HOW_THEY_MOVE = {
 	{ "K", "King", "one square, any direction" },
@@ -447,7 +447,7 @@ local function destinations(pieces, from)
 	return out
 end
 
--- one piece: a disc with its letter on it
+-- one piece: a square tile with its letter on it (sharp corners, like the rest of the UI)
 local function pieceToken(parent, pc, size, zIndex, props)
 	local white = isWhite(pc)
 	local disc = make("Frame", {
@@ -461,8 +461,7 @@ local function pieceToken(parent, pc, size, zIndex, props)
 	for k, v in pairs(props or {}) do
 		disc[k] = v
 	end
-	make("UICorner", { CornerRadius = UDim.new(1, 0) }, disc)
-	HorrorUI.stroke(disc, white and Color3.fromRGB(40, 30, 28) or C.blood, 1.5).LineJoinMode = Enum.LineJoinMode.Round
+	HorrorUI.stroke(disc, white and Color3.fromRGB(40, 30, 28) or C.blood, 1.5)
 	label(disc, string.upper(pc), F.title, math.floor(size * 0.62), white and Color3.fromRGB(26, 18, 18) or C.bloodBright, {
 		Size = UDim2.fromScale(1, 1),
 		TextXAlignment = Enum.TextXAlignment.Center,
@@ -501,7 +500,7 @@ DRAWERS.chess = {
 				local piece = pc and pieceToken(sq, pc, 32, 9)
 				local ring = make("UIStroke", { Color = C.bloodBright, Thickness = 3, Transparency = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, sq)
 				local dot = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(12, 12), BackgroundColor3 = C.bloodBright, BackgroundTransparency = 0.15, BorderSizePixel = 0, Visible = false, ZIndex = 10 }, sq)
-				make("UICorner", { CornerRadius = UDim.new(1, 0) }, dot)
+				dot.Rotation = 45 -- (a small diamond: no round corners in this UI)
 				local cross = label(sq, "✕", F.title, 30, C.bloodBright, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, TextTransparency = 1, ZIndex = 11 })
 				local chip = label(sq, "", F.techBold, 9, C.text, { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 1, 1, -1), Size = UDim2.new(1, -2, 0, 11), BackgroundTransparency = 0.1, BackgroundColor3 = C.crimson, TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd, Visible = false, ZIndex = 12 })
 				d.squares[name] = { btn = sq, piece = piece, ring = ring, dot = dot, cross = cross, chip = chip, light = light }
@@ -532,7 +531,7 @@ DRAWERS.chess = {
 		local col = make("Frame", { Position = UDim2.fromOffset(x, 0), Size = UDim2.new(1, -x, 1, 0), BackgroundTransparency = 1, ZIndex = 6 }, content)
 		HorrorUI.tag(col, "// POSITION: " .. string.upper(pz.name or "?"), { Size = UDim2.new(1, 0, 0, 14), ZIndex = 6 })
 		label(col, pz.prompt, F.body, 17, C.text, { Position = UDim2.fromOffset(0, 18), Size = UDim2.new(1, 0, 0, 66), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 6 })
-		label(col, "Pale discs are YOURS (white), black discs are its. Click one of yours, then a red dot to move it.", F.tech, 12, C.muted, { Position = UDim2.fromOffset(0, 86), Size = UDim2.new(1, 0, 0, 30), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 6 })
+		label(col, "Pale tiles are YOURS (white), black tiles are its. Click one of yours, then a red dot to move it.", F.tech, 12, C.muted, { Position = UDim2.fromOffset(0, 86), Size = UDim2.new(1, 0, 0, 30), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 6 })
 		HorrorUI.tag(col, "HOW THEY MOVE", { Position = UDim2.fromOffset(0, 122), Size = UDim2.new(1, 0, 0, 14), ZIndex = 6 })
 		for i, m in ipairs(HOW_THEY_MOVE) do
 			local y = 138 + (i - 1) * 22
