@@ -181,10 +181,10 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   get a well / fallen column / urn, halls a pillared crypt (pillars on the inner grid points) or a cave-in under a
   flickering bulb. Anything solid in a hall stands on grid points, never on a cell centre (the Mimic walks to those).
 - Zones (`mazeZones`, MAZE_ZONES Voronoi patches with noisy borders, way in always "Intact"): look per zone in
-  `MAZE_ZONE_LOOKS` (Intact = old brick, candles; Cracked = exposed concrete, dirt floor, sodium bulbs, timber
-  shoring; Damp = dark green-black, slick floor, puddles, no light, tight; Concrete = Concrete walls, stains/rust,
+  `MAZE_ZONE_LOOKS` (Intact = old brick, candles; Cracked = heavy cracks, missing bricks, soot patches, sodium bulbs, timber
+  shoring; Damp = dark green-black, slick floor, puddles, no light, tight; Concrete = paler grimy brick, stains/rust,
   pipes, cables, steel shoring, cold bulbs). Wall runs split where the zone changes (pieces butt end to end).
-  Zone floors are non-collide `ZoneFloor` overlays 0.1 thick on top of the old cobble Floor; pipes, cables,
+  Zone floors are non-collide `ZoneFloor` overlays 0.1 thick (Slate, tinted) on top of the Slate Floor; pipes, cables,
   shoring and puddles are non-collide decoration (CanQuery off), so nothing to snag on and raycasts ignore them.
   Bulbs (`mazeLamp`, Shadows on so they don't light the next corridor) tagged `TombFlicker` with the `Electric`
   attribute stutter on/off in SpinetinglerTorchLight instead of the flame flicker.
@@ -196,7 +196,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   attributes; `clearItemsIn`/`roomIndexAt` use them. The maze has no `ExitPos`, so
   SpinetinglerExitMarker shows nothing there (it also hides itself whenever the room's `Biome` is "Maze").
   Players get `Biome` too. No planks, syringes or flesh walls there. Every wall (inner, shell, seal) is tagged
-  `MazeWall`; brick zones use MaterialService `MazeStoneBrick` on Brick, the concrete zone plain Concrete.
+  `MazeWall`; every zone uses the same MaterialService `MazeStoneBrick` on Brick (only the colour changes: other
+  materials or flat patches of one on the brick looked out of place), and the floor is plain Slate (no cobbles).
 - `WallCrawlerAI` (server) picks a fresh wall spot per attack (weighted toward walls AHEAD of the
   player), sweeps the hand out and catches the first player it touches, damages exactly 45 once, and
   only fires `WallCrawlerEvent` (all) / `WallCrawlerScare` (victim); it never reads client input.
@@ -223,6 +224,25 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   Collapse, Dead, Fade, removed. Target gone/downed/out of the maze: Lost, then it falls apart.
 - Model attributes: `Form`, `Action`, `T0`, `Limbs`, `WindLimb`/`WindTime`, `TargetUserId`.
 - Admin menu: "Spawn the Mimic (maze)" (`ServerStorage.AdminSpawnMimic:Invoke(player)`, made by MimicAI).
+
+## The Abandoned Mansion (room 201) and the Sakasama
+- `Biomes.MANSION_FROM/TO` = 201 (right after the maze, `Biomes.isMansion`, `ONLY.Mansion = { Sakasama }`, so no
+  other monster gets in). TombGenerator gives it `spec.kind = "mansion"`: the 216-stud square is centred one
+  half-size past the maze's exit gap, same exit direction, so room 202's entrance lines up with its exit.
+  `ServerScriptService.MansionBuilder` (ModuleScript) builds it: rooms around a # of corridors and an open
+  courtyard; folders Structure (walls/ceilings: what the AI raycasts against), Props, Hides, Papers, Nodes.
+- No `ExitPos` until the seal breaks (so the exit marker hides); `SealedExitPos` holds it. Room attributes
+  `PapersNeeded`, `PapersFound`, `SealBroken`.
+- `MansionAI` (server): hide prompts (anchors the HRP at `Inside`, char attribute `Hiding` = HideId, hide's
+  `Occupant`/`Inspecting`), paper prompts, the seal opening, and the creature: only an invisible anchored
+  `SakasamaRoot` (tag `Sakasama`; attributes State, Surface, Posture, LookAt, TargetUserId, Inspect,
+  InspectT0, Victim). Floor paths from PathfindingService, followed along the ceiling via upward raycasts.
+  Chase catch = HIT_DAMAGE (downs, `KilledBy` "Sakasama"); found in a hide = real death (AllowDeath).
+  Remotes: `MansionEvent` (server -> clients), `MansionAction` (client -> server, only "Unhide", rate-limited).
+- `SakasamaModel` (ReplicatedStorage) builds/poses the body procedurally (IK limbs, crawl/stand, head stays
+  world-upright); `MansionClient` draws it, its sounds, the hiding view, jumpscare and PAPERS COLLECTED UI.
+- Admin menu: "Teleport to the mansion", "Collect all 5 papers", "Spawn the Sakasama"
+  (`ServerStorage.AdminMansion:Invoke(player, "papers" | "spawn" | "inspect")`).
 
 ## Brute cycle (BruteAI)
 - Progress = the highest `TombRoom` any ready player has reached; it only goes up (backtracking,

@@ -205,6 +205,26 @@ EntityRegistry.ENTRIES = {
 			.. "The Brute will not set foot in a room where it is holding its game.",
 		lore = "Survivors describe it as polite. Every one of them mentions the applause.",
 	},
+	{
+		id = "Sakasama",
+		name = "THE SAKASAMA",
+		file = "CASE 10",
+		habitat = "The Abandoned Mansion (just past the Stone Maze)",
+		threat = "LETHAL",
+		radius = 40,
+		model = "Sakasama",
+		view = { yaw = 160, pitch = -10, zoom = 1.05 },
+		description = "Something that was a woman once, pale as a peeled root and far too long. Its arms reach the "
+			.. "floor when it stands. It mostly doesn't stand. Its mouth runs most of the way across its face, and its "
+			.. "black hair always hangs straight down, even when it is on the ceiling.",
+		behaviour = "It crawls through the old house on the floors, the walls and the ceilings. Sometimes it just "
+			.. "watches from the end of a corridor; look straight at it and it scuttles away. If it sees you, it comes "
+			.. "fast, and dropping off the ceiling onto you is its favourite trick. Break its line of sight and it "
+			.. "loses you.\n\nHide in the wardrobes and cupboards. It can't see you in there and doesn't know which "
+			.. "one you chose, but it does open some of them. If it opens yours, it eats you.\n\nFind the five papers "
+			.. "to break the seal on the door out.",
+		lore = "Sakasama: \"upside down\". The family kept the doors taped shut from the outside.",
+	},
 }
 
 -- id -> entry, and each entry's position in the list

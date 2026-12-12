@@ -15,6 +15,9 @@
 	  "Cave2"  sends you to room 150, the start of the second stretch of caves (where the
 	          Angered Demon lives; same rule: only while room 150 still exists)
 	  "Maze"   sends you to the Stone Maze (room 200)
+	  "Mansion" sends you to the Abandoned Mansion (room 201, right after the maze)
+	  "MansionPapers" collects all 5 of the mansion's papers at once (breaks the seal)
+	  "Sakasama" brings the mansion's creature out straight away (MansionAI)
 	  "Mimic"  sends you to the Stone Maze if you aren't there, then puts a fresh disguised
 	          Mimic a little way off (MimicAI; it replaces any Mimic already there)
 
@@ -63,6 +66,21 @@ local COMMANDS = {
 	end,
 	Maze = function(plr)
 		teleport(plr, require(ReplicatedStorage:WaitForChild("Biomes")).MAZE_FROM)
+	end,
+	Mansion = function(plr)
+		teleport(plr, require(ReplicatedStorage:WaitForChild("Biomes")).MANSION_FROM)
+	end,
+	MansionPapers = function(plr)
+		local f = ServerStorage:FindFirstChild("AdminMansion")
+		if not (f and pcall(f.Invoke, f, plr, "papers")) then
+			warn("[Admin] no mansion to collect papers in (go there first)")
+		end
+	end,
+	Sakasama = function(plr)
+		local f = ServerStorage:FindFirstChild("AdminMansion")
+		if not (f and pcall(f.Invoke, f, plr, "spawn")) then
+			warn("[Admin] no mansion for the Sakasama (go there first)")
+		end
 	end,
 	Mimic = function(plr)
 		local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))

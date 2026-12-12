@@ -33,6 +33,7 @@ local Debris = game:GetService("Debris")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
+local MansionBuilder = require(game:GetService("ServerScriptService"):WaitForChild("MansionBuilder"))
 
 if not RunService:IsServer() then
 	warn("[Tomb] This must be a normal Script in ServerScriptService, not a LocalScript (and not inside another script).")
@@ -3146,7 +3147,7 @@ local MAZE_GAP = MAZE_PITCH - MAZE_WALL_T -- how wide a doorway into the maze is
 -- how each zone looks:
 --   wall = the wall colours (light, dark), material and MaterialService variant (nil = plain material)
 --   damage = how battered its walls are (times MAZE_DAMAGE)
---   floor = colour, material and shine of what's laid over the floor (nil = the old cobbles)
+--   floor = colour, material and shine of what's laid over the floor (nil = the plain slate floor)
 --   lamp = colour of the bare bulbs hung in it (nil = none)
 --   tight = no open areas in it, only the twisting corridors
 --   dark = no candles either: the darkest part of the maze
@@ -3157,28 +3158,29 @@ local MAZE_ZONE_LOOKS = {
 		variant = MAZE_VARIANT,
 		damage = 0.6,
 	},
-	Cracked = { -- falling apart: cracked brick, bricks fallen out, concrete showing behind; dirt floor
-		wall = { Color3.fromRGB(98, 92, 86), Color3.fromRGB(60, 56, 52) },
+	Cracked = { -- falling apart: cracked brick, bricks fallen out, soot patches
+		wall = { Color3.fromRGB(90, 88, 88), Color3.fromRGB(56, 55, 57) },
 		material = Enum.Material.Brick,
 		variant = MAZE_VARIANT,
 		damage = 2,
-		floor = { Color3.fromRGB(52, 43, 34), Enum.Material.Ground, 0 },
+		floor = { Color3.fromRGB(58, 54, 50), Enum.Material.Slate, 0 },
 		lamp = Color3.fromRGB(255, 160, 80), -- old sodium orange
 	},
 	Damp = { -- wet, green-black and lightless, with puddles on a slick floor
-		wall = { Color3.fromRGB(58, 64, 58), Color3.fromRGB(32, 36, 33) },
+		wall = { Color3.fromRGB(72, 76, 74), Color3.fromRGB(46, 49, 48) },
 		material = Enum.Material.Brick,
 		variant = MAZE_VARIANT,
 		damage = 1.2,
-		floor = { Color3.fromRGB(30, 33, 31), Enum.Material.Slate, 0.06 },
+		floor = { Color3.fromRGB(40, 42, 41), Enum.Material.Slate, 0.04 },
 		tight = true,
 		dark = true,
 	},
-	Concrete = { -- bare poured concrete: stains, dark patches, rust, pipes, cables and bare bulbs
-		wall = { Color3.fromRGB(96, 94, 88), Color3.fromRGB(60, 59, 56) },
-		material = Enum.Material.Concrete,
+	Concrete = { -- the "service" stretch: paler, grimy brick with stains, rust, pipes, cables and bare bulbs
+		wall = { Color3.fromRGB(100, 99, 98), Color3.fromRGB(64, 63, 64) },
+		material = Enum.Material.Brick,
+		variant = MAZE_VARIANT,
 		damage = 1,
-		floor = { Color3.fromRGB(64, 62, 58), Enum.Material.Concrete, 0 },
+		floor = { Color3.fromRGB(62, 61, 60), Enum.Material.Slate, 0 },
 		lamp = Color3.fromRGB(196, 214, 190), -- cold, slightly green
 	},
 }
@@ -3725,7 +3727,6 @@ end
 -- age and damage on one face of a wall, in the zone's own way: missing bricks, the concrete
 -- showing through, cracks, damp, rust and dark patches, and a little grit at the foot
 local CHIP = Color3.fromRGB(30, 30, 32)
-local RENDER = Color3.fromRGB(112, 108, 100) -- the concrete behind the brick face
 local function weatherWall(m, p, C, zone)
 	local look = MAZE_ZONE_LOOKS[zone] or MAZE_ZONE_LOOKS.Intact
 	local brick = look.material == Enum.Material.Brick
@@ -3752,20 +3753,15 @@ local function weatherWall(m, p, C, zone)
 				deco(m, "FallenBrick", Vector3.new(w * 0.8, h * 0.9, 0.9), CFrame.new(foot + up(h * 0.4)) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-0.3, 0.3)), look.wall[2], Enum.Material.Brick)
 			end
 		elseif kind < 0.55 then
-			if brick then
-				-- the brick face has come away and the concrete behind shows through
-				deco(m, "ExposedConcrete", Vector3.new(R(2, 4.5), R(1.4, 3), 0.08), cf * CFrame.Angles(0, 0, R(-0.25, 0.25)), RENDER:Lerp(CHIP, R(0, 0.35)), Enum.Material.Concrete)
-			else
-				-- a dark patch soaked into the concrete
-				stain(m, "DarkPatch", Vector3.new(R(3, 7), R(3, 6), 0.05), cf, Color3.fromRGB(12, 11, 10), 0.3)
-			end
+			-- a soft dark patch soaked into the brick (soot, old water)
+			stain(m, "DarkPatch", Vector3.new(R(3, 7), R(3, 6), 0.05), cf, Color3.fromRGB(12, 11, 10), 0.3)
 		elseif kind < 0.78 then
 			-- a crack running up the wall
 			local l = R(2.5, 7)
 			deco(m, "Crack", Vector3.new(0.16, l, 0.05), cf * CFrame.Angles(0, 0, R(-0.5, 0.5)), CHIP, Enum.Material.Slate)
 		else
-			-- damp (or rust, on concrete) running down from a seam
-			local rust = not brick and rng:NextNumber() < 0.5
+			-- damp (or rust, in the service stretch) running down from a seam
+			local rust = zone == "Concrete" and rng:NextNumber() < 0.5
 			local col = rust and Color3.fromRGB(46, 26, 14) or (zone == "Damp" and Color3.fromRGB(10, 18, 10)) or Color3.fromRGB(16, 18, 16)
 			stain(m, rust and "Rust" or "Damp", Vector3.new(R(2, 4), R(4, 9), 0.05), CFrame.lookAt(at + up(y) + n * 0.04, at + up(y) + n), col, 0.35)
 		end
@@ -3877,7 +3873,7 @@ local MAZE_HALL_LANDMARKS = {
 -- (it yields now and then: the model isn't in the world yet, so nothing sees it half-built)
 local function buildMaze(m, C, gaps, doors)
 	local G = MAZE_G
-	surface(mk(m, "Floor", Vector3.new(MAZE_OUTER, 2, MAZE_OUTER), CFrame.new(C + up(-1)), MAZE_FLOOR, Enum.Material.Cobblestone), "CatacombFloor")
+	mk(m, "Floor", Vector3.new(MAZE_OUTER, 2, MAZE_OUTER), CFrame.new(C + up(-1)), MAZE_FLOOR, Enum.Material.Slate)
 	mk(m, "Ceiling", Vector3.new(MAZE_OUTER, 2, MAZE_OUTER), CFrame.new(C + up(H + 1)), Color3.fromRGB(34, 34, 36), Enum.Material.Slate)
 
 	local zone = mazeZones(doors)
@@ -4319,17 +4315,20 @@ end
 local function generateNext()
 	local prev = rooms[lastIndex]
 	local maze = Biomes.isMaze(lastIndex + 1)
-	local deep = not maze and isTunnel(lastIndex + 1)
-	if prev and #plan == 0 and not deep and not maze then
+	local mansion = Biomes.isMansion(lastIndex + 1)
+	local deep = not maze and not mansion and isTunnel(lastIndex + 1)
+	if prev and #plan == 0 and not deep and not maze and not mansion then
 		planStructure(prev)
-		-- (a passage run or hall that wouldn't finish before the caves or the maze begin isn't
-		-- started: its last rooms would be built as brick rooms inside them)
-		if isTunnel(lastIndex + #plan) or Biomes.isMaze(lastIndex + #plan) then
+		-- (a passage run or hall that wouldn't finish before the caves, the maze or the mansion
+		-- begin isn't started: its last rooms would be built as brick rooms inside them)
+		local last = lastIndex + #plan
+		if isTunnel(last) or Biomes.isMaze(last) or Biomes.isMansion(last) then
 			table.clear(plan)
 		end
 	end
-	local spec = table.remove(plan, 1)
+	local spec = (not mansion and table.remove(plan, 1))
 		or (maze and { kind = "maze" })
+		or (mansion and { kind = "mansion" })
 		or (deep and { kind = "tunnel", straight = rng:NextNumber() < 0.5 })
 		or { kind = "normal" }
 	local decay = decayAt(lastIndex + 1)
@@ -4372,8 +4371,9 @@ local function generateNext()
 
 	lastIndex += 1
 	local typeIdx = -1
-	local typeName = (spec.kind == "tunnel" and "Dirt Tunnel") or (spec.kind == "maze" and "Stone Maze") or "Narrow Passage"
-	if spec.kind ~= "passage" and spec.kind ~= "tunnel" and spec.kind ~= "maze" then
+	local typeName = (spec.kind == "tunnel" and "Dirt Tunnel") or (spec.kind == "maze" and "Stone Maze") or (spec.kind == "mansion" and "Abandoned Mansion") or "Narrow Passage"
+	local bigRoom = spec.kind == "maze" or spec.kind == "mansion" -- (one huge room built by its own code)
+	if spec.kind ~= "passage" and spec.kind ~= "tunnel" and not bigRoom then
 		-- (the newer room types only turn up once the place has started falling apart)
 		repeat
 			typeIdx = rng:NextInteger(1, #ROOM_TYPES)
@@ -4438,12 +4438,29 @@ local function generateNext()
 				cf = CFrame.new(C + DIRS[entrance] * (MAZE_OUTER / 2 - WALL_T / 2) + tangentOf(entrance) * slotCentre(inSlot) + up(DH / 2)),
 			},
 		}
+	elseif spec.kind == "mansion" then
+		-- the abandoned mansion (MansionBuilder): its way in lines up with the maze's way out (the
+		-- gap in the maze's far wall), and it carries straight on in the same direction
+		local gapAt = prev and prev.nextC and (prev.nextC - DIRS[prev.exitSide] * (CELL / 2))
+		if prev then
+			exit = prev.exitSide
+		end
+		local half = MansionBuilder.SIZE / 2
+		C = (gapAt or C) + DIRS[exit] * half
+		local info = MansionBuilder.build(model, C, DIRS[exit], (prev and prev.maze) and MAZE_GAP or DW, rng)
+		model:SetAttribute("Center", C)
+		model:SetAttribute("Half", info.half)
+		model:SetAttribute("ExitPos", nil) -- (MansionAI sets it once the seal is broken)
+		model:SetAttribute("OpenExit", nil)
+		model:SetAttribute("SealedExitPos", info.exitPos)
+		model:SetAttribute("SafeSpot", info.safe.Position)
+		mazeInfo = { half = info.half, safe = info.safe, nextC = info.nextC, mansionSeal = info.seal }
 	elseif spec.kind == "tunnel" then
 		buildTunnel(model, C, entrance, exit)
 	else
 		buildShell(model, C, entrance, exit, open)
 	end
-	if spec.kind == "tunnel" or spec.kind == "maze" then
+	if spec.kind == "tunnel" or bigRoom then
 		-- (dug out / built above)
 	elseif spec.kind == "passage" then
 		buildPassage(model, C, entrance, exit, R(PASSAGE_MIN_WIDTH, PASSAGE_MAX_WIDTH))
@@ -4459,7 +4476,7 @@ local function generateNext()
 		end
 		decayRoom(model, C, decay, open)
 	end
-	if not spec.openExit and spec.kind ~= "passage" and spec.kind ~= "tunnel" and spec.kind ~= "maze" then -- (no barricades in the tight passages, the caves or the maze)
+	if not spec.openExit and spec.kind ~= "passage" and spec.kind ~= "tunnel" and not bigRoom then -- (no barricades in the tight passages, the caves, the maze or the mansion)
 		buildPlanks(model, C, exit)
 	end
 	model.Parent = container
@@ -4476,14 +4493,16 @@ local function generateNext()
 		passage = spec.kind == "passage",
 		tunnel = spec.kind == "tunnel",
 		maze = spec.kind == "maze",
+		mansion = spec.kind == "mansion",
 		half = mazeInfo and mazeInfo.half, -- (nil = a normal CELL-sized room)
 		nextC = mazeInfo and mazeInfo.nextC,
 		mazeSafe = mazeInfo and mazeInfo.safe,
 		mazeSeal = mazeInfo and mazeInfo.seal,
+		mansionSeal = mazeInfo and mazeInfo.mansionSeal,
 	}
 
-	-- Stamina syringes turn up at random (not inside the tight passages or the maze)
-	if lastIndex > 1 and spec.kind ~= "passage" and spec.kind ~= "maze" and rng:NextNumber() < SYRINGE_CHANCE then
+	-- Stamina syringes turn up at random (not inside the tight passages, the maze or the mansion)
+	if lastIndex > 1 and spec.kind ~= "passage" and not bigRoom and rng:NextNumber() < SYRINGE_CHANCE then
 		spawnSyringe(rooms[lastIndex])
 	end
 end
@@ -4499,6 +4518,13 @@ local function sealEntrance(room)
 		-- the way in gets bricked up
 		if room.mazeSeal then
 			mazeWall(room.model, "Seal", room.mazeSeal.size, room.mazeSeal.cf)
+		end
+		return
+	end
+	if room.mansion then
+		-- the smashed-in way from the maze is boarded over
+		if room.mansionSeal then
+			mk(room.model, "Seal", room.mansionSeal.size, room.mansionSeal.cf, Color3.fromRGB(46, 32, 24), Enum.Material.WoodPlanks)
 		end
 		return
 	end
@@ -4613,7 +4639,7 @@ local FLESH_AFTER = 5
 local FleshWall = require(ReplicatedStorage:WaitForChild("FleshWall"))
 local function growFleshWall(room)
 	local s = room.entranceSide
-	if room.flesh or s == nil or room.maze then -- (nothing but the Wall Crawler in the maze)
+	if room.flesh or s == nil or room.maze or room.mansion then -- (nothing but their own monsters in the maze and the mansion)
 		return
 	end
 	local d = DIRS[s]

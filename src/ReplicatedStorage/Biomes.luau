@@ -8,6 +8,11 @@
 	`Biomes.allows("<Monster>", roomNumber)` (or `isMaze`) before it spawns, targets a player
 	or walks somewhere, so nothing else ever turns up in the maze, even from timers or
 	random picks. The other monsters keep working everywhere else.
+
+	THE ABANDONED MANSION: room 201 sits right behind the maze's way out (TombGenerator builds it,
+	MansionBuilder lays it out). An old Japanese estate, one big room in the room count like the
+	maze. Only the Sakasama (MansionAI) hunts in it. Its way out is sealed until the team has
+	found the 5 papers; it opens into room 202, the catacombs ("Tomb") again.
 ]]
 
 local Biomes = {}
@@ -16,9 +21,13 @@ local Biomes = {}
 Biomes.MAZE_FROM = 200 -- the maze's room number
 Biomes.MAZE_TO = 200 -- (the maze is one big room; room 201 is back in the catacombs)
 
+Biomes.MANSION_FROM = 201 -- the mansion's room number (right after the maze)
+Biomes.MANSION_TO = 201 -- (one big room too; room 202 is back in the catacombs)
+
 -- the only monsters allowed inside each biome (biomes not listed here allow every monster)
 Biomes.ONLY = {
 	Maze = { WallCrawler = true, Mimic = true },
+	Mansion = { Sakasama = true },
 }
 --// END CONFIG --------------------------------------------------
 
@@ -26,9 +35,13 @@ function Biomes.isMaze(idx)
 	return typeof(idx) == "number" and idx >= Biomes.MAZE_FROM and idx <= Biomes.MAZE_TO
 end
 
--- the biome name of room `idx` ("Maze" or "Tomb")
+function Biomes.isMansion(idx)
+	return typeof(idx) == "number" and idx >= Biomes.MANSION_FROM and idx <= Biomes.MANSION_TO
+end
+
+-- the biome name of room `idx` ("Maze", "Mansion" or "Tomb")
 function Biomes.of(idx)
-	return Biomes.isMaze(idx) and "Maze" or "Tomb"
+	return (Biomes.isMaze(idx) and "Maze") or (Biomes.isMansion(idx) and "Mansion") or "Tomb"
 end
 
 -- may this monster be in room `idx`?
@@ -42,14 +55,21 @@ function Biomes.playerInMaze(plr)
 	return Biomes.isMaze(plr:GetAttribute("TombRoom"))
 end
 
--- the number of the maze room around `pos`, or nil (reads the rooms TombGenerator built)
-function Biomes.mazeRoomAt(pos)
+function Biomes.playerInMansion(plr)
+	return Biomes.isMansion(plr:GetAttribute("TombRoom"))
+end
+
+-- the number of the room of biome `which` ("Maze", "Mansion") around `pos`, or nil (reads the rooms TombGenerator
+-- built; only big rooms, the ones with Center/Half attributes)
+-- (`which` may also be a function: any room whose biome it says yes to)
+function Biomes.roomAt(pos, which)
 	local folder = workspace:FindFirstChild("TombRooms")
 	if not folder then
 		return nil
 	end
 	for _, room in ipairs(folder:GetChildren()) do
-		if room:GetAttribute("Biome") == "Maze" then
+		local b = room:GetAttribute("Biome")
+		if b ~= nil and (b == which or (type(which) == "function" and which(b))) then
 			local c = room:GetAttribute("Center")
 			local half = room:GetAttribute("Half")
 			if typeof(c) == "Vector3" and typeof(half) == "number" then
@@ -61,6 +81,24 @@ function Biomes.mazeRoomAt(pos)
 		end
 	end
 	return nil
+end
+
+-- the number of the maze room around `pos`, or nil
+function Biomes.mazeRoomAt(pos)
+	return Biomes.roomAt(pos, "Maze")
+end
+
+-- the number of the mansion room around `pos`, or nil
+function Biomes.mansionRoomAt(pos)
+	return Biomes.roomAt(pos, "Mansion")
+end
+
+-- the number of a big room around `pos` that `monster` may not be in (the maze, the mansion...), or nil
+function Biomes.closedRoomAt(monster, pos)
+	return Biomes.roomAt(pos, function(b)
+		local only = Biomes.ONLY[b]
+		return only ~= nil and only[monster] ~= true
+	end)
 end
 
 return Biomes

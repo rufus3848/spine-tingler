@@ -88,6 +88,14 @@ local MAZE_AIR = {
 	color = Color3.fromRGB(24, 25, 28),
 	tint = Color3.fromRGB(218, 224, 236), -- cold and grey
 }
+-- the Abandoned Mansion: warm, dusty, lantern-lit, a light haze (uses the maze's wind and one-shots)
+local MANSION_AIR = {
+	fogEnd = 70,
+	density = 0.42,
+	haze = 2.2,
+	color = Color3.fromRGB(40, 30, 22),
+	tint = Color3.fromRGB(240, 222, 200), -- old wood and candlelight
+}
 local CRAWLER_SCRATCH_GAP = { 6, 14 } -- seconds between scratches from where the Wall Crawler really is
 local CRAWLER_SCRATCH_RANGE = 60 -- only heard within this many studs
 
@@ -131,6 +139,9 @@ local function zone()
 	if room:GetAttribute("Biome") == "Maze" then
 		return "maze"
 	end
+	if room:GetAttribute("Biome") == "Mansion" then
+		return "mansion"
+	end
 	return room:GetAttribute("RoomType") == "Dirt Tunnel" and "cave" or "stone"
 end
 
@@ -138,7 +149,7 @@ end
 local Lighting = game:GetService("Lighting")
 local stoneAir
 local airNow = "stone"
-local function setAir(kind) -- "stone", "cave" or "maze"
+local function setAir(kind) -- "stone", "cave", "maze" or "mansion"
 	if kind == airNow then
 		return
 	end
@@ -148,7 +159,7 @@ local function setAir(kind) -- "stone", "cave" or "maze"
 	end
 	stoneAir = stoneAir or { fogEnd = Lighting.FogEnd, density = atmo.Density, haze = atmo.Haze, color = atmo.Color, tint = grade.TintColor }
 	airNow = kind
-	local a = (kind == "cave" and CAVE_AIR) or (kind == "maze" and MAZE_AIR) or stoneAir
+	local a = (kind == "cave" and CAVE_AIR) or (kind == "maze" and MAZE_AIR) or (kind == "mansion" and MANSION_AIR) or stoneAir
 	local info = TweenInfo.new(kind ~= "stone" and 3 or 4)
 	TweenService:Create(Lighting, info, { FogEnd = a.fogEnd }):Play()
 	TweenService:Create(atmo, info, { Density = a.density, Haze = a.haze, Color = a.color }):Play()
@@ -180,11 +191,11 @@ end
 -- 18-40 studs away in the catacombs, close by (5-17) in the caves
 local function oneShot(z, at, pickOverride)
 	local cave = z == "cave"
-	local list = (cave and CAVE_SHOTS) or (z == "maze" and MAZE_SHOTS) or ONE_SHOTS
+	local list = (cave and CAVE_SHOTS) or ((z == "maze" or z == "mansion") and MAZE_SHOTS) or ONE_SHOTS
 	local pick = pickOverride or list[math.random(#list)]
 	local cam = workspace.CurrentCamera
 	local a = math.random() * math.pi * 2
-	local dist = (cave and 5 + math.random() * 12) or (z == "maze" and 14 + math.random() * 22) or 18 + math.random() * 22
+	local dist = (cave and 5 + math.random() * 12) or ((z == "maze" or z == "mansion") and 14 + math.random() * 22) or 18 + math.random() * 22
 	local pos = at or cam.CFrame.Position + Vector3.new(math.cos(a), 0, math.sin(a)) * dist + Vector3.new(0, math.random() * 8 - 2, 0)
 	local holder = Instance.new("Part")
 	holder.Name = "AmbienceSource"
@@ -213,10 +224,10 @@ local nextScratch = 0
 RunService.Heartbeat:Connect(function()
 	local z = zone()
 	setActive(z == "stone")
-	setMazeActive(z == "maze")
-	setAir((z == "cave" and "cave") or (z == "maze" and "maze") or "stone")
+	setMazeActive(z == "maze" or z == "mansion")
+	setAir((z == "cave" and "cave") or (z == "maze" and "maze") or (z == "mansion" and "mansion") or "stone")
 	if z and os.clock() >= nextShot then
-		local gap = (z == "cave" and CAVE_GAP) or (z == "maze" and MAZE_GAP) or GAP
+		local gap = (z == "cave" and CAVE_GAP) or ((z == "maze" or z == "mansion") and MAZE_GAP) or GAP
 		nextShot = os.clock() + gap[1] + math.random() * (gap[2] - gap[1])
 		oneShot(z)
 	end
