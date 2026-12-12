@@ -209,6 +209,11 @@ hitRemote.Name = "BruteHit"
 hitRemote.Parent = ReplicatedStorage
 
 -- (slower while a Singing Cultist is hunting)
+-- the room where the Host is holding its puzzle right now (HostAI sets it), or nil
+local function hostPuzzleRoom()
+	return game:GetService("ServerStorage"):GetAttribute("HostPuzzleRoom")
+end
+
 local function cultistActive()
 	return game:GetService("ServerStorage"):GetAttribute("CultistActive") == true
 end
@@ -602,6 +607,10 @@ local function activeCharacter(plr)
 	end
 	-- players in the Stone Maze are out of its reach (only the Wall Crawler hunts there)
 	if not Biomes.allows("Brute", plr:GetAttribute("TombRoom")) then
+		return nil
+	end
+	-- players answering the Host's puzzle are off limits (HostAI sets InPuzzle)
+	if plr:GetAttribute("InPuzzle") then
 		return nil
 	end
 	local char = plr.Character
@@ -1244,7 +1253,8 @@ local function pickEmergeSpot(rooms, wantWall)
 			table.insert(positions, hrp.Position)
 			table.insert(ignore, char)
 			local r = roomAt(rooms, hrp.Position)
-			if r and not seen[r.idx] then
+			-- (never in the room where the Host is holding its game)
+			if r and not seen[r.idx] and r.idx ~= hostPuzzleRoom() then
 				seen[r.idx] = true
 				table.insert(occupied, r)
 			end
@@ -1726,6 +1736,9 @@ local function chaseStep(m, now)
 			if not (hum and hrp and hum.Health > 0) then
 				return
 			end
+			if target:GetAttribute("InPuzzle") then
+				return -- (they stepped into the Host's game mid-swing)
+			end
 			local off = hrp.Position - root.Position
 			if Vector3.new(off.X, 0, off.Z).Magnitude > ATTACK_REACH or math.abs(off.Y) > 9 then
 				return -- dodged
@@ -2010,10 +2023,32 @@ task.spawn(function()
 						nobody = nobody or Biomes.playerInMaze(plr)
 					end
 				end
+				-- the Host's game: it may not set foot in that room, and if everyone it could chase
+				-- is in there it sinks away and comes back out once they're done (chase rooms kept)
+				local puzzleIdx = hostPuzzleRoom()
+				local inPuzzleRoom = false
+				local hidingInPuzzle = false
+				if puzzleIdx then
+					local r = roomAt(rooms, M.root.Position)
+					inPuzzleRoom = r ~= nil and r.idx == puzzleIdx
+					if nearestDist == math.huge then
+						for _, plr in ipairs(Players:GetPlayers()) do
+							hidingInPuzzle = hidingInPuzzle or plr:GetAttribute("InPuzzle") == true
+						end
+					end
+				end
 				if mazeRoom then
 					dprint("it wandered into the Stone Maze, removing it")
 					removeBrute()
 					goUnderground(UNDERGROUND_ROOMS)
+				elseif inPuzzleRoom or hidingInPuzzle then
+					dprint("the Host's game is on: it sinks away until it's over")
+					local chaseEnd = phaseEndRoom
+					despawn(function()
+						setCycle("Underground", progress)
+						catchUp = true
+						emergeChaseEnd = chaseEnd
+					end)
 				elseif progress >= phaseEndRoom or nobody then
 					dprint(nobody and "nobody left it can reach: it sinks away" or "the chase is over: it sinks away")
 					despawn(function()

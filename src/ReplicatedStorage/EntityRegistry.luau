@@ -184,6 +184,27 @@ EntityRegistry.ENTRIES = {
 			.. "doorway behind you, sealing the way further back.\n\nThe tunnels don't let you retreat.",
 		lore = "The catacombs are said to have closed around every expedition that tried to turn back.",
 	},
+	{
+		id = "Host",
+		name = "THE HOST",
+		file = "CASE 09",
+		habitat = "The Catacombs, room 8 onward (never the caves)",
+		threat = "SEVERE",
+		radius = 45,
+		model = "Host",
+		view = { yaw = 180, pitch = -8, zoom = 1 },
+		description = "A thing in a top hat and a moth-eaten tailcoat, eighteen feet tall and mostly legs. Its neck "
+			.. "stretches when it's interested. Its grin is far too wide, its pupils are two red coals, and the card in "
+			.. "its hatband just says \"?\".",
+		behaviour = "Sometimes it is already standing in front of a room's exit when you walk in, and the planks won't "
+			.. "come off while it's there. It asks the room a question: a riddle, or a chess position with one winning "
+			.. "move. Everyone sees the same puzzle and what everyone else is pointing at, and anyone can hold LOCK IN "
+			.. "to answer for the group.\n\nRight, and it sulks off and the way is open. Wrong, and it vanishes, "
+			.. "reappears behind whoever locked the answer in, and eats them. Let the clock run out and it picks "
+			.. "someone at random. Then it goes back to the door and asks again, with that answer struck off.\n\n"
+			.. "The Brute will not set foot in a room where it is holding its game.",
+		lore = "Survivors describe it as polite. Every one of them mentions the applause.",
+	},
 }
 
 -- id -> entry, and each entry's position in the list
