@@ -15,7 +15,8 @@
 	LOCK IN to give the group's answer.
 	  RIGHT: it sulks, stamps, gives a slow sarcastic clap, tips its hat and vanishes. The door opens.
 	  WRONG: it does a delighted little dance, vanishes, and appears right behind whoever locked in
-	         the wrong answer, rears up over them and eats them (dead for real, no revive). Then it's
+	         the wrong answer, rears up over them and eats them, then spits them out DOWN (a teammate can revive them
+	         as usual; the last one standing dies). Then it's
 	         back at the door, laughing, and the game goes on (that answer struck off) for whoever
 	         is left.
 	  TIME UP: it eats somebody at random, and the game goes on with a fresh clock.
@@ -520,14 +521,19 @@ local function spotBehind(E, char, hrp)
 	return CFrame.lookAt(stand, stand + look)
 end
 
--- swallowed whole: the body goes, and the player is dead (for real: no going down, no revive)
+-- swallowed whole: the body vanishes for a moment (spitOut brings it back). Returns what it hid.
 local function swallow(plr, char)
 	char:SetAttribute("KilledBy", "Host")
+	local hidden = {}
 	for _, d in ipairs(char:GetDescendants()) do
 		if d:IsA("BasePart") or d:IsA("Decal") then
+			hidden[d] = d.Transparency
 			d.Transparency = 1
 		elseif d:IsA("ParticleEmitter") or d:IsA("Light") or d:IsA("BillboardGui") then
-			d.Enabled = false
+			if d.Enabled then
+				hidden[d] = true
+				d.Enabled = false
+			end
 		end
 	end
 	for _, tool in ipairs(char:GetChildren()) do
@@ -535,17 +541,39 @@ local function swallow(plr, char)
 			tool.Parent = plr:FindFirstChildOfClass("Backpack")
 		end
 	end
+	return hidden
 end
+-- the bite puts them DOWN, not dead: SpinetinglerRevive takes it from Health 0 (a teammate can
+-- revive them; if nobody else is standing they die there, as with any other monster)
 local function kill(plr, char)
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if not hum or char:GetAttribute("AllowDeath") then
 		return
 	end
-	-- (SpinetinglerRevive and SpinetinglerDowned let a body with AllowDeath die properly)
-	char:SetAttribute("AllowDeath", true)
-	hum:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
+	char:SetAttribute("KilledBy", "Host")
 	hum.Health = 0
-	hum:ChangeState(Enum.HumanoidStateType.Dead)
+end
+-- ...and spat back out on the floor, in view again, free to crawl
+local function spitOut(char, hrp, hidden, awayFrom)
+	if not char.Parent then
+		return
+	end
+	for d, v in pairs(hidden) do
+		if d.Parent then
+			if v == true then
+				d.Enabled = true
+			else
+				d.Transparency = v
+			end
+		end
+	end
+	char:SetAttribute("HostEaten", nil) -- (back on their feet later, they can be eaten again)
+	if hrp.Parent then
+		hrp.Anchored = false
+		local away = Vector3.new(hrp.Position.X - awayFrom.X, 0, hrp.Position.Z - awayFrom.Z)
+		away = away.Magnitude > 0.1 and away.Unit or Vector3.zero
+		hrp.AssemblyLinearVelocity = away * 18 + Vector3.new(0, 12, 0)
+	end
 end
 
 -- spits a few bones out after the meal
@@ -654,15 +682,17 @@ local function punish(E, submitter, key)
 		-- 5. the bite
 		task.wait(T.chomp)
 		play(E, "bite")
+		local hidden = {}
 		if char.Parent then
-			swallow(victim, char)
+			hidden = swallow(victim, char)
 		end
 		task.wait(0.18)
 		play(E, "bite2")
 		if char.Parent then
 			kill(victim, char)
 		end
-		-- (whatever happens from here on, the victim is dead: carry on even if a step is skipped)
+		-- spat out with the bones, whatever happens to the encounter in the meantime
+		task.delay(math.max(0, T.gulp - T.chomp - 0.18) + 0.25, spitOut, char, hrp, hidden, at.Position)
 
 		-- 6. chewing, the gulp, the bones
 		task.wait(math.max(0, T.gulp - T.chomp - 0.18))

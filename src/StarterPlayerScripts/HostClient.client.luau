@@ -267,7 +267,7 @@ local function beEaten(model, base)
 	end)
 	task.wait(T.chomp + 0.6)
 	RunService:UnbindFromRenderStep("HostEaten")
-	-- (the death screen and spectating take it from here)
+	-- (spat out DOWN: the downed screen takes it from here, or the death screen if nobody is left)
 	camera.FieldOfView = startFov
 	camera.CameraType = Enum.CameraType.Custom
 	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
