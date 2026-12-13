@@ -19,7 +19,7 @@
 ]]
 
 --// CONFIG ------------------------------------------------------
-local GAME_TITLE = "SPINETINGLER"
+local GAME_TITLE = "SO FAR BELOW"
 
 -- Runs once the loading screen is done.
 local function onGameStart()

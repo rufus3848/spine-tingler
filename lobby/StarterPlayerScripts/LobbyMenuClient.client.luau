@@ -20,7 +20,7 @@
 ]]
 
 --// CONFIG ------------------------------------------------------
-local GAME_TITLE = "UNDER BELOW"
+local GAME_TITLE = "SO FAR BELOW"
 local TAGLINE = "You're being watched."
 local LOCATION_TAG = "CATACOMBES DE PARIS  /  SURFACE" -- the small red line above the title
 local FOOTER = "A GAME BY RUFUS" -- bottom right

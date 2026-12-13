@@ -87,6 +87,8 @@ function Profile.publish(plr)
 	plr:SetAttribute("PerkPoints", d.perkPoints)
 	plr:SetAttribute("BestRoom", d.best)
 	plr:SetAttribute("EquippedPerks", table.concat(d.equipped, ","))
+	-- (FUNDS: changed only by the main place's Economy; shown here so the lobby menu has it too)
+	plr:SetAttribute("Money", type(d.money) == "number" and math.max(0, math.floor(d.money)) or 0)
 	plr:SetAttribute("ProfileSaving", prof.canSave)
 end
 

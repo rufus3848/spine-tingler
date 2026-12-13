@@ -64,8 +64,12 @@ HorrorUI.Textures = {
 }
 
 HorrorUI.Sounds = {
-	hover = { id = "rbxassetid://111612005166196", volume = 0.35 },
-	click = { id = "rbxassetid://88417291126033", volume = 0.55 },
+	-- hover: the same digital tick as click, fainter and higher, so moving over a button and
+	-- pressing it sound like one family
+	hover = { id = "rbxassetid://89765038046476", volume = 0.12, speed = 1.4, start = 0.045 },
+	-- a short, clean digital tick ("Futuristic UI Digital Click"): start skips its 45 ms lead-in so
+	-- it lands on the press; speed pitches it up a touch for a crisper, sleeker edge
+	click = { id = "rbxassetid://89765038046476", volume = 0.32, speed = 1.08, start = 0.045 },
 }
 
 local DEFAULT_SETTINGS = {
@@ -349,17 +353,25 @@ end
 
 -- UI sounds (one Sound each, reused)
 local soundCache = {}
+local lastPlayed = {} -- [kind] = os.clock() of its last play
 function HorrorUI.playSound(kind)
 	local def = HorrorUI.Sounds[kind]
 	if not def or def.id == "" then
 		return
 	end
+	-- (one sound per press: a button that plays its own click and UIClickSounds' click for every
+	-- button land in the same frame; the second is skipped instead of restarting the first)
+	local now = os.clock()
+	if lastPlayed[kind] and now - lastPlayed[kind] < 0.06 then
+		return
+	end
+	lastPlayed[kind] = now
 	local s = soundCache[kind]
 	if not s or not s.Parent then
-		s = make("Sound", { Name = "HUI_" .. kind, SoundId = def.id, Volume = def.volume }, SoundService)
+		s = make("Sound", { Name = "HUI_" .. kind, SoundId = def.id, Volume = def.volume, PlaybackSpeed = def.speed or 1 }, SoundService)
 		soundCache[kind] = s
 	end
-	s.TimePosition = 0
+	s.TimePosition = def.start or 0
 	s:Play()
 end
 

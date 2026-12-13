@@ -28,6 +28,12 @@
 	  and sprinting is faster and louder, and they stop the moment you stop.
 	- Other players' footsteps are heard too (positional).
 	- Optional heavy, deep footsteps for the brute.
+	- UNEASY (v2): every step is darker and closer (EQ) with a short stone-tunnel reverb, its pitch
+	  and loudness wander, grit crunches under some steps, and now and then a step lands a fraction
+	  late. Sometimes, for you alone, a fainter step answers a moment later from a few studs behind
+	  you, as if something is keeping pace.
+	- CROUCHING (the "Crouching" attribute, any player): a longer, slower stride, about a third as
+	  loud, muffled, with a soft scrape under each step. No grit, no echo.
 	- Roblox's own sounds (Running, Jumping, Landing, ...) are removed from
 	  every character, and your death sound replaces the default one.
 ]]
@@ -59,8 +65,36 @@ local STEP_DISTANCE_WALK = 3.5 -- studs between footsteps while walking
 local STEP_DISTANCE_SPRINT = 7.5 -- studs between footsteps while sprinting
 local VOLUME_WALK = 1.3
 local VOLUME_SPRINT = 2.2
-local PITCH_VARIATION = 0.08 -- random pitch change per step (0 = none)
+local PITCH_MIN, PITCH_MAX = 0.82, 1.02 -- every step lands somewhere in here: lower, heavier, never even
+local VOLUME_JITTER = 0.15 -- each step up to 15% louder or quieter
 local MAX_HEARING_DISTANCE = 70
+
+-- The unease (player steps only)
+local GRIT_ID = "rbxassetid://9118770617" -- grit and dirt (ProSoundEffects); a short slice of it
+local GRIT_REGION = NumberRange.new(0.45, 0.72) -- seconds: its densest crunch
+local GRIT_CHANCE = 0.35 -- share of steps with grit underfoot
+local GRIT_VOLUME = 0.18 -- relative to the step
+local HITCH_CHANCE = 1 / 9 -- a step that lands a fraction late, breaking the rhythm
+local HITCH_DELAY = NumberRange.new(0.05, 0.09)
+local ECHO_CHANCE = 1 / 7 -- your own step answered from behind you...
+local ECHO_GAP = 8 -- ...at most once every this many seconds
+local ECHO_DELAY = NumberRange.new(0.32, 0.48)
+local ECHO_DISTANCE = NumberRange.new(9, 14) -- studs behind you
+local ECHO_VOLUME = 0.35
+local ECHO_PITCH = NumberRange.new(0.76, 0.86)
+
+-- Crouching: slower and much quieter
+local STEP_DISTANCE_CROUCH = 3.4 -- at crouch speed (7) about 2 steps a second (walking is 2.6)
+local VOLUME_CROUCH_MUL = 0.32
+local PITCH_CROUCH = NumberRange.new(0.76, 0.86)
+local SCRAPE_ID = "rbxassetid://9117188909" -- a dry brush stroke (ProSoundEffects): a soft scrape
+local SCRAPE_REGION = NumberRange.new(0, 0.3)
+local SCRAPE_VOLUME = 0.12
+
+-- The sound of the place: darker steps (EQ, dB) and a short, tight stone reverb
+local EQ_LOW, EQ_MID, EQ_HIGH = 3, -2, -9
+local EQ_HIGH_CROUCH = -16 -- crouched steps are more muffled still
+local REVERB = { DecayTime = 0.9, Density = 1, Diffusion = 0.9, WetLevel = -14, DryLevel = 0 }
 
 local OTHER_PLAYERS_FOOTSTEPS = true -- hear other players walking
 
@@ -198,6 +232,7 @@ templateFolder.Parent = SoundService
 
 local stepTemplates = {} -- footstep sounds that loaded successfully
 local deathTemplate = nil
+local layerTemplates = {} -- ["grit" | "scrape"] = template (only if it loaded)
 local ready = false
 
 local function makeTemplate(id, name)
@@ -245,6 +280,17 @@ task.spawn(function()
 		if id then
 			table.insert(entries, { id = id, sound = makeTemplate(id, "StepTemplate") })
 		end
+	end
+
+	local layerEntries = {}
+	for kind, raw in pairs({ grit = GRIT_ID, scrape = SCRAPE_ID }) do
+		local id = normalizeId(raw)
+		if id then
+			table.insert(layerEntries, { id = id, kind = kind, sound = makeTemplate(id, "Layer_" .. kind) })
+		end
+	end
+	for _, e in ipairs(loadSounds(layerEntries)) do
+		layerTemplates[e.kind] = e.sound
 	end
 
 	local deathEntries = {}
@@ -321,15 +367,91 @@ local function ensurePool(tr)
 			s.RollOffMode = Enum.RollOffMode.InverseTapered
 			s.RollOffMinDistance = 6
 			s.RollOffMaxDistance = tr.hearing
+			local eq = Instance.new("EqualizerSoundEffect")
+			eq.LowGain, eq.MidGain, eq.HighGain = EQ_LOW, EQ_MID, EQ_HIGH
+			eq.Parent = s
+			local rv = Instance.new("ReverbSoundEffect")
+			for k, v in pairs(REVERB) do
+				rv[k] = v
+			end
+			rv.Parent = s
 			s.Parent = tr.root
 			table.insert(pool, s)
 		end
 	end
 	tr.pool = pool
+	-- the layers under player steps (one each is plenty: they are short and quiet)
+	tr.layers = {}
+	if tr.kind == "player" then
+		for kind, template in pairs(layerTemplates) do
+			local s = template:Clone()
+			s.Name = "Footstep" -- ("Footstep": the silencer leaves our own sounds alone)
+			s.PlaybackRegionsEnabled = true
+			s.PlaybackRegion = kind == "grit" and GRIT_REGION or SCRAPE_REGION
+			s.RollOffMode = Enum.RollOffMode.InverseTapered
+			s.RollOffMinDistance = 4
+			s.RollOffMaxDistance = tr.hearing * 0.6
+			s.Parent = tr.root
+			tr.layers[kind] = s
+		end
+	end
 	return #pool > 0
 end
 
-local function playStep(tr, volume)
+local function playLayer(tr, kind, volume, pitch)
+	local s = tr.layers and tr.layers[kind]
+	if s then
+		s.TimePosition = s.PlaybackRegion.Min
+		s.Volume = volume
+		s.PlaybackSpeed = pitch
+		s:Play()
+	end
+end
+
+-- a fainter step from a few studs behind you, a moment after yours (only you hear it)
+local lastEcho = 0
+local function echoStep(tr, volume)
+	if not tr.isLocal or os.clock() - lastEcho < ECHO_GAP or rng:NextNumber() > ECHO_CHANCE then
+		return
+	end
+	local template = stepTemplates[rng:NextInteger(1, #stepTemplates)]
+	if not template then
+		return
+	end
+	lastEcho = os.clock()
+	local root = tr.root
+	local back = -root.CFrame.LookVector * Vector3.new(1, 0, 1)
+	back = back.Magnitude > 0.1 and back.Unit or Vector3.new(0, 0, 1)
+	local side = Vector3.new(-back.Z, 0, back.X) * rng:NextNumber(-2.5, 2.5)
+	local at = root.Position + back * rng:NextNumber(ECHO_DISTANCE.Min, ECHO_DISTANCE.Max) + side - Vector3.new(0, 2.5, 0)
+	task.delay(rng:NextNumber(ECHO_DELAY.Min, ECHO_DELAY.Max), function()
+		local spot = Instance.new("Part")
+		spot.Anchored, spot.CanCollide, spot.CanQuery, spot.CanTouch = true, false, false, false
+		spot.Transparency, spot.Size = 1, Vector3.new(0.2, 0.2, 0.2)
+		spot.CFrame = CFrame.new(at)
+		local s = template:Clone()
+		s.Name = "Footstep"
+		s.Volume = volume * ECHO_VOLUME
+		s.PlaybackSpeed = rng:NextNumber(ECHO_PITCH.Min, ECHO_PITCH.Max)
+		s.RollOffMode = Enum.RollOffMode.InverseTapered
+		s.RollOffMinDistance, s.RollOffMaxDistance = 4, 40
+		local eq = Instance.new("EqualizerSoundEffect")
+		eq.LowGain, eq.MidGain, eq.HighGain = EQ_LOW, EQ_MID, EQ_HIGH - 4
+		eq.Parent = s
+		local rv = Instance.new("ReverbSoundEffect")
+		for k, v in pairs(REVERB) do
+			rv[k] = v
+		end
+		rv.WetLevel = REVERB.WetLevel + 4 -- (further off: a little more room in it)
+		rv.Parent = s
+		s.Parent = spot
+		spot.Parent = workspace
+		s:Play()
+		game:GetService("Debris"):AddItem(spot, 2.5)
+	end)
+end
+
+local function playStep(tr, volume, crouched)
 	if not ensurePool(tr) then
 		return
 	end
@@ -342,8 +464,25 @@ local function playStep(tr, volume)
 	local s = #free > 0 and free[rng:NextInteger(1, #free)] or tr.pool[rng:NextInteger(1, #tr.pool)]
 	tr.lastSound = s
 	s.TimePosition = 0
+	volume *= 1 + rng:NextNumber(-VOLUME_JITTER, VOLUME_JITTER)
+	local eq = s:FindFirstChildOfClass("EqualizerSoundEffect")
+	if tr.kind == "brute" then
+		s.PlaybackSpeed = tr.pitch * rng:NextNumber(0.94, 1.06)
+	elseif crouched then
+		volume *= VOLUME_CROUCH_MUL
+		s.PlaybackSpeed = rng:NextNumber(PITCH_CROUCH.Min, PITCH_CROUCH.Max)
+		playLayer(tr, "scrape", volume * SCRAPE_VOLUME / VOLUME_CROUCH_MUL, rng:NextNumber(0.75, 0.9))
+	else
+		s.PlaybackSpeed = rng:NextNumber(PITCH_MIN, PITCH_MAX)
+		if rng:NextNumber() < GRIT_CHANCE then
+			playLayer(tr, "grit", volume * GRIT_VOLUME, rng:NextNumber(0.9, 1.15))
+		end
+		echoStep(tr, volume)
+	end
+	if eq then
+		eq.HighGain = crouched and EQ_HIGH_CROUCH or EQ_HIGH
+	end
 	s.Volume = volume
-	s.PlaybackSpeed = tr.pitch * (1 + rng:NextNumber(-PITCH_VARIATION, PITCH_VARIATION))
 	s:Play()
 	if tr.isLocal then
 		status.steps += 1
@@ -390,6 +529,10 @@ local function stepTracker(tr, dt)
 		stepDist = STEP_DISTANCE_WALK + (STEP_DISTANCE_SPRINT - STEP_DISTANCE_WALK) * t
 		volume = VOLUME_WALK + (VOLUME_SPRINT - VOLUME_WALK) * t
 	end
+	local crouched = tr.kind == "player" and tr.char:GetAttribute("Crouching") == true
+	if crouched then
+		stepDist = STEP_DISTANCE_CROUCH
+	end
 
 	-- standing still: get ready so the first step comes quickly after you start moving
 	if flat < 0.003 then
@@ -415,7 +558,12 @@ local function stepTracker(tr, dt)
 	tr.travelled += flat
 	if tr.travelled >= stepDist then
 		tr.travelled -= stepDist
-		playStep(tr, volume)
+		if tr.kind == "player" and not crouched and rng:NextNumber() < HITCH_CHANCE then
+			-- (a step a fraction late: the rhythm stumbles)
+			task.delay(rng:NextNumber(HITCH_DELAY.Min, HITCH_DELAY.Max), playStep, tr, volume, false)
+		else
+			playStep(tr, volume, crouched)
+		end
 	end
 end
 
