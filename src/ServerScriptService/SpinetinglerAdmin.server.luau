@@ -34,6 +34,7 @@ local ServerStorage = game:GetService("ServerStorage")
 local ADMINS = {
 	[141032777] = true, -- CulturedRufus
 	[2654835011] = true, -- Xincorp
+	[3771331829] = true, -- Graciouswetfart5
 }
 local COOLDOWN = 3 -- seconds between commands
 --// END CONFIG --------------------------------------------------
