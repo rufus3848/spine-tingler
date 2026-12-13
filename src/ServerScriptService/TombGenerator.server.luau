@@ -15,7 +15,9 @@
 	  click: it refills your stamina and gives a short speed boost.
 	- Walk up to an item and press E to pick it up (a prompt shows its
 	  name and the key). It goes into the HUD inventory.
-	- Equip the axe (1-4), then click (or press E at the planks) to chop.
+	- Equip the axe (1-4), then click (or press E at the planks or an ore deposit) to swing it.
+	  The swing itself is animated on every player's screen (SpinetinglerAxe); the server decides
+	  what it hit (ReplicatedStorage.AxeConfig.findTarget) and chops the planks / mines the ore.
 	- Press Backspace to drop the item you are holding.
 	- Each player has a "TombRoom" attribute = current room number.
 	- Rooms come in different sizes: tight winding passages under a low ceiling,
@@ -34,6 +36,7 @@ local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local MansionBuilder = require(game:GetService("ServerScriptService"):WaitForChild("MansionBuilder"))
+local AxeConfig = require(ReplicatedStorage:WaitForChild("AxeConfig"))
 
 if not RunService:IsServer() then
 	warn("[Tomb] This must be a normal Script in ServerScriptService, not a LocalScript (and not inside another script).")
@@ -402,13 +405,24 @@ local sfxRemote = Instance.new("RemoteEvent")
 sfxRemote.Name = "SpinetinglerSFX"
 sfxRemote.Parent = ReplicatedStorage
 
-local function playSfx(kind, pos, delay)
-	if delay and delay > 0 then
-		task.delay(delay, function()
+-- `except` (optional): a player who already heard it (their own swing plays its sounds instantly
+-- on their screen, so the server only sends it to everyone else)
+local function playSfx(kind, pos, delay, except)
+	local function send()
+		if except then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= except then
+					sfxRemote:FireClient(p, kind, pos)
+				end
+			end
+		else
 			sfxRemote:FireAllClients(kind, pos)
-		end)
+		end
+	end
+	if delay and delay > 0 then
+		task.delay(delay, send)
 	else
-		sfxRemote:FireAllClients(kind, pos)
+		send()
 	end
 end
 
@@ -475,12 +489,12 @@ local function rnd(a, b)
 	return rng:NextNumber(a, b)
 end
 
-local function swingSound(pos)
-	playSfx("swing", pos)
+local function swingSound(pos, except)
+	playSfx("swing", pos, nil, except)
 end
 
-local function chopSound(pos)
-	playSfx("chop", pos)
+local function chopSound(pos, except)
+	playSfx("chop", pos, nil, except)
 end
 
 local function snapSound(pos, delay)
@@ -596,7 +610,7 @@ plankEvent.Event:Connect(function(pos, last, plank, fromPos)
 	end
 end)
 
-local function chopBarrier(hitbox, fromPos)
+local function chopBarrier(hitbox, fromPos, swinger)
 	local now = os.clock()
 	if now - (hitbox:GetAttribute("LastHit") or 0) < CHOP_COOLDOWN then
 		return
@@ -622,7 +636,7 @@ local function chopBarrier(hitbox, fromPos)
 		local d = (pos - fromPos) * Vector3.new(1, 0, 1)
 		push = d.Magnitude > 0.1 and d.Unit or push
 	end
-	chopSound(pos)
+	chopSound(pos, swinger)
 	for i = 1, math.min(toBreak, #boards) do
 		snapSound(boards[i].Position, (i - 1) * 0.05)
 		local b = boards[i]
@@ -654,8 +668,8 @@ local function nearestBarrier(hrp)
 	return best
 end
 
--- Builds the axe Tool with its Handle at handleCF
-local function makeAxe(handleCF)
+-- The old axe, built from parts (used only when the Blender model isn't in the place)
+local function makeAxeFromParts(handleCF)
 	local tool = Instance.new("Tool")
 	tool.Name = "Axe"
 	tool.ToolTip = "Axe"
@@ -757,53 +771,141 @@ local function makeAxe(handleCF)
 	glow.Shadows = false
 	glow.Parent = handle
 
-	-- Clicking swings the axe in an overhead chop; the hit lands at the bottom of the swing
-	local baseGrip = tool.Grip
-	local swinging = false
-	local function pose(a)
-		tool.Grip = baseGrip * CFrame.Angles(a, 0, 0)
+	return tool
+end
+
+-- The Blender axe: ReplicatedStorage.ToolModels.SalvagedAxe (GripRef, AxeBody, AxeGlow; see AxeConfig).
+-- The Tool's Handle is an invisible rod along the shaft (it's what collides when the axe is dropped);
+-- the meshes are welded onto it so the hand closes round the grip tape.
+local function axeTemplate()
+	local folder = ReplicatedStorage:FindFirstChild("ToolModels")
+	local m = folder and folder:FindFirstChild("SalvagedAxe")
+	if m and m:FindFirstChild("GripRef") and m:FindFirstChild("AxeBody") then
+		return m
 	end
-	local function sweep(from, to, time)
-		local t0 = os.clock()
-		while true do
-			local k = math.min((os.clock() - t0) / time, 1)
-			pose(from + (to - from) * k)
-			if k >= 1 then
-				break
+	return nil
+end
+
+local function makeAxeFromMesh(handleCF, template)
+	local tool = Instance.new("Tool")
+	tool.Name = "Axe"
+	tool.ToolTip = "Salvaged Axe"
+	tool.CanBeDropped = false
+	tool.RequiresHandle = true
+
+	local gripRef = template.GripRef.CFrame
+	local bottom = template:GetAttribute("ShaftBottom") or -1 -- studs along the shaft from the grip
+	local top = template:GetAttribute("ShaftTop") or 2.5
+	local mid = (bottom + top) / 2
+
+	local handle = Instance.new("Part")
+	handle.Name = "Handle"
+	handle.Size = Vector3.new(0.3, top - bottom, 0.3)
+	handle.Transparency = 1
+	handle.CFrame = handleCF
+	handle.CustomPhysicalProperties = PhysicalProperties.new(2, 0.6, 0.1)
+	handle.Parent = tool
+	tool.Grip = CFrame.new(0, -mid, 0) -- the hand is on the grip tape, below the rod's middle
+	local gripWorld = handleCF * CFrame.new(0, -mid, 0)
+
+	for _, name in ipairs({ "AxeBody", "AxeGlow" }) do
+		local src = template:FindFirstChild(name)
+		if src and src:IsA("BasePart") then
+			local p = src:Clone()
+			for _, d in ipairs(p:GetChildren()) do
+				if not d:IsA("SurfaceAppearance") then
+					d:Destroy()
+				end
 			end
-			RunService.Heartbeat:Wait()
+			p.Anchored = false
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.Massless = true
+			p.CFrame = gripWorld * gripRef:ToObjectSpace(src.CFrame)
+			if name == "AxeGlow" then
+				p.Material = Enum.Material.Neon
+				p.Color = AxeConfig.GLOW_COLOR
+				p.Transparency = AxeConfig.GLOW_IDLE
+				p.CastShadow = false
+			end
+			p.Parent = tool
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = handle
+			weld.Part1 = p
+			weld.Parent = p
 		end
 	end
 
-	tool.Activated:Connect(function()
-		if swinging then
-			return
-		end
-		local char = tool.Parent
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if not hrp or not hum or hum.Health <= 0 then
-			return
-		end
-		swinging = true
-		task.spawn(function()
-			sweep(0, 0.85, 0.09) -- wind up, axe goes back over the shoulder
-			swingSound(hrp.Position)
-			sweep(0.85, -1.15, 0.07) -- the chop
-			local hb = tool.Parent == char and nearestBarrier(hrp)
-			if hb then
-				chopBarrier(hb, hrp.Position)
-			end
-			task.wait(0.03)
-			sweep(-1.15, 0, 0.15) -- recover
-			pose(0)
-			swinging = false
-		end)
-	end)
+	local glow = Instance.new("PointLight")
+	glow.Name = "ItemGlow"
+	glow.Color = Color3.fromRGB(255, 230, 180)
+	glow.Range = 9
+	glow.Brightness = 0.5
+	glow.Shadows = false
+	glow.Parent = handle
+	return tool
+end
 
+-- Builds the axe Tool with its Handle at handleCF. Swinging is handled below (AxeSwing).
+local function makeAxe(handleCF)
+	local template = axeTemplate()
+	local tool = template and makeAxeFromMesh(handleCF, template) or makeAxeFromParts(handleCF)
 	CollectionService:AddTag(tool, ITEM_TAG)
 	return tool
 end
+
+--// SWINGING THE AXE ---------------------------------------------
+-- The client animates its own swing at once and tells the server (AxeSwing, with an optional hint:
+-- the plank hitbox or ore deposit whose E prompt was pressed). The server checks the axe is really in
+-- your hands and the swing rate, marks the swing on the Tool (SwingAt/SwingN: every other screen
+-- animates it), and when the blade comes down works out for itself what was hit.
+local swingRemote = Instance.new("RemoteEvent")
+swingRemote.Name = "AxeSwing"
+swingRemote.Parent = ReplicatedStorage
+
+local lastSwing = {}
+swingRemote.OnServerEvent:Connect(function(plr, hint)
+	local char = plr.Character
+	local tool = char and char:FindFirstChild("Axe")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not (tool and tool:IsA("Tool") and hum and hrp) or hum.Health <= 0 or char:GetAttribute("Downed") then
+		return
+	end
+	local now = os.clock()
+	if now - (lastSwing[plr] or -math.huge) < AxeConfig.SERVER_MIN_GAP then
+		return
+	end
+	lastSwing[plr] = now
+	if typeof(hint) ~= "Instance" then
+		hint = nil -- (findTarget only ever takes a hint that is a real plank hitbox or deposit in reach)
+	end
+	tool:SetAttribute("SwingAt", workspace:GetServerTimeNow())
+	tool:SetAttribute("SwingN", (tool:GetAttribute("SwingN") or 0) + 1)
+	task.delay(AxeConfig.WINDUP * 0.7, function()
+		if tool.Parent == char then
+			swingSound(hrp.Position, plr)
+		end
+	end)
+	task.delay(AxeConfig.IMPACT_AT, function()
+		if tool.Parent ~= char or hum.Health <= 0 or char:GetAttribute("Downed") then
+			return
+		end
+		local kind, target = AxeConfig.findTarget(hrp.CFrame, CollectionService:GetTagged(BARRIER_TAG), CollectionService:GetTagged("OreDeposit"), hint)
+		if kind == "barrier" then
+			chopBarrier(target, hrp.Position, plr)
+		elseif kind == "ore" then
+			local oreAxe = game:GetService("ServerStorage"):FindFirstChild("OreAxe") -- (made by OreSystem)
+			if oreAxe then
+				oreAxe:Invoke("hit", plr, target)
+			end
+		end
+	end)
+end)
+Players.PlayerRemoving:Connect(function(plr)
+	lastSwing[plr] = nil
+end)
 
 
 -- Stamina syringe: equip it and click. The player's Sprint script reacts to the
@@ -955,21 +1057,17 @@ local function buildPlanks(model, C, s)
 	hitbox:SetAttribute("HitsLeft", PLANK_HITS)
 	CollectionService:AddTag(hitbox, BARRIER_TAG)
 
-	-- E also chops, as long as the player is holding the axe
+	-- E swings the axe at it (SpinetinglerAxe sends the swing through AxeSwing like a click, and
+	-- shows "Chop (equip the axe)" when you aren't holding one), so the server does nothing here
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ObjectText = "Boarded up"
-	prompt.ActionText = "Chop (equip the axe)"
+	prompt.ActionText = "Chop"
+	prompt:SetAttribute("AxePrompt", "Chop")
 	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.HoldDuration = 0
 	prompt.MaxActivationDistance = 12
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = hitbox
-	prompt.Triggered:Connect(function(plr)
-		if plr.Character and plr.Character:FindFirstChild("Axe") then
-			local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
-			chopBarrier(hitbox, hrp and hrp.Position)
-		end
-	end)
 
 	folder.Parent = model
 end

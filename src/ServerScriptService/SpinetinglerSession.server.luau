@@ -54,14 +54,15 @@ local returnRemote = Instance.new("RemoteEvent")
 returnRemote.Name = "ReturnToMenu"
 returnRemote.Parent = ReplicatedStorage
 
--- Crouching: each player tells the server when they crouch, and it is copied onto
--- their character so every other player can pose it (SpinetinglerSprint)
+-- Crouching and sliding: each player tells the server when they crouch / slide, and it is copied
+-- onto their character so every other player can pose it (SpinetinglerSprint)
 local crouchRemote = Instance.new("RemoteEvent")
 crouchRemote.Name = "SetCrouch"
 crouchRemote.Parent = ReplicatedStorage
-crouchRemote.OnServerEvent:Connect(function(plr, crouching)
+crouchRemote.OnServerEvent:Connect(function(plr, crouching, sliding)
 	if typeof(crouching) == "boolean" and plr.Character then
 		plr.Character:SetAttribute("Crouching", crouching or nil)
+		plr.Character:SetAttribute("Sliding", (typeof(sliding) == "boolean" and sliding and crouching) or nil)
 	end
 end)
 

@@ -60,6 +60,16 @@ duplicate instead of deleting it). Delete the old one in Studio by hand if you r
 - `ServerStorage.BruteRigOld` (the previous burnt-flesh brute),
   `ServerStorage.BruteRigPale`, `ServerStorage.OriginalTextures`: old backups, optional.
 - `Workspace.MenuCamera`: optional menu camera part.
+- `ReplicatedStorage.ToolModels.SalvagedAxe`: the Blender axe (13 Dec 2026; source and bake script in
+  `assets/SalvagedAxe/source/build_axe.py`, model asset 136786008370457, maps: axe normal 140501836697248,
+  rough 106451599167464, metal 89485147696691; glove normal 74591807222243, rough 116232826389694; colour maps
+  are the importer's). Parts: `GripRef` (hand position; Y up the shaft, -Z = edge direction), `AxeBody`,
+  `AxeGlow` (Neon LEDs), `ViewHand` + `HandGlow` (first-person glove only). Attributes `ShaftBottom`/`ShaftTop`
+  (studs from the grip). Imported GLB arrives 1 m = 1 stud and turned 180 deg about Y: Blender (x, y, z) ->
+  part space (-x, z, y); scaled by 1/0.28. Missing -> TombGenerator falls back to the old part-built axe.
+- Ore scripts are Studio-only (OreConfig, OreSystem, OreClient...). Since 13 Dec mining needs the axe:
+  `OreConfig.ORES[ore].hits` blows per piece; OreSystem exposes `ServerStorage.OreAxe` (BindableFunction,
+  `Invoke("hit", player, deposit)`), fires OreFx `"hit"` (model, ore, userId, progress) and the `oreHit` sound.
 - `ServerStorage.CultistRig` (Hood, Robe, ArmL, ArmR, HandL, HandR) and `ServerStorage.DemonRig`
   (Head, Torso, ArmL, Blade, LegL, LegR): generated meshes, feet on the origin, facing -Z. The
   `CultistModel` / `DemonModel` modules add joints, eyes and root in code (the demon falls back to parts).
@@ -84,6 +94,12 @@ All RemoteEvents/BindableEvents are created at runtime by the scripts (nothing t
 `CultistScare` (CultistAI), `DemonKill` (DemonAI), `AdminCommand` (SpinetinglerAdmin: admins by UserId in its CONFIG; the menu is
 `SpinetinglerAdminMenu`, key P), `ServerStorage.AdminTeleportToCave` (TombGenerator),
 `EntityDiscovered` (EntityIndex, server -> client only: the NEW ENTRY note).
+`AxeSwing` (TombGenerator, client -> server, optional hint = the plank hitbox / deposit whose E prompt was
+pressed; server rate-limits, stamps `SwingAt`/`SwingN` on the Tool, and resolves the hit itself with
+`ReplicatedStorage.AxeConfig.findTarget`). Prompts with an `AxePrompt` attribute ("Chop"/"Mine") are swung at by
+`SpinetinglerAxe` (it equips the axe from the backpack if needed); the server no longer chops on prompt Triggered.
+`SetCrouch` now takes (crouching, sliding) and sets the character's `Crouching` and `Sliding` attributes.
+`playSfx(kind, pos, delay, except)` in TombGenerator skips `except` (the swinger already heard it locally).
 Monster state is shared through attributes on the monster model (`State`, `FlashCount`,
 `AttackCount`, `BreakCount`, `Crawl`, `TargetUserId`, `Jumpscare`). `Room_1` carries a
 `MonsterStart` attribute (centre of the cultist chamber behind it), where the first monster spawns. Lights tagged

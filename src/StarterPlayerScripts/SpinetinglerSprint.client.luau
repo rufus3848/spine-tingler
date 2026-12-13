@@ -34,6 +34,17 @@
 	  were running, the view drops low and tilts, then you come up (or stay
 	  crouched if you keep holding C). Costs a little stamina (StaminaConfig DASH_COST).
 
+	SLIDE + BUNNY HOP (v6):
+	- A slide scrapes over the gravel (a looped scrape that fades and drops in pitch as you slow),
+	  your body drops into a real slide pose (lead leg out, trailing leg tucked, leaning back; every
+	  player sees it through the "Sliding" character attribute), and the view rolls, shudders with
+	  the ground and widens.
+	- Jump out of a slide and you keep its speed. Jump again the moment you land (hold Space) and
+	  every hop adds speed (HOP_GAIN, HOP_ADD) up to HOP_MAX; land with C held to slide again at that
+	  speed. Miss the hop window and the extra speed bleeds off smoothly instead of stopping dead.
+	- At speed: running into a wall square-on stops the hop; at an angle you glance along it.
+	  Bumps don't count as hops (you must actually jump), and you can't trip over at speed.
+
 	In first person the arms use Roblox's built-in run animation. To use
 	your own animation, paste its id into SPRINT_ANIMATION_ID.
 ]]
@@ -58,12 +69,24 @@ local CROUCH_HEIGHT = 1.6 -- how far the view drops when crouching (studs)
 local SLIDE_SPEED = 54 -- speed at the start of a slide
 local SLIDE_TIME = 0.8 -- seconds a slide lasts
 local SLIDE_HEIGHT = 2.3 -- how far the view drops during a slide
-local SLIDE_TILT = 6 -- degrees the view rolls during a slide
+local SLIDE_TILT = 8 -- degrees the view rolls during a slide
 local SLIDE_FOV = 14 -- extra field of view during a slide
 local SLIDE_COOLDOWN = 0.45
 local SLIDE_STAMINA -- (stamina per slide: ReplicatedStorage.StaminaConfig DASH_COST)
-local SLIDE_JUMP_DRAG = 0.15 -- jumping out of a slide keeps its speed in the air; this much is lost per second
+local SLIDE_JUMP_DRAG = 0.06 -- jumping out of a slide keeps its speed in the air; this share is lost per second
 local SLIDE_JUMP_STEER = 2.5 -- how quickly you can turn in the air after a slide jump
+local SLIDE_SHAKE = 0.35 -- degrees the view shudders over the ground at full slide speed
+local SLIDE_SCRAPE_ID = "rbxassetid://9114658419" -- the gravel scrape looped under a slide (Pro Sound Effects)
+local SLIDE_SCRAPE_VOLUME = 0.6
+
+-- Bunny hopping (jumping again the moment you land after a slide jump)
+local HOP_FIRST_GAIN = 1.06 -- jumping out of a slide multiplies its speed by this
+local HOP_GAIN = 1.12 -- every hop after that multiplies your speed by this...
+local HOP_ADD = 3 -- ...and adds this
+local HOP_MAX = 84 -- the fastest bunny hopping can take you (sprint is 38, a slide starts at 54)
+local HOP_WINDOW = 0.16 -- seconds after landing in which a jump still counts as a hop
+local HOP_BLEED = 3 -- once you stop hopping, how quickly the extra speed bleeds away (higher = quicker)
+local HOP_FOV = 16 -- extra field of view at HOP_MAX
 
 -- Stamina syringe (picked up in the tomb, equipped and clicked)
 local SYRINGE_BOOST_TIME = 3 -- seconds the boost lasts
@@ -222,9 +245,15 @@ local t = 0
 local crouchAlpha, slideAlpha = 0, 0
 local slideT, slideDir, slideSide, lastSlide = 0, Vector3.zero, 1, -99
 local slideStart = 0 -- speed this slide started at
-local carrySpeed, carryDir = 0, Vector3.zero -- momentum kept from a slide jump until you land
+local carrySpeed, carryDir = 0, Vector3.zero -- momentum kept from a slide jump / bunny hops
+local landT = nil -- seconds since touching down while carrying hop speed (nil = in the air)
+local hopCount = 0
+local tripOff = false -- FallingDown/Ragdoll switched off by us while moving fast
+local sentSliding = false
+local shakeT = 0
 local crouchWasDown = false
 local sentCrouch = false -- what the server was last told (so other players see the pose)
+local sentSlideToServer = false
 
 -- The camera tilt we added last frame (so it can be removed before the next one)
 local lastTilt = CFrame.new()
@@ -288,6 +317,7 @@ local function setup(character)
 	speedBlend, speedS, airTime = 0, 0, 0
 	land, landVel, prevVelY = 0, 0, 0
 	slideT, crouchAlpha, slideAlpha, carrySpeed = 0, 0, 0, 0
+	landT, hopCount, tripOff = nil, 0, false
 	hum.WalkSpeed = WALK_SPEED
 
 	hum.StateChanged:Connect(function(_, new)
@@ -341,12 +371,32 @@ local function crouchHeld()
 	return false
 end
 
--- the whoosh of a slide (the axe-swing sound from SpinetinglerSFX)
-local function playSlideSound()
-	local sfx = player:FindFirstChild("PlayerScripts") and player.PlayerScripts:FindFirstChild("SpinetinglerSFX")
-	local ev = sfx and sfx:FindFirstChild("Play")
+-- one-shot sounds from SpinetinglerSFX ("slideStart", "hopLand")
+local function sfx(kind)
+	local s = player:FindFirstChild("PlayerScripts") and player.PlayerScripts:FindFirstChild("SpinetinglerSFX")
+	local ev = s and s:FindFirstChild("Play")
 	if ev then
-		ev:Fire("swing")
+		ev:Fire(kind, hrp and hrp.Position)
+	end
+end
+
+-- the gravel scrape under a slide: looped, its volume and pitch follow the slide's speed
+local scrape = Instance.new("Sound")
+scrape.Name = "SlideScrape"
+scrape.SoundId = SLIDE_SCRAPE_ID
+scrape.Looped = true
+scrape.Volume = 0
+scrape.Parent = game:GetService("SoundService")
+local function updateScrape(amount, speedFrac)
+	if amount > 0.02 then
+		scrape.Volume = SLIDE_SCRAPE_VOLUME * amount * (0.35 + 0.65 * speedFrac)
+		scrape.PlaybackSpeed = 0.78 + 0.4 * speedFrac
+		if not scrape.IsPlaying then
+			scrape.TimePosition = math.random() * 1.5 -- (never the same stretch of gravel twice)
+			scrape:Play()
+		end
+	elseif scrape.IsPlaying then
+		scrape:Stop()
 	end
 end
 
@@ -402,6 +452,17 @@ local function step(dt)
 		kick, kickVel, inertiaPitch, inertiaRoll = 0, 0, 0, 0
 		wasSprinting, prevFlat = false, Vector3.zero
 		slideT, crouchAlpha, slideAlpha, carrySpeed = 0, 0, 0, 0
+		landT, hopCount = nil, 0
+		updateScrape(0, 0)
+		if tripOff and alive then
+			tripOff = false
+			hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
+			hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, true)
+		end
+		sentSlideToServer = false
+		if player:GetAttribute("Sliding") then
+			player:SetAttribute("Sliding", nil)
+		end
 		if sentCrouch then
 			sentCrouch = false
 			local remote = game:GetService("ReplicatedStorage"):FindFirstChild("SetCrouch")
@@ -477,36 +538,61 @@ local function step(dt)
 	local flat = Vector3.new(vel.X, 0, vel.Z).Magnitude
 
 	-- Slide: press crouch while running fast
-	-- Landing from a slide jump with crouch held goes straight into another slide at the kept speed
+	-- Landing from a slide jump / hop with crouch held goes straight into another slide at the kept speed
 	local grounded = hum.FloorMaterial ~= Enum.Material.Air -- (not the forgiving onGround: this must be exact)
 	local chain = carrySpeed > 0 and grounded and crouchDown
 	if (crouchPressed or chain) and slideT <= 0 and onGround and flat > SPRINT_SPEED * 0.6
-		and (chain or os.clock() - lastSlide > SLIDE_COOLDOWN) and (not STAMINA_ENABLED or stamina >= SLIDE_STAMINA) then
+		and (chain or os.clock() - lastSlide > SLIDE_COOLDOWN) and (not STAMINA_ENABLED or chain or stamina >= SLIDE_STAMINA) then
 		slideT = SLIDE_TIME
 		lastSlide = os.clock()
 		slideDir = Vector3.new(vel.X, 0, vel.Z).Unit
-		slideStart = chain and math.max(carrySpeed, CROUCH_SPEED) or SLIDE_SPEED + SYRINGE_SPEED_BONUS * boostAlpha
-		carrySpeed = 0
+		slideStart = chain and math.clamp(carrySpeed, CROUCH_SPEED, HOP_MAX) or SLIDE_SPEED + SYRINGE_SPEED_BONUS * boostAlpha
+		carrySpeed, landT = 0, nil
 		slideSide = moveDir:Dot(cam.CFrame.RightVector) < 0 and 1 or -1
-		if STAMINA_ENABLED then
+		if STAMINA_ENABLED and not chain then -- (chaining hops into slides is free: you earned that speed)
 			stamina = math.max(0, stamina - SLIDE_STAMINA)
 			regenTimer = REGEN_DELAY
 		end
 		kickVel -= 30
-		playSlideSound()
+		sfx("slideStart")
 	end
 	local sliding = slideT > 0
 	if sliding and hum.FloorMaterial == Enum.Material.Air and vel.Y > 1 then
 		-- jumped out of the slide (caught the instant you leave the floor): keep its speed through the air
 		local k = math.clamp(slideT / SLIDE_TIME, 0, 1) ^ 0.7
-		carrySpeed = CROUCH_SPEED + (slideStart - CROUCH_SPEED) * k
+		carrySpeed = math.min(HOP_MAX, (CROUCH_SPEED + (slideStart - CROUCH_SPEED) * k) * HOP_FIRST_GAIN)
 		carryDir = slideDir
 		slideT = 0
 		sliding = false
+		hopCount, landT = 1, nil
 	end
-	if carrySpeed > 0 and grounded and not sliding then
-		carrySpeed = 0 -- landed without chaining a slide: back to normal running
+
+	-- Bunny hopping: touch down, then leave the floor again within HOP_WINDOW by jumping = a hop
+	if carrySpeed > 0 and not sliding then
+		if grounded then
+			if not landT then
+				landT = 0
+				sfx("hopLand")
+				landVel -= 1.2 + 0.02 * carrySpeed -- a little dip in the view as you land
+			else
+				landT += dt
+			end
+			if landT > HOP_WINDOW then
+				-- missed it: back to running, the extra speed bleeds off (below) instead of stopping dead
+				hum.WalkSpeed = carrySpeed
+				carrySpeed, landT, hopCount = 0, nil, 0
+			end
+		elseif landT then
+			if vel.Y > 5 then
+				-- jumped again in time (a bump or a step down doesn't count: you have to jump)
+				carrySpeed = math.min(HOP_MAX, carrySpeed * HOP_GAIN + HOP_ADD)
+				hopCount += 1
+				kickVel -= 6
+			end
+			landT = nil
+		end
 	end
+
 	if sliding then
 		slideT -= dt
 		local k = math.clamp(slideT / SLIDE_TIME, 0, 1) ^ 0.7 -- fast at first, easing out
@@ -527,7 +613,7 @@ local function step(dt)
 			hrp.AssemblyLinearVelocity = Vector3.new(v.X, vel.Y, v.Z)
 		end
 	elseif carrySpeed > 0 then
-		-- in the air after a slide jump: momentum, with a little steering
+		-- in the air (or the instant after landing) during a slide jump / hop: momentum, with a little steering
 		if moving then
 			local want = Vector3.new(moveDir.X, 0, moveDir.Z).Unit
 			local turned = carryDir:Lerp(want, math.min(1, SLIDE_JUMP_STEER * dt))
@@ -536,21 +622,62 @@ local function step(dt)
 			end
 		end
 		carrySpeed *= 1 - SLIDE_JUMP_DRAG * dt
-		hum.WalkSpeed = carrySpeed
-		hrp.AssemblyLinearVelocity = Vector3.new(carryDir.X * carrySpeed, vel.Y, carryDir.Z * carrySpeed)
+		-- walls: look ahead at chest and knee height. Square-on stops the hop, at an angle you glance off
+		local params = RaycastParams.new()
+		params.FilterDescendantsInstances = { hrp.Parent }
+		local reach = carrySpeed * dt + 1.6
+		for _, h in ipairs({ 0.5, -hum.HipHeight * 0.6 }) do
+			local hit = workspace:Raycast(hrp.Position + Vector3.new(0, h, 0), carryDir * reach, params)
+			if hit and math.abs(hit.Normal.Y) < 0.5 and hit.Instance.CanCollide then
+				local n = Vector3.new(hit.Normal.X, 0, hit.Normal.Z).Unit
+				local into = -carryDir:Dot(n)
+				if into > 0.75 then
+					carrySpeed = 0
+				else
+					local along = carryDir - n * carryDir:Dot(n)
+					if along.Magnitude > 0.05 then
+						carryDir = along.Unit
+					end
+					carrySpeed *= 1 - math.max(0, into) * 0.6
+				end
+				break
+			end
+		end
+		if carrySpeed > 0 then
+			hum.WalkSpeed = carrySpeed
+			hrp.AssemblyLinearVelocity = Vector3.new(carryDir.X * carrySpeed, vel.Y, carryDir.Z * carrySpeed)
+		else
+			-- stopped by a wall: no leftover speed to zoom off with when you turn
+			landT, hopCount = nil, 0
+			hum.WalkSpeed = math.min(hum.WalkSpeed, SPRINT_SPEED)
+		end
 	else
 		local target = base + (SPRINT_SPEED - base) * eased + SYRINGE_SPEED_BONUS * boostAlpha
 		if crouchDown then
 			target = CROUCH_SPEED
 		end
-		hum.WalkSpeed = damp(hum.WalkSpeed, target, 20, dt)
+		-- extra speed left over from hopping bleeds away smoothly; anything else follows quickly
+		hum.WalkSpeed = damp(hum.WalkSpeed, target, hum.WalkSpeed > target + 1 and HOP_BLEED or 20, dt)
+	end
+
+	-- at speed you can't trip over (a stumble at 80 studs/s would fling you); given back afterwards
+	local fast = sliding or carrySpeed > 0 or hum.WalkSpeed > SPRINT_SPEED + 4
+	if fast ~= tripOff then
+		tripOff = fast
+		hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, not fast)
+		hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, not fast)
+	end
+	if sliding ~= sentSliding then
+		sentSliding = sliding
+		player:SetAttribute("Sliding", sliding or nil) -- (read by SpinetinglerAxe on this screen)
 	end
 	crouchAlpha = damp(crouchAlpha, (crouchDown or sliding) and 1 or 0, 14, dt)
-	if (crouchDown or sliding) ~= sentCrouch then
+	if (crouchDown or sliding) ~= sentCrouch or sliding ~= sentSlideToServer then
 		sentCrouch = crouchDown or sliding
+		sentSlideToServer = sliding
 		local remote = game:GetService("ReplicatedStorage"):FindFirstChild("SetCrouch")
 		if remote then
-			remote:FireServer(sentCrouch)
+			remote:FireServer(sentCrouch, sliding)
 		end
 	end
 	slideAlpha = damp(slideAlpha, sliding and 1 or 0, sliding and 18 or 7, dt)
@@ -638,14 +765,19 @@ local function step(dt)
 		end
 	end
 	hum.CameraOffset = Vector3.new(sBobX, sBobY + breathY + land - drop, 0)
-	fov = damp(fov, BASE_FOV + (SPRINT_FOV - BASE_FOV) * eased + SYRINGE_FOV * boostAlpha + SLIDE_FOV * slideAlpha - kick * 0.6, sliding and 9 or 5, dt)
+	local hopFrac = math.clamp((math.max(carrySpeed, sliding and hum.WalkSpeed or 0) - SPRINT_SPEED) / (HOP_MAX - SPRINT_SPEED), 0, 1)
+	fov = damp(fov, BASE_FOV + (SPRINT_FOV - BASE_FOV) * eased + SYRINGE_FOV * boostAlpha + SLIDE_FOV * slideAlpha + HOP_FOV * hopFrac - kick * 0.6, sliding and 9 or 5, dt)
+	local slideFrac = sliding and math.clamp((hum.WalkSpeed - CROUCH_SPEED) / (SLIDE_SPEED - CROUCH_SPEED), 0, 1) or 0
+	updateScrape(slideAlpha * (grounded and 1 or 0.3), slideFrac)
+	shakeT += dt * (8 + 22 * slideFrac)
+	local shake = math.rad(SLIDE_SHAKE) * slideAlpha * slideFrac
 	cam.FieldOfView = fov
 
 	-- Remember the tilt so it can be taken off again before the camera updates next frame
 	lastTilt = CFrame.Angles(
-		sPitch + breathY * 0.6 - math.rad(SPRINT_DIP) * eased + math.rad(kick) + inertiaPitch,
-		sYaw,
-		sRoll + lean + inertiaRoll + math.rad(SLIDE_TILT) * slideAlpha * slideSide
+		sPitch + breathY * 0.6 - math.rad(SPRINT_DIP) * eased + math.rad(kick) + inertiaPitch + math.noise(shakeT, 1.3) * shake + math.rad(2) * slideAlpha,
+		sYaw + math.noise(shakeT, 5.1) * shake * 0.5,
+		sRoll + lean + inertiaRoll + math.rad(SLIDE_TILT) * slideAlpha * slideSide + math.noise(shakeT, 9.7) * shake
 	)
 	cam.CFrame = cam.CFrame * lastTilt
 	tiltApplied = true
@@ -674,6 +806,10 @@ end
 -- copies each player's "Crouching" state onto their character so everyone sees it).
 -- Added on top of whatever animation is playing, so walking while crouched still works.
 local CROUCH_HIP, CROUCH_KNEE, CROUCH_LEAN = 1.25, -2.0, -0.3
+-- The slide pose (every player sees it, from the "Sliding" attribute): the right leg shoots out in
+-- front nearly straight, the left folds under, the body leans back and sinks by SLIDE_DROP studs.
+local SLIDE_LEGS = { { hip = 1.45, knee = -0.25 }, { hip = 0.35, knee = -2.3 } } -- right, left
+local SLIDE_LEAN, SLIDE_DROP = 0.55, 1.75
 local poseState = setmetatable({}, { __mode = "k" }) -- character -> { alpha, joints, rec }
 
 local function offsetJoint(st, j, offset, pre)
@@ -686,7 +822,7 @@ local function offsetJoint(st, j, offset, pre)
 	st.rec[j] = { base = base, written = final }
 end
 
-local function poseCrouch(char, target, dt)
+local function poseCrouch(char, target, slideTarget, dt)
 	local st = poseState[char]
 	if not st then
 		local function j(part, name)
@@ -713,22 +849,28 @@ local function poseCrouch(char, target, dt)
 		poseState[char] = st
 	end
 	st.alpha = damp(st.alpha, target, 14, dt)
-	local a = st.alpha
-	if a < 0.01 then
+	st.slide = damp(st.slide or 0, slideTarget, slideTarget > 0.5 and 16 or 8, dt)
+	local a, sl = st.alpha, st.slide
+	if a < 0.01 and sl < 0.01 then
 		return
 	end
 	local h, k = CROUCH_HIP * a, CROUCH_KNEE * a
 	-- sink the body by exactly how much shorter the bent legs are, so the feet stay on the floor
 	local drop = st.thigh * (1 - math.cos(h)) + st.shin * (1 - math.cos(h + k))
+	drop += (SLIDE_DROP - drop) * sl
 	offsetJoint(st, st.root, CFrame.new(0, -drop, 0), true)
 	if st.waist then
-		offsetJoint(st, st.waist, CFrame.Angles(CROUCH_LEAN * a, 0, 0))
+		offsetJoint(st, st.waist, CFrame.Angles(CROUCH_LEAN * a * (1 - sl) + SLIDE_LEAN * sl, 0, 0))
 	end
-	for _, leg in ipairs(st.legs) do
+	for i, leg in ipairs(st.legs) do
 		if leg[1] and leg[2] and leg[3] then
-			offsetJoint(st, leg[1], CFrame.Angles(h, 0, 0))
-			offsetJoint(st, leg[2], CFrame.Angles(k, 0, 0))
-			offsetJoint(st, leg[3], CFrame.Angles(-(h + k), 0, 0)) -- keeps the soles flat
+			local sh, sk = SLIDE_LEGS[i].hip, SLIDE_LEGS[i].knee
+			local lh = h + (sh - h) * sl
+			local lk = k + (sk - k) * sl
+			offsetJoint(st, leg[1], CFrame.Angles(lh, 0, 0))
+			offsetJoint(st, leg[2], CFrame.Angles(lk, 0, 0))
+			-- soles flat when crouching; when sliding the lead foot points up, heel on the ground
+			offsetJoint(st, leg[3], CFrame.Angles(-(lh + lk) * (1 - 0.6 * sl), 0, 0))
 		end
 	end
 end
@@ -738,7 +880,8 @@ local function poseAllCrouchers(dt)
 		local char = plr.Character
 		if char and char.Parent then
 			local target = (plr == player) and crouchAlpha or (char:GetAttribute("Crouching") and 1 or 0)
-			poseCrouch(char, target, dt)
+			local slide = (plr == player) and slideAlpha or (char:GetAttribute("Sliding") and 1 or 0)
+			poseCrouch(char, target, slide, dt)
 		end
 	end
 end

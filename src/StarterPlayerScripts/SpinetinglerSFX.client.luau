@@ -1,5 +1,5 @@
 --[[
-	SPINETINGLER - Sound effects (barricades, axe, flash)
+	SPINETINGLER - Sound effects (barricades, the axe, ore, sliding, flash)
 	------------------------------------------------------------
 	SETUP:
 	Insert a LocalScript into StarterPlayer > StarterPlayerScripts, name it
@@ -11,6 +11,8 @@
 	layered: your own uploads plus real recorded wood impacts, snaps and crashes
 	from Roblox's free Pro Sound Effects library, so every hit sounds different.
 	Hits near you also kick the camera a little (CAMERA_SHAKE).
+	Your own axe swings play their sounds straight away on your screen (SpinetinglerAxe fires the
+	Play bindable); the server sends the same sounds to everyone else.
 	Every id is checked when the game starts. If Roblox can't load one, the
 	Output says so once and a built-in fallback (your footstep sound, pitched)
 	plays instead, so there is never silence.
@@ -43,26 +45,27 @@ local SFX = {
 			{ id = "rbxassetid://124719136373441", volume = 2, speed = { 0.92, 1.08 } }, -- your chop_hit
 			{ id = "rbxassetid://9120950231", volume = 2.4, speed = { 0.85, 1.05 }, length = 0.5 }, -- heavy wooden thud
 			{ id = "rbxassetid://9120965080", volume = 1.3, speed = { 1.05, 1.3 }, length = 0.35 }, -- the grain cracking
+			{ id = "rbxassetid://9120808956", volume = 1.1, speed = { 0.95, 1.1 }, length = 0.45 }, -- a real axe biting wood
 		},
 		fallback = { { 0.45, 0.6, 3.5, 0 }, { 1.5, 1.9, 1.8, 0.015 } },
 	},
 	snap = { -- one plank splitting off
 		layers = {
-			{ id = "rbxassetid://9120801590", volume = 2.4, speed = { 0.95, 1.12 }, length = 1.1 }, -- wood break, snap, splinter
-			{ id = "rbxassetid://130624669842911", volume = 1.3, speed = { 0.9, 1.15 } }, -- your plank_snap
+			{ id = "rbxassetid://9120801590", volume = 0.9, speed = { 0.95, 1.12 }, length = 0.9 }, -- wood break, snap, splinter
+			{ id = "rbxassetid://130624669842911", volume = 0.45, speed = { 0.9, 1.15 } }, -- your plank_snap
 		},
-		fallback = { { 1.7, 2.3, 2.8, 0 }, { 0.8, 1.1, 1.6, 0.025 } },
+		fallback = { { 1.7, 2.3, 1.1, 0 }, { 0.8, 1.1, 0.6, 0.025 } },
 	},
 	land = { -- a broken piece of plank clattering onto the floor
 		layers = {
-			{ id = "rbxassetid://9120946512", volume = 0.9, speed = { 1.1, 1.45 }, length = 0.35 },
+			{ id = "rbxassetid://9120946512", volume = 0.4, speed = { 1.1, 1.45 }, length = 0.35 },
 		},
 	},
 	crash = { -- the whole barricade giving way
 		layers = {
-			{ id = "rbxassetid://9120873989", volume = 3.2, speed = { 0.92, 1.05 } }, -- wooden gate crash, splintering
-			{ id = "rbxassetid://77872133244435", volume = 2.2, speed = { 0.95, 1.05 } }, -- your barricade_collapse
-			{ id = "rbxassetid://9120855655", volume = 2, speed = { 0.95, 1.1 }, delay = 0.3 }, -- boards falling, clattering
+			{ id = "rbxassetid://9120873989", volume = 1.6, speed = { 0.92, 1.05 } }, -- wooden gate crash, splintering
+			{ id = "rbxassetid://77872133244435", volume = 1.1, speed = { 0.95, 1.05 } }, -- your barricade_collapse
+			{ id = "rbxassetid://9120855655", volume = 1, speed = { 0.95, 1.1 }, delay = 0.3 }, -- boards falling, clattering
 		},
 		fallback = {
 			{ 0.3, 0.3, 4.5, 0 },
@@ -73,10 +76,41 @@ local SFX = {
 			{ 1.4, 2.4, 1.4, 0.45 },
 		},
 	},
-	swing = { -- whoosh of the axe (axe_swing.wav); no fallback, silent until you add an id
-		id = "rbxassetid://72744394272044",
-		volume = 1.6,
-		speed = { 0.92, 1.1 },
+	swing = { -- the axe cutting the air: your axe_swing + a heavier, airy whoosh under it
+		layers = {
+			{ id = "rbxassetid://72744394272044", volume = 1.3, speed = { 0.92, 1.08 } }, -- your axe_swing
+			{ id = "rbxassetid://9114374049", volume = 0.7, speed = { 1.35, 1.55 }, startAt = 0.25, length = 0.38 }, -- fast airy whoosh
+		},
+	},
+	oreHit = { -- the blade biting rock: crack, a ringing metal note, grit, and the LEDs spitting a spark
+		layers = {
+			{ id = "rbxassetid://9118627630", volume = 1.5, speed = { 0.9, 1.1 }, length = 0.6 }, -- heavy hit on rock, crumbling tail
+			{ id = "rbxassetid://9118580168", volume = 0.9, speed = { 1.0, 1.2 }, length = 0.35 }, -- metal on stone
+			{ id = "rbxassetid://9116652038", volume = 0.45, speed = { 1.2, 1.45 }, length = 0.45 }, -- the steel ringing
+			{ id = "rbxassetid://9116276051", volume = 0.28, speed = { 1.3, 1.6 }, length = 0.2 }, -- electric crackle
+		},
+	},
+	wallHit = { -- the blade glancing off the catacomb walls
+		layers = {
+			{ id = "rbxassetid://9118629276", volume = 1.3, speed = { 0.9, 1.1 }, length = 0.45 }, -- rock hit
+			{ id = "rbxassetid://9116652038", volume = 0.6, speed = { 1.0, 1.2 }, length = 0.6 }, -- the steel ringing
+		},
+	},
+	axeEquip = { -- drawing the axe: a metal clank and the cells whirring up
+		layers = {
+			{ id = "rbxassetid://9113757296", volume = 0.7, speed = { 1.05, 1.2 }, length = 0.5 }, -- chain on metal, ringing
+			{ id = "rbxassetid://9118939725", volume = 0.35, speed = { 1.2, 1.35 }, length = 0.45, delay = 0.06 }, -- servo burst
+		},
+	},
+	slideStart = { -- dropping into a slide: body hitting the dirt and skidding
+		layers = {
+			{ id = "rbxassetid://9113312791", volume = 0.9, speed = { 0.95, 1.1 }, length = 0.55 }, -- body slide on dirt
+		},
+	},
+	hopLand = { -- touching down mid bunny-hop: a quick scuff
+		layers = {
+			{ id = "rbxassetid://9118624147", volume = 0.45, speed = { 1.05, 1.25 }, length = 0.3 }, -- dirt slap
+		},
 	},
 	flash = { -- the flashlight flash, F (has its own charge-up at the start)
 		id = "rbxassetid://89288987041962",
@@ -87,7 +121,7 @@ local SFX = {
 }
 
 -- Camera kick (degrees) when a hit happens right next to you; fades out by SHAKE_RANGE studs
-local CAMERA_SHAKE = { chop = 0.9, snap = 0.35, crash = 2.2 }
+local CAMERA_SHAKE = { chop = 0.9, snap = 0.2, crash = 1.6, oreHit = 1.1, wallHit = 0.8 }
 local SHAKE_RANGE = 30
 --// END CONFIG --------------------------------------------------
 
@@ -228,7 +262,7 @@ local function play(kind, pos, startAt)
 			if layer.id ~= "" and not layer.failed then
 				played = true
 				local sp = layer.speed or { 1, 1 }
-				emit(layer.id, layer.volume, rng:NextNumber(sp[1], sp[2]), pos, layer.delay or 0, startAt, layer.length)
+				emit(layer.id, layer.volume, rng:NextNumber(sp[1], sp[2]), pos, layer.delay or 0, layer.startAt or startAt, layer.length)
 			end
 		end
 		if played or not def.fallback then
@@ -244,7 +278,7 @@ local function play(kind, pos, startAt)
 	end
 end
 
--- other LocalScripts (the flashlight) play sounds through this
+-- other LocalScripts (the flashlight, the axe, sliding) play sounds through this
 local bindable = Instance.new("BindableEvent")
 bindable.Name = "Play"
 bindable.Parent = script
