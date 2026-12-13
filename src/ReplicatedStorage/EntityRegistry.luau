@@ -214,14 +214,16 @@ EntityRegistry.ENTRIES = {
 		radius = 40,
 		model = "Sakasama",
 		view = { yaw = 160, pitch = -10, zoom = 1.05 },
-		description = "A tall, thin woman in a dirty white burial kimono, barefoot, with black hair hanging to her "
-			.. "waist and down over her face. Her hands are grey and the fingers are too long. You will not see her face "
-			.. "unless she is close enough to touch you, and by then the mouth is open.",
-		behaviour = "She walks the old house slowly, upright, room to room, and stops to listen. She opens wardrobes "
+		description = "A tall, starved woman in a long, filthy white burial gown, barefoot, with wet black hair "
+			.. "hanging to her hips and down over her face. Her skin is grey, her arms too long, and her fingers are "
+			.. "stained black at the tips. You will not see her face unless she is close enough to touch you: one eye, "
+			.. "wide open and bloodshot, and a mouth that keeps opening.",
+		behaviour = "She walks the old house slowly, upright, room to room, and stops to listen. Now and then she "
+			.. "freezes for a heartbeat and jerks on, like a film missing frames. She opens wardrobes "
 			.. "and cupboards: the ones in the room she has stopped in, the ones she passes, and every one near where "
 			.. "she last saw you. She can't see you in there and doesn't know which one you chose, but if she opens "
 			.. "yours, she eats you.\n\nWhen she wants to frighten you she drops to all fours: across the ceiling, down "
-			.. "the walls, or suddenly scuttling at you in the middle of a chase. Dropping off the ceiling onto you is "
+			.. "the walls, or suddenly dragging herself at you on her elbows in the middle of a chase. Dropping off the ceiling onto you is "
 			.. "her favourite trick. Break her line of sight and she loses you.\n\nFind the five papers to break the "
 			.. "seal on the door out.",
 		lore = "Sakasama: \"upside down\". The family kept the doors taped shut from the outside.",

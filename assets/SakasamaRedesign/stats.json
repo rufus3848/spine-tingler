@@ -1,0 +1,14 @@
+{
+ "tris": {
+  "Body": 4654,
+  "Gown": 5040,
+  "Head": 1932,
+  "Mouth": 288,
+  "Teeth": 252,
+  "EyeL": 520,
+  "EyeR": 520,
+  "Hair": 6160,
+  "TOTAL": 19366
+ },
+ "bones": 53
+}

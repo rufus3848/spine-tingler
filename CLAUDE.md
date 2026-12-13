@@ -239,9 +239,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   InspectT0, Victim). Floor paths from PathfindingService, followed along the ceiling via upward raycasts.
   Chase catch = HIT_DAMAGE (downs, `KilledBy` "Sakasama"); found in a hide = real death (AllowDeath).
   Remotes: `MansionEvent` (server -> clients), `MansionAction` (client -> server, only "Unhide", rate-limited).
-- `SakasamaModel` (ReplicatedStorage) builds/poses the body procedurally: a yurei in a white kimono, hair over
-  the face (it parts, `reveal`, when it stares into a hide). Posture 1 (walking upright) is the default; it crawls
-  only off the floor and in MansionAI's chase bursts (IK limbs, head stays world-upright); `MansionClient` draws it, its sounds, the hiding view, jumpscare and PAPERS COLLECTED UI.
+- `SakasamaModel` (ReplicatedStorage) poses `ReplicatedStorage.SakasamaRig` (place only: one skinned MeshPart `SakasamaBody`, 53 Bones, from `assets/SakasamaRedesign/`, model asset 131019446406960, eye glow mask image 99785170862394) by setting every Bone's `Transform` each frame in code (no animation assets). A yurei in a filthy white gown, wet hair over the face (the front hair chains part, `reveal`). Rest bone tails come from the generated `ReplicatedStorage.SakasamaTails`. Posture 1 (walking upright) is the default; it crawls only off the floor and in MansionAI's chase bursts (low, dragging the legs), and the whole pose freezes for a split second now and then (STUTTER). Rebuild the mesh: `assets/SakasamaRedesign/source/run_all.py` then `export.py` (headless Blender), re-upload, re-import (anchor before ScaleTo 0.01, unlink the package, remove AnimationController/InitialPoses). `MansionClient` draws it, its sounds, the hiding view, jumpscare and PAPERS COLLECTED UI.
 - Admin menu: "Teleport to the mansion", "Collect all 5 papers", "Spawn the Sakasama"
   (`ServerStorage.AdminMansion:Invoke(player, "papers" | "spawn" | "inspect")`).
 
