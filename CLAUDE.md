@@ -134,7 +134,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 
 ## Death, revive and the round start
 - Health 0 means DOWN, not dead (SpinetinglerRevive + the `SpinetinglerDowned` client): the Dead state
-  is disabled on BOTH server and client, so both agree; you crawl (CRAWL_SPEED 4) with BLEED_OUT
+  is disabled on the server and on EVERY client for EVERY character (not just your own: other screens
+  used to kill their copy of a downed teammate, who then stayed a body on the floor after the revive), so all agree; you crawl (CRAWL_SPEED 4) with BLEED_OUT
   (60 s), a teammate holds R on the `RevivePrompt` to get you up in the same body (no respawn,
   items kept). Character attributes: `Downed`, `BleedOutAt` (server time), `AllowDeath` (set when it
   really dies: bled out, or nobody left standing; the client then re-enables Dead). Only then does

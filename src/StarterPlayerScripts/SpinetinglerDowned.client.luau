@@ -32,13 +32,16 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local DEAD = Enum.HumanoidStateType.Dead
 
---// YOUR BODY ---------------------------------------------------
-local function hookOwn(char)
+--// EVERY BODY, ON THIS SCREEN ------------------------------------
+-- Health 0 is "down", not dead, until the server allows it: on EVERY character, not only your own.
+-- (Each computer runs its own copy of everyone's Humanoid. With Dead left on for the others, your
+-- copy of a downed teammate died at 0 HP and broke apart: after their revive they were still a
+-- body on the floor, or invisible, on your screen while they walked around on theirs.)
+local function hookBody(char)
 	local hum = char:WaitForChild("Humanoid", 10)
 	if not hum then
-		return
+		return nil
 	end
-	-- health 0 is "down", not dead, until the server allows it
 	hum:SetStateEnabled(DEAD, false)
 	local function allow()
 		if char:GetAttribute("AllowDeath") then
@@ -48,6 +51,28 @@ local function hookOwn(char)
 	end
 	char:GetAttributeChangedSignal("AllowDeath"):Connect(allow)
 	allow()
+	return hum
+end
+local function hookPlayer(plr)
+	if plr == player then
+		return
+	end
+	plr.CharacterAdded:Connect(hookBody)
+	if plr.Character then
+		task.spawn(hookBody, plr.Character)
+	end
+end
+Players.PlayerAdded:Connect(hookPlayer)
+for _, plr in ipairs(Players:GetPlayers()) do
+	hookPlayer(plr)
+end
+
+--// YOUR BODY ---------------------------------------------------
+local function hookOwn(char)
+	local hum = hookBody(char)
+	if not hum then
+		return
+	end
 	-- your teammates revive you; you don't get a prompt on yourself
 	local hrp = char:WaitForChild("HumanoidRootPart", 10)
 	if hrp then
