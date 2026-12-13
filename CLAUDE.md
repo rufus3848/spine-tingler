@@ -108,6 +108,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 ## Dig (cave creature)
 - `DigRig.rbxm` / `DigClaw.rbxm`: meshes + basic joints. `DigModel.upgradeRig` adds the pelvis,
   two-joint neck, big forearms and claw joints in code, so the binary rig rarely needs changing.
+  Rojo syncing `DigRig.rbxm` has wiped its joints' Part0/Part1 before (Dig then never came out):
+  `DigModel.repairJoints` relinks them by name, and the repo's .rbxm is the good copy to restore from.
 - `DigAnimator`: pose-key clips + procedural layers, run on every client. The server only sets
   attributes on the model (`Clip`/`ClipT0`, or `State`/`T0`, `Event`, `Look`, `Root`, `Victim`).
 - Build order: rig/animation first, then AI, then jumpscares. Don't change all three at once.

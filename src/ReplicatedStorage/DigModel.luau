@@ -143,7 +143,39 @@ local function restOf(j)
 	return j.Part0.CFrame * j.C0 * j.C1:Inverse()
 end
 
+-- Rojo syncing DigRig.rbxm can drop every joint's Part0/Part1 (and PrimaryPart), or leave one
+-- pointing at a part outside the rig: Dig then crashed here and never came out. Each joint sits
+-- inside its Part0, and Part1 is fixed by name.
+local JOINT_PART1 = {
+	Waist = "Torso", Neck = "Head", JawHinge = "Jaw",
+	ShoulderL = "UpperArmL", ShoulderR = "UpperArmR", ElbowL = "ForearmL", ElbowR = "ForearmR",
+	WristL = "PawL", WristR = "PawR", HipL = "ThighL", HipR = "ThighR", KneeL = "ShinL", KneeR = "ShinR",
+}
+local function repairJoints(t)
+	local fixed = 0
+	for _, j in ipairs(t:GetDescendants()) do
+		if j:IsA("Motor6D") then
+			if not (j.Part0 and j.Part0:IsDescendantOf(t)) and j.Parent:IsA("BasePart") then
+				j.Part0 = j.Parent
+				fixed += 1
+			end
+			local want = JOINT_PART1[j.Name]
+			if not (j.Part1 and j.Part1:IsDescendantOf(t)) and want then
+				j.Part1 = t:FindFirstChild(want, true)
+				fixed += 1
+			end
+		end
+	end
+	if not t.PrimaryPart then
+		t.PrimaryPart = t:FindFirstChild("Root")
+	end
+	if fixed > 0 then
+		warn(("[DigModel] DigRig had %d broken joint links (Rojo sync?): repaired in code"):format(fixed))
+	end
+end
+
 local function upgradeRig(t)
+	repairJoints(t)
 	local root, torso, head = t.Root, t.Torso, t.Head
 
 	-- DigRig's fur strands were saved with world positions in their local Position
