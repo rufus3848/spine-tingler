@@ -301,7 +301,7 @@ local function register(model)
 			root = root,
 			joints = joints,
 			names = names,
-			head = model:FindFirstChild("BruteSkull") or model:FindFirstChild("Head"),
+			head = model:FindFirstChild("Head") or model:FindFirstChild("BruteSkull"),
 			rigJoints = rigJoints,
 			fingerBones = fingerBones,
 			thigh = thigh,
@@ -350,6 +350,16 @@ local function register(model)
 		if rigJoints and model:GetAttribute("ClipRig") then
 			m.clips = BruteClips.bind(m)
 		end
+		-- its tiny glowing eyes: neon pinpricks welded onto the painted eyes (Head > EyeLGlow / EyeRGlow,
+		-- each with a faint Halo shell)
+		m.glowEyes = {}
+		for _, d in ipairs(model:GetDescendants()) do
+			if d:IsA("BasePart") and d:GetAttribute("BruteEyeGlow") then
+				table.insert(m.glowEyes, { part = d, halo = d:FindFirstChild("Halo") })
+			end
+		end
+		m.eyeBlinkIn = rng:NextNumber(2, 6)
+		m.eyeShut = 0
 		brutes[model] = m
 
 		model:GetAttributeChangedSignal("FlashCount"):Connect(function()
@@ -604,8 +614,27 @@ local function animate(m, dt)
 
 	if m.clips then
 		BruteClips.update(m, dt, state)
+		-- eyes: two pinpricks that blink now and then, shut tight when it is blinded or flashed,
+		-- and burn a little brighter while it stares at you
+		m.eyeBlinkIn -= dt
+		if m.eyeBlinkIn <= 0 then
+			m.eyeBlinkIn = rng:NextNumber(2.5, 7)
+			m.eyeShut = 0.11
+		end
+		m.eyeShut -= dt
+		local open = (m.eyeShut > 0 and 0 or 1) * (1 - bl) * (1 - math.min(1, m.flinch * 1.5))
+		if model:GetAttribute("ScareHidden") then
+			open = 0 -- (HorrorDeathScreen shows its own copy of it on your screen)
+		end
+		for _, e in ipairs(m.glowEyes) do
+			e.part.LocalTransparencyModifier = 1 - open
+			if e.halo then
+				e.halo.LocalTransparencyModifier = 1 - open
+				e.halo.Transparency = 0.84 - 0.1 * st
+			end
+		end
 		if m.eyeLight then
-			m.eyeLight.Brightness = (0.35 + 0.6 * st) * (1 - bl * 0.9)
+			m.eyeLight.Brightness = (0.35 + 0.6 * st) * open
 		end
 		return
 	end

@@ -143,11 +143,12 @@ local FLASH_RANGE = 60 -- studs (the flashlight beam reaches 60)
 local FLASH_CONE = 35 -- degrees either side of where you are looking
 
 local ATTACK_DAMAGE = 34
-local ATTACK_RANGE = 6
+local ATTACK_RANGE = 7.5 -- studs (flat, root to root): it starts a swing as soon as you are this close
 local ATTACK_COOLDOWN = 1.25
 local ATTACK_WINDUP = 0.34 -- seconds from the start of the swing to the hit (BruteAnimation matches this)
-local ATTACK_REACH = 8.5 -- the hit lands if you are still this close when the blow comes down
-local STOP_DISTANCE = 4.5 -- it stops walking this close, so it never climbs onto you
+local ATTACK_REACH = 10 -- the hit lands if you are still this close (and not behind it) when the blow comes down
+local STOP_DISTANCE = 4.5 -- it stops running this close, so it never climbs onto you
+local TURN_RATE = 16 -- how fast it swings round to face you while planted (higher = snappier)
 local KNOCKBACK = 52 -- how hard a hit throws you (studs/s)
 
 
@@ -214,6 +215,17 @@ local function hostPuzzleRoom()
 	return game:GetService("ServerStorage"):GetAttribute("HostPuzzleRoom")
 end
 
+-- is the Host in room `idx` (waiting by the door or holding its game)? it never comes out there
+local function hostInRoom(idx)
+	if idx == hostPuzzleRoom() then
+		return true
+	end
+	local folder = workspace:FindFirstChild("TombRooms")
+	local room = folder and folder:FindFirstChild("Room_" .. tostring(idx))
+	local enc = room and room:GetAttribute("HostEncounter")
+	return enc ~= nil and enc ~= "Done"
+end
+
 local function cultistActive()
 	return game:GetService("ServerStorage"):GetAttribute("CultistActive") == true
 end
@@ -249,6 +261,14 @@ if MESH_RIG then
 	ROOT_HALF = RIG_TEMPLATE.PrimaryPart.Size.Y / 2
 	LEG_TOTAL = RIG_TEMPLATE:GetAttribute("RootToSole") or 9
 	CRAWL_HIP_HEIGHT = RIG_TEMPLATE:GetAttribute("CrawlHipHeight") or 2.2
+	-- a copy the clients can reach: HorrorDeathScreen poses its own local copy of it for the jumpscare
+	local oldPuppet = ReplicatedStorage:FindFirstChild("BrutePuppet")
+	if oldPuppet then
+		oldPuppet:Destroy()
+	end
+	local puppet = RIG_TEMPLATE:Clone()
+	puppet.Name = "BrutePuppet"
+	puppet.Parent = ReplicatedStorage
 end
 
 --// BUILD THE MODEL ---------------------------------------------
@@ -785,20 +805,9 @@ local function spawnBrute(cf)
 	end
 	hum.PlatformStand = false
 	hum.AutoRotate = true
-	local upAttach = Instance.new("Attachment")
-	upAttach.Name = "UprightAttachment"
-	upAttach.Axis = Vector3.yAxis
-	upAttach.SecondaryAxis = Vector3.xAxis
-	upAttach.Parent = root
-	local upright = Instance.new("AlignOrientation")
-	upright.Name = "KeepUpright"
-	upright.Mode = Enum.OrientationAlignmentMode.OneAttachment
-	upright.Attachment0 = upAttach
-	upright.AlignType = Enum.AlignType.PrimaryAxisParallel
-	upright.PrimaryAxis = Vector3.yAxis
-	upright.MaxTorque = 1e7
-	upright.Responsiveness = 60
-	upright.Parent = root
+	-- (No AlignOrientation "KeepUpright" any more: it fought the Humanoid's own drive, so the
+	-- brute took ~3 seconds to reach full speed and slid about. With the tipping states switched
+	-- off above, the Humanoid keeps it upright on its own.)
 	model:SetAttribute("Crawl", false)
 	model:SetAttribute("Action", "Emerge")
 	model:SetAttribute("FlashCount", 0)
@@ -1254,7 +1263,7 @@ local function pickEmergeSpot(rooms, wantWall)
 			table.insert(ignore, char)
 			local r = roomAt(rooms, hrp.Position)
 			-- (never in the room where the Host is holding its game)
-			if r and not seen[r.idx] and r.idx ~= hostPuzzleRoom() then
+			if r and not seen[r.idx] and not hostInRoom(r.idx) then
 				seen[r.idx] = true
 				table.insert(occupied, r)
 			end
@@ -1460,7 +1469,7 @@ beginAggro = function(m)
 	end
 end
 
--- Slowly turns the brute to face the player it is staring at
+-- Picks the player it is staring at (the Heartbeat driver turns it to face them)
 local function faceTarget(m)
 	local hrp
 	if m.stareTarget then
@@ -1472,16 +1481,7 @@ local function faceTarget(m)
 		hrp = h
 		m.stareTarget = plr
 	end
-	if not hrp then
-		return
-	end
-	local pos = m.root.Position
-	local flatTarget = Vector3.new(hrp.Position.X, pos.Y, hrp.Position.Z)
-	if (flatTarget - pos).Magnitude < 0.5 then
-		return
-	end
-	m.root.CFrame = m.root.CFrame:Lerp(CFrame.lookAt(pos, flatTarget), 0.35)
-	m.root.AssemblyAngularVelocity = Vector3.zero
+	m.faceHrp = hrp
 end
 
 local function hasLineOfSight(m, targetChar, targetPos)
@@ -1604,14 +1604,9 @@ local function nearestBarrier(m, aimPos)
 	return best
 end
 
+-- (the Heartbeat driver turns it there smoothly every frame)
 local function faceAt(m, pos)
-	local here = m.root.Position
-	local flat = Vector3.new(pos.X, here.Y, pos.Z)
-	if (flat - here).Magnitude < 0.5 then
-		return
-	end
-	m.root.CFrame = m.root.CFrame:Lerp(CFrame.lookAt(here, flat), 0.3)
-	m.root.AssemblyAngularVelocity = Vector3.zero
+	m.faceGoal = pos
 end
 
 local function chaseStep(m, now)
@@ -1702,24 +1697,33 @@ local function chaseStep(m, now)
 			end
 			return
 		elseif m.state == "Break" then
+			m.faceGoal = nil
 			setState(m, "Chase")
 			dprint("through! chasing")
 		end
 	end
 
-	-- right on top of you (or mid-swing): plant its feet and face you instead of walking into you
-	local flat = Vector3.new(targetPos.X - m.root.Position.X, 0, targetPos.Z - m.root.Position.Z).Magnitude
-	if flat <= STOP_DISTANCE or now < (m.swingUntil or 0) then
-		m.hum:MoveTo(m.root.Position)
-		faceAt(m, targetPos)
-	else
-		m.hum:MoveTo(moveTo)
+	-- the Heartbeat driver (below) does the running, turning and swinging every frame
+	m.target, m.targetHrp = target, tHrp
+	m.drivePos = m.waypoints and moveTo or nil -- nil = straight at them
+end
+
+local function turnToward(m, pos, dt)
+	local here = m.root.Position
+	local flat = Vector3.new(pos.X - here.X, 0, pos.Z - here.Z)
+	if flat.Magnitude < 0.5 then
+		return
 	end
+	m.root.CFrame = m.root.CFrame:Lerp(CFrame.lookAt(here, here + flat), 1 - math.exp(-TURN_RATE * dt))
+	m.root.AssemblyAngularVelocity = Vector3.zero
+end
+
+local function startAttack(m, target, now)
 
 	-- Attack: wind up, then the blow lands ATTACK_WINDUP later if you are still in reach
-	if flat <= ATTACK_RANGE and math.abs(targetPos.Y - m.root.Position.Y) < 8 and now >= m.nextAttack then
+	do
 		m.nextAttack = now + ATTACK_COOLDOWN
-		m.swingUntil = now + ATTACK_WINDUP + 0.15
+		m.swingUntil = now + ATTACK_WINDUP + 0.2
 		-- 1 = right overhead smash, 2 = left backhand, 3 = both claws slammed down
 		local kind = rng:NextInteger(1, 3)
 		m.model:SetAttribute("AttackKind", kind)
@@ -1740,8 +1744,13 @@ local function chaseStep(m, now)
 				return -- (they stepped into the Host's game mid-swing)
 			end
 			local off = hrp.Position - root.Position
-			if Vector3.new(off.X, 0, off.Z).Magnitude > ATTACK_REACH or math.abs(off.Y) > 9 then
+			local flatOff = Vector3.new(off.X, 0, off.Z)
+			if flatOff.Magnitude > ATTACK_REACH or math.abs(off.Y) > 9 then
 				return -- dodged
+			end
+			local look = root.CFrame.LookVector * Vector3.new(1, 0, 1)
+			if flatOff.Magnitude > 2.5 and look.Magnitude > 0.1 and flatOff.Unit:Dot(look.Unit) < -0.1 then
+				return -- got round behind it
 			end
 			-- ("DamageTaken" is lowered by perks such as Iron Will)
 			hum:TakeDamage(ATTACK_DAMAGE * (kind == 3 and 1.15 or 1) * (target:GetAttribute("DamageTaken") or 1))
@@ -1756,6 +1765,52 @@ local function chaseStep(m, now)
 		end)
 	end
 end
+
+--// RUNNING, TURNING AND SWINGING (every physics frame) --------------
+-- chaseStep (10 times a second) decides WHERE to go: straight at the target, or the next point
+-- of the route. This drives it there every frame with Humanoid:Move, so it is at full speed at
+-- once, follows you as you dodge instead of running at where you were a moment ago, plants its
+-- feet next to you instead of coasting, and swings the moment you are in reach.
+RunService.Heartbeat:Connect(function(dt)
+	local m = M
+	if not m or busy or not m.model.Parent or m.root.Anchored then
+		return
+	end
+	local state = m.state
+	local tHrp = m.targetHrp
+	if cycle == "Chasing" and state == "Chase" and tHrp and tHrp.Parent and m.target and activeCharacter(m.target) then
+		local now = os.clock()
+		local here = m.root.Position
+		local tPos = tHrp.Position
+		local off = Vector3.new(tPos.X - here.X, 0, tPos.Z - here.Z)
+		local dist = off.Magnitude
+		if now < (m.swingUntil or 0) or dist <= STOP_DISTANCE then
+			m.hum:Move(Vector3.zero)
+			turnToward(m, tPos, dt)
+		else
+			local goal = m.drivePos or tPos
+			local dir = Vector3.new(goal.X - here.X, 0, goal.Z - here.Z)
+			if dir.Magnitude < 0.1 then
+				dir = off
+			end
+			m.hum:Move(dir.Unit)
+		end
+		m.driving = true
+		if dist <= ATTACK_RANGE and math.abs(tPos.Y - here.Y) < 9 and now >= m.nextAttack then
+			startAttack(m, m.target, now)
+		end
+		return
+	end
+	if m.driving then
+		m.driving = false
+		m.hum:Move(Vector3.zero)
+	end
+	if state == "Stare" and m.faceHrp and m.faceHrp.Parent then
+		turnToward(m, m.faceHrp.Position, dt)
+	elseif state == "Break" and m.faceGoal then
+		turnToward(m, m.faceGoal, dt)
+	end
+end)
 
 --// FLASHLIGHT --------------------------------------------------
 local flashRemote = Instance.new("RemoteEvent")
@@ -2090,3 +2145,46 @@ task.spawn(function()
 		end
 	end
 end)
+
+--// STUDIO TESTING ONLY ------------------------------------------
+-- ServerStorage.BruteDebug:Invoke("spawn", studs) stands it up that far in front of the first
+-- player and starts the chase straight away (no grace, no stare). Never exists in a live server.
+if RunService:IsStudio() then
+	local dbg = Instance.new("BindableFunction")
+	dbg.Name = "BruteDebug"
+	dbg.OnInvoke = function(cmd, arg)
+		if cmd == "spawn" then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				ready[plr] = true
+			end
+			gameStarting, gameRunning = true, true
+			ReplicatedStorage:SetAttribute("GameRunning", true)
+			local plr = Players:GetPlayers()[1]
+			local hrp = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+			if not hrp then
+				return "no player"
+			end
+			local look = hrp.CFrame.LookVector * Vector3.new(1, 0, 1)
+			local at = hrp.Position + look.Unit * (arg or 30)
+			local params = RaycastParams.new()
+			params.FilterDescendantsInstances = { plr.Character }
+			local hit = workspace:Raycast(at + Vector3.new(0, 4, 0), Vector3.new(0, -40, 0), params)
+			local floorY = hit and hit.Position.Y or (hrp.Position.Y - 3)
+			local pos = Vector3.new(at.X, floorY + LEG_TOTAL, at.Z)
+			updateProgress()
+			setCycle("Chasing", math.max(progress, 1) + 999)
+			local m = spawnBrute(CFrame.lookAt(pos, Vector3.new(hrp.Position.X, pos.Y, hrp.Position.Z)))
+			release(m, m.root.CFrame)
+			m.spawnY = pos.Y
+			m.hum.WalkSpeed = chaseSpeed()
+			setState(m, "Chase")
+			return "spawned"
+		elseif cmd == "remove" then
+			removeBrute()
+			setCycle("Underground", progress + 999)
+			return "removed"
+		end
+		return nil
+	end
+	dbg.Parent = game:GetService("ServerStorage")
+end
