@@ -88,14 +88,13 @@ local SFX = {
 			{ ids = { 9119742292, 9119739480, 9119740203, 9119738974 }, volume = 0.55, speed = { 0.52, 0.6 }, delay = 0.015 }, -- the weight under it: the same air, an octave down
 		},
 	},
-	oreHit = { -- the blade biting rock: crack, a ringing metal note, grit, and the LEDs spitting a spark
+	oreHit = { -- the pick striking ore: a bright steel "tink" ringing off, with a short stone crunch and grit under it
 		layers = {
-			{ ids = { 9118627630, 9118627392, 9118630399, 9118628381 }, volume = 1.7, speed = { 0.88, 1.05 }, length = 0.6 }, -- the blade biting rock (4 takes)
-			{ id = "rbxassetid://9118580168", volume = 1.5, speed = { 1.0, 1.15 }, length = 0.4 }, -- steel striking stone (the bright crack in front)
-			{ id = "rbxassetid://9116652038", volume = 0.75, speed = { 1.2, 1.45 }, length = 0.55 }, -- the steel ringing
-			{ id = "rbxassetid://9118770617", volume = 0.6, speed = { 0.95, 1.15 }, startAt = 0.2, length = 0.6, delay = 0.07 }, -- grit sifting off the face
-			{ ids = { 9116328255, 9116327919 }, volume = 0.5, speed = { 1.05, 1.25 }, startAt = 0.3, length = 0.7, delay = 0.12 }, -- a few pebbles skittering down
-			{ id = "rbxassetid://9116276051", volume = 0.2, speed = { 1.3, 1.6 }, length = 0.2 }, -- the LEDs spitting
+			{ ids = { 9113447112, 9113447191, 9116713284, 9116741873 }, volume = 1.7, speed = { 1.08, 1.22 }, length = 0.5 }, -- the tink (anvil and hammer strikes, first hit only)
+			{ ids = { 9118627630, 9118627392, 9118630399, 9118628381 }, volume = 1.0, speed = { 0.95, 1.1 }, length = 0.3 }, -- the stone crunching under it (4 takes)
+			{ id = "rbxassetid://9116652038", volume = 0.45, speed = { 1.35, 1.55 }, length = 0.7, delay = 0.02 }, -- the steel ringing on after
+			{ id = "rbxassetid://9118770617", volume = 0.45, speed = { 0.95, 1.15 }, startAt = 0.2, length = 0.5, delay = 0.07 }, -- grit sifting off the face
+			{ ids = { 9116328255, 9116327919 }, volume = 0.35, speed = { 1.05, 1.25 }, startAt = 0.3, length = 0.6, delay = 0.12 }, -- a few pebbles skittering down
 		},
 	},
 	wallHit = { -- the blade glancing off the catacomb walls
