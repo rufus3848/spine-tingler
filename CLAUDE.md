@@ -76,7 +76,8 @@ identical extra ModificationConfig and ModService; all removed. After any Rojo c
   `AxeGlow` (Neon LEDs), `ViewHand` + `HandGlow` (first-person glove only). Attributes `ShaftBottom`/`ShaftTop`
   (studs from the grip). Imported GLB arrives 1 m = 1 stud and turned 180 deg about Y: Blender (x, y, z) ->
   part space (-x, z, y); scaled by 1/0.28. Missing -> TombGenerator falls back to the old part-built axe.
-- Ore scripts are Studio-only (OreConfig, OreSystem, OreClient...). Since 13 Dec mining needs the axe:
+- Ore scripts are Studio-only (OreConfig, OreSystem, OreClient...). OreClient plays the "mined" / "depleted" moments through
+  SpinetinglerSFX (`orePiece`, `oreDepleted`), falling back to its OreConfig sounds if SFX is missing. Since 13 Dec mining needs the axe:
   `OreConfig.ORES[ore].hits` blows per piece; OreSystem exposes `ServerStorage.OreAxe` (BindableFunction,
   `Invoke("hit", player, deposit)`), fires OreFx `"hit"` (model, ore, userId, progress) and the `oreHit` sound.
 - `ServerStorage.CultistRig` (Hood, Robe, ArmL, ArmR, HandL, HandR) and `ServerStorage.DemonRig`
@@ -204,6 +205,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   ready, and only goes once the intro's `SpinetinglerIntro` black screen exists.
 - `SpinetinglerGlitch` is now the faint red proximity overlay (tint, dark edges, scanlines, pulse when
   very close), tuned in its CONFIG; it never blocks the view.
+- `SpinetinglerSFX`: layers may hold `ids` pools (random take, never the same twice running); every sound plays in the
+  `SpinetinglerSFXRoom` SoundGroup (catacomb reverb, ROOM) and is muffled/delayed by distance and walls (DISTANCE).
 - `SpinetinglerPrompts` draws every ProximityPrompt (Style set to Custom on the client), touch included.
 - The menu and HUD (StarterGui) destroy any old copy of their ScreenGui first, since they re-run on
   every spawn. Menu panels close with B / Backspace (Escape also opens Roblox's menu).
@@ -401,7 +404,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   the server's ScanPrompt), Leave prompt (player attribute ModRoom: Entering/Inside/Leaving), radio (On/Track/
   StartedAt), remote `ModRoom` ("enter", "door", "inside", "leave"). `ModRoomClient`: walk-in/out (first-person
   sequence camera, arm reach on the hand scanner, movement keys sunk: the lobby has NO PlayerModule, never
-  WaitForChild it), door/ring animation from attributes, room lighting, screens, radio playback. Menu MODIFICATIONS
+  WaitForChild it; leaving resets the camera zoom out of first person and frees the mouse), door/ring animation from attributes, room lighting, screens, radio playback. Menu MODIFICATIONS
   fires `ModRoomGui.Enter`; the terminal (no M key any more) opens after a station scan.
   Radio tracks: `ReplicatedStorage.RadioConfig` only (APM library ids). The menu music is gone; the MUSIC setting
   is the radio's volume. Automated tests can't press prompts (client Triggered doesn't fire): set the server

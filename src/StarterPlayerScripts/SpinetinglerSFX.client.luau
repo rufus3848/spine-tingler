@@ -7,8 +7,12 @@
 
 	PUT YOUR SOUND IDS IN THE "id" FIELDS BELOW.
 	A sound can also be several LAYERS played together (each its own id, volume,
-	pitch range, delay and optional length in seconds). The barricade sounds are
-	layered: your own uploads plus real recorded wood impacts, snaps and crashes
+	pitch range, delay and optional length in seconds). A layer may list several
+	recordings in "ids" instead of one "id": each hit picks one at random, never the
+	same one twice running, so repeated chops never sound like a loop.
+	Every sound plays through one shared catacomb echo (ROOM below), and sounds far
+	away or behind a wall lose their top end and arrive a moment later (DISTANCE).
+	The barricade sounds are layered: your own uploads plus real recorded wood impacts, snaps and crashes
 	from Roblox's free Pro Sound Effects library, so every hit sounds different.
 	Hits near you also kick the camera a little (CAMERA_SHAKE).
 	Your own axe swings play their sounds straight away on your screen (SpinetinglerAxe fires the
@@ -34,6 +38,7 @@ local ContentProvider = game:GetService("ContentProvider")
 local Debris = game:GetService("Debris")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
 
 --// CONFIG ------------------------------------------------------
 local FALLBACK_ID = "rbxassetid://84939363835764" -- your footstep sound (known to load)
@@ -43,8 +48,8 @@ local SFX = {
 	chop = { -- axe biting into the planks
 		layers = {
 			{ id = "rbxassetid://124719136373441", volume = 2, speed = { 0.92, 1.08 } }, -- your chop_hit
-			{ id = "rbxassetid://9120950231", volume = 2.4, speed = { 0.85, 1.05 }, length = 0.5 }, -- heavy wooden thud
-			{ id = "rbxassetid://9120965080", volume = 1.3, speed = { 1.05, 1.3 }, length = 0.35 }, -- the grain cracking
+			{ ids = { 9120950231, 9120950762, 9120948013 }, volume = 2.4, speed = { 0.85, 1.05 }, length = 0.5 }, -- heavy wooden thud (3 takes)
+			{ ids = { 9120965080, 9120965769, 9120965777 }, volume = 1.3, speed = { 1.05, 1.3 }, length = 0.35 }, -- the grain cracking (3 takes)
 			{ id = "rbxassetid://9120808956", volume = 1.1, speed = { 0.95, 1.1 }, length = 0.45 }, -- a real axe biting wood
 		},
 		fallback = { { 0.45, 0.6, 3.5, 0 }, { 1.5, 1.9, 1.8, 0.015 } },
@@ -84,16 +89,19 @@ local SFX = {
 	},
 	oreHit = { -- the blade biting rock: crack, a ringing metal note, grit, and the LEDs spitting a spark
 		layers = {
-			{ id = "rbxassetid://9118627630", volume = 1.5, speed = { 0.9, 1.1 }, length = 0.6 }, -- heavy hit on rock, crumbling tail
+			{ ids = { 9118627630, 9118627392, 9118630399, 9118628381 }, volume = 1.5, speed = { 0.9, 1.1 }, length = 0.6 }, -- the blade biting rock (4 takes)
 			{ id = "rbxassetid://9118580168", volume = 0.9, speed = { 1.0, 1.2 }, length = 0.35 }, -- metal on stone
 			{ id = "rbxassetid://9116652038", volume = 0.45, speed = { 1.2, 1.45 }, length = 0.45 }, -- the steel ringing
-			{ id = "rbxassetid://9116276051", volume = 0.28, speed = { 1.3, 1.6 }, length = 0.2 }, -- electric crackle
+			{ id = "rbxassetid://9118770617", volume = 0.32, speed = { 0.95, 1.15 }, startAt = 0.2, length = 0.55, delay = 0.07 }, -- grit sifting off the face
+			{ ids = { 9116328255, 9116327919 }, volume = 0.26, speed = { 1.05, 1.25 }, startAt = 0.3, length = 0.6, delay = 0.12 }, -- a few pebbles skittering down
+			{ id = "rbxassetid://9116276051", volume = 0.2, speed = { 1.3, 1.6 }, length = 0.2 }, -- the LEDs spitting
 		},
 	},
 	wallHit = { -- the blade glancing off the catacomb walls
 		layers = {
-			{ id = "rbxassetid://9118629276", volume = 1.3, speed = { 0.9, 1.1 }, length = 0.45 }, -- rock hit
+			{ ids = { 9118629276, 9118629291, 9118628592, 9118618455 }, volume = 1.3, speed = { 0.9, 1.1 }, length = 0.45 }, -- rock hit (4 takes)
 			{ id = "rbxassetid://9116652038", volume = 0.6, speed = { 1.0, 1.2 }, length = 0.6 }, -- the steel ringing
+			{ id = "rbxassetid://9118770617", volume = 0.2, speed = { 1.0, 1.2 }, startAt = 0.3, length = 0.4, delay = 0.06 }, -- a little dust off the wall
 		},
 	},
 	axeEquip = { -- drawing the axe: a metal clank and the cells whirring up
@@ -123,6 +131,20 @@ local SFX = {
 			{ id = "rbxassetid://9116276051", volume = 0.35, speed = { 1.1, 1.3 }, length = 0.25, delay = 0.02 }, -- electric crackle
 		},
 	},
+	orePiece = { -- a piece of ore cracking free of the deposit and dropping (OreClient)
+		layers = {
+			{ id = "rbxassetid://9118607982", volume = 1.2, speed = { 0.9, 1.05 }, length = 0.5 }, -- rock splitting off rock
+			{ ids = { 9113806887, 9113806404 }, volume = 0.9, speed = { 1.15, 1.35 }, length = 0.8, delay = 0.12 }, -- the chunk thudding onto the floor
+			{ ids = { 9116328255, 9116327919 }, volume = 0.4, speed = { 1.0, 1.2 }, startAt = 0.2, length = 0.9, delay = 0.1 }, -- loose stones following it down
+		},
+	},
+	oreDepleted = { -- the last of a deposit giving way: a big crack, a slide of rubble, dust settling
+		layers = {
+			{ id = "rbxassetid://9118584349", volume = 1.3, speed = { 0.9, 1.0 } }, -- boulder cracking and tumbling
+			{ id = "rbxassetid://9118690959", volume = 0.8, speed = { 0.95, 1.05 }, delay = 0.25, length = 2.2 }, -- shale sliding into debris
+			{ id = "rbxassetid://9118770617", volume = 0.5, speed = { 0.9, 1.0 }, delay = 0.6 }, -- dust and grit settling
+		},
+	},
 	slideStart = { -- dropping into a slide: body hitting the dirt and skidding
 		layers = {
 			{ id = "rbxassetid://9113312791", volume = 0.9, speed = { 0.95, 1.1 }, length = 0.55 }, -- body slide on dirt
@@ -142,8 +164,26 @@ local SFX = {
 }
 
 -- Camera kick (degrees) when a hit happens right next to you; fades out by SHAKE_RANGE studs
-local CAMERA_SHAKE = { chop = 0.9, snap = 0.2, crash = 1.6, oreHit = 1.1, wallHit = 0.8, blockHit = 1.4 }
+local CAMERA_SHAKE = { chop = 0.9, snap = 0.2, crash = 1.6, oreHit = 1.1, wallHit = 0.8, blockHit = 1.4, orePiece = 0.5, oreDepleted = 1.4 }
 local SHAKE_RANGE = 30
+
+-- The space every sound plays in: a stone catacomb (one shared echo for all of them)
+local ROOM = {
+	decay = 1.5, -- seconds the echo takes to die away
+	wet = -11, -- how loud the echo is (dB; 0 = as loud as the sound itself)
+	density = 0.9, -- 0..1: how dense the reflections are (stone = dense)
+	diffusion = 0.7, -- 0..1: how smeared the reflections are
+}
+-- How a sound changes with distance and walls
+local DISTANCE = {
+	muffleFrom = 18, -- studs: closer than this, nothing is taken off
+	muffleTo = 120, -- by this far away the top end is down by muffleDb
+	muffleDb = -24,
+	wallDb = -14, -- extra top end taken off when a wall is between you and the sound
+	wallVolume = 0.65, -- and it's this much quieter
+	soundSpeed = 1225, -- studs per second (343 m/s at 0.28 m a stud): far hits land a little after you see them
+	volumeJitter = { 0.88, 1.05 }, -- every layer of every hit is a slightly different loudness
+}
 --// END CONFIG --------------------------------------------------
 
 local rng = Random.new()
@@ -187,9 +227,22 @@ end
 for kind, def in pairs(SFX) do
 	if def.layers then
 		for _, layer in ipairs(def.layers) do
-			check(layer, kind, function()
-				layer.failed = true
-			end)
+			if layer.ids then
+				-- a pool of takes: drop any that can't load, the layer only fails when none are left
+				local pool = {}
+				for _, id in ipairs(layer.ids) do
+					local entry = { id = id }
+					table.insert(pool, entry)
+					check(entry, kind, function()
+						entry.failed = true
+					end)
+				end
+				layer.pool = pool
+			else
+				check(layer, kind, function()
+					layer.failed = true
+				end)
+			end
 		end
 	else
 		check(def, kind, function()
@@ -198,12 +251,71 @@ for kind, def in pairs(SFX) do
 	end
 end
 
-local function emit(id, volume, speed, pos, delay, startAt, length)
-	task.delay(delay or 0, function()
+-- the shared catacomb echo
+local group = Instance.new("SoundGroup")
+group.Name = "SpinetinglerSFXRoom"
+group.Volume = 1
+group.Parent = SoundService
+do
+	local verb = Instance.new("ReverbSoundEffect")
+	verb.DecayTime = ROOM.decay
+	verb.Density = ROOM.density
+	verb.Diffusion = ROOM.diffusion
+	verb.DryLevel = 0
+	verb.WetLevel = ROOM.wet
+	verb.Parent = group
+end
+
+local occludeParams = RaycastParams.new()
+occludeParams.FilterType = Enum.RaycastFilterType.Exclude
+occludeParams.IgnoreWater = true
+
+-- how a sound at `pos` reaches your ears: { muffle (dB), volume multiplier, delay (s) }
+local function acoustics(pos)
+	local cam = workspace.CurrentCamera
+	if not pos or not cam then
+		return nil
+	end
+	local from = cam.CFrame.Position
+	local d = (pos - from).Magnitude
+	local k = math.clamp((d - DISTANCE.muffleFrom) / (DISTANCE.muffleTo - DISTANCE.muffleFrom), 0, 1)
+	local a = { muffle = DISTANCE.muffleDb * k, volume = 1, delay = d / DISTANCE.soundSpeed }
+	if d > 6 then
+		-- something solid between you and the sound (characters and see-through things don't count). The ray
+		-- stops 3 studs short, so the plank or rock making the sound never counts as its own wall.
+		local ray = (pos - from).Unit * (d - 3)
+		local ignore = { player.Character }
+		local hit = workspace:Raycast(from, ray, occludeParams)
+		local tries = 0
+		while hit and tries < 3 and (not hit.Instance.CanCollide or hit.Instance.Transparency > 0.5 or hit.Instance:FindFirstAncestorOfClass("Model") and hit.Instance:FindFirstAncestorOfClass("Model"):FindFirstChildOfClass("Humanoid")) do
+			table.insert(ignore, hit.Instance)
+			occludeParams.FilterDescendantsInstances = ignore
+			hit = workspace:Raycast(from, ray, occludeParams)
+			tries += 1
+		end
+		occludeParams.FilterDescendantsInstances = {}
+		if hit then
+			a.muffle += DISTANCE.wallDb
+			a.volume = DISTANCE.wallVolume
+		end
+	end
+	return a
+end
+
+local function emit(id, volume, speed, pos, delay, startAt, length, acoustic)
+	task.delay((delay or 0) + (acoustic and acoustic.delay or 0), function()
 		local s = Instance.new("Sound")
 		s.SoundId = id
-		s.Volume = volume
+		s.Volume = volume * (acoustic and acoustic.volume or 1) * rng:NextNumber(DISTANCE.volumeJitter[1], DISTANCE.volumeJitter[2])
 		s.PlaybackSpeed = speed
+		s.SoundGroup = group
+		if acoustic and acoustic.muffle < -0.5 then
+			local eq = Instance.new("EqualizerSoundEffect")
+			eq.HighGain = acoustic.muffle
+			eq.MidGain = acoustic.muffle * 0.35
+			eq.LowGain = 0
+			eq.Parent = s
+		end
 		local holder
 		if pos then
 			holder = Instance.new("Attachment")
@@ -277,13 +389,33 @@ local function play(kind, pos, startAt)
 		return
 	end
 	kick(kind, pos)
+	local acoustic = acoustics(pos)
 	if def.layers then
 		local played = false
 		for _, layer in ipairs(def.layers) do
-			if layer.id ~= "" and not layer.failed then
+			local id = layer.id
+			if layer.pool then
+				-- a random take from the pool, never the one this layer played last
+				local choices = {}
+				for _, e in ipairs(layer.pool) do
+					if not e.failed and e.id ~= "" then
+						table.insert(choices, e.id)
+					end
+				end
+				if #choices > 1 then
+					for i = #choices, 1, -1 do
+						if choices[i] == layer.last then
+							table.remove(choices, i)
+						end
+					end
+				end
+				id = choices[rng:NextInteger(1, math.max(1, #choices))]
+				layer.last = id
+			end
+			if id and id ~= "" and not layer.failed then
 				played = true
 				local sp = layer.speed or { 1, 1 }
-				emit(layer.id, layer.volume, rng:NextNumber(sp[1], sp[2]), pos, layer.delay or 0, layer.startAt or startAt, layer.length)
+				emit(id, layer.volume, rng:NextNumber(sp[1], sp[2]), pos, layer.delay or 0, layer.startAt or startAt, layer.length, acoustic)
 			end
 		end
 		if played or not def.fallback then
@@ -291,7 +423,7 @@ local function play(kind, pos, startAt)
 		end
 	end
 	if def.id and def.id ~= "" and not failed[kind] then
-		emit(def.id, def.volume, rng:NextNumber(def.speed[1], def.speed[2]), pos, 0, startAt)
+		emit(def.id, def.volume, rng:NextNumber(def.speed[1], def.speed[2]), pos, 0, startAt, nil, acoustic)
 	elseif def.fallback then
 		for _, layer in ipairs(def.fallback) do
 			emit(FALLBACK_ID, layer[3], rng:NextNumber(layer[1], layer[2]), pos, layer[4])

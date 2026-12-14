@@ -282,6 +282,7 @@ local function beginSequence()
 	seq.active, seq.look, seq.camTarget = true, nil, nil
 	return true
 end
+local OUT_ZOOM = 12 -- third-person camera distance when you come back out to the lobby
 local function endSequence(firstPerson)
 	seq.active, seq.look, seq.camTarget = false, nil, nil
 	seq.reachTarget = 0
@@ -292,6 +293,16 @@ local function endSequence(firstPerson)
 	table.clear(hidden)
 	player.CameraMode = firstPerson and Enum.CameraMode.LockFirstPerson or Enum.CameraMode.Classic
 	camera.CameraType = Enum.CameraType.Custom
+	if not firstPerson then
+		-- Classic alone leaves the camera zoomed into the head, which Roblox still treats as first person
+		-- (mouse locked to the centre): push the zoom back out for a moment, then free the mouse
+		local minZoom = player.CameraMinZoomDistance
+		player.CameraMinZoomDistance = math.max(minZoom, OUT_ZOOM)
+		task.delay(0.1, function()
+			player.CameraMinZoomDistance = minZoom
+		end)
+		game:GetService("UserInputService").MouseBehavior = Enum.MouseBehavior.Default
+	end
 	setControls(true)
 end
 
