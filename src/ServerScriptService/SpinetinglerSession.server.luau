@@ -27,6 +27,7 @@ local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local ClassService = require(game:GetService("ServerScriptService"):WaitForChild("ClassService"))
 
 if not RunService:IsServer() then
 	warn("[Session] This must be a normal Script in ServerScriptService, not a LocalScript.")
@@ -191,13 +192,12 @@ local function onPlayer(plr)
 	if plr.Character then
 		task.spawn(onCharacter, plr, plr.Character)
 	else
-		-- first spawn (automatic loading is off, so do it here)
+		-- first spawn (automatic loading is off, so do it here), in the player's class look
+		-- (ClassService: the body is built from the class's description, never the player's avatar)
 		task.spawn(function()
 			task.wait(0.5) -- lets the tomb generator hook the player first
 			if plr.Parent and not plr.Character then
-				pcall(function()
-					plr:LoadCharacter()
-				end)
+				ClassService.spawn(plr)
 			end
 		end)
 	end

@@ -8,6 +8,8 @@
 	doorway that leads on (the right way), bobbing and pulsing, with how far away
 	it is. It fades out again once you move on to a new room.
 	Rooms carry an "ExitPos" attribute (set by TombGenerator) for this.
+	The Scout (ReplicatedStorage.ClassConfig: exitLinger, exitRange) gets it sooner and can see it
+	from further away.
 ]]
 
 local Players = game:GetService("Players")
@@ -20,6 +22,8 @@ local UIState = require(game:GetService("ReplicatedStorage"):WaitForChild("UISta
 local rooms = workspace:WaitForChild("TombRooms")
 
 local LINGER = 10 -- seconds in one room before the marker shows
+local MAX_DISTANCE = 600 -- studs: further than this the marker isn't drawn
+local ClassConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("ClassConfig"))
 -- (fonts and colours from ReplicatedStorage > HorrorUI)
 local HorrorUI = require(game:GetService("ReplicatedStorage"):WaitForChild("HorrorUI"))
 local COLOR = HorrorUI.Colors.text -- dirty off-white, so it never reads as a monster warning
@@ -46,8 +50,18 @@ local bb = Instance.new("BillboardGui")
 bb.Size = UDim2.fromOffset(110, 120)
 bb.AlwaysOnTop = true
 bb.LightInfluence = 0
-bb.MaxDistance = 600
+bb.MaxDistance = MAX_DISTANCE
 bb.Parent = anchor
+
+-- the Scout's bonus (the server sets the player's Class)
+local linger = LINGER
+local function applyClass()
+	local def = ClassConfig.get(player:GetAttribute("Class"))
+	linger = def and def.exitLinger or LINGER
+	bb.MaxDistance = MAX_DISTANCE * (def and def.exitRange or 1)
+end
+applyClass()
+player:GetAttributeChangedSignal("Class"):Connect(applyClass)
 -- (a plain Frame: CanvasGroups don't draw inside billboards, so the fade is done per label)
 local group = Instance.new("Frame")
 group.Size = UDim2.fromScale(1, 1)
@@ -128,7 +142,7 @@ RunService.Heartbeat:Connect(function(dt)
 	local exitPos = room and room:GetAttribute("ExitPos")
 	-- (never in the Stone Maze: finding the way out is the point)
 	local inMaze = room and room:GetAttribute("Biome") == "Maze"
-	local want = alive and not menuOpen and not inMaze and typeof(exitPos) == "Vector3" and (idx < best or os.clock() - enteredAt > LINGER)
+	local want = alive and not menuOpen and not inMaze and typeof(exitPos) == "Vector3" and (idx < best or os.clock() - enteredAt > linger)
 	setShown(want == true)
 	if not want then
 		return

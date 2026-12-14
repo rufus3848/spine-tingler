@@ -13,6 +13,13 @@
 	It's the same body: no respawn, so the menu doesn't come back, and you keep your items.
 	If the time runs out you die for real and spectate as before.
 
+	MEDKITS (ServerScriptService > ClassService): reviving needs a medkit. Holding R with none shows
+	"MEDKIT REQUIRED" and does nothing; a revive that completes uses exactly one of the REVIVER's
+	medkits (nothing is used if the hold is let go early). Two people finishing the same revive at
+	once can't both pay: the first one to finish revives, the second finds nobody down.
+	THE BRAWLER (ClassService.guard): every drop in health is shown to it first; it may take one
+	downing blow per run, in which case the player doesn't go down.
+
 	If nobody is left standing to revive anyone (the last player standing is killed), nobody
 	goes down: they die, everyone who is down dies with them, and SpinetinglerSession takes
 	everyone back to the menu as before.
@@ -29,6 +36,9 @@
 
 local Players = game:GetService("Players")
 local CollectionService = game:GetService("CollectionService")
+local ServerScriptService = game:GetService("ServerScriptService")
+
+local ClassService = require(ServerScriptService:WaitForChild("ClassService"))
 
 --// CONFIG ------------------------------------------------------
 local BLEED_OUT = 60 -- seconds you have, once down
@@ -121,7 +131,7 @@ local function revive(plr, reviver)
 	if not d then
 		return
 	end
-	print(("[Revive] %s revived %s"):format(reviver.Name, plr.Name))
+	print(("[Revive] %s revived %s (%d medkits left)"):format(reviver.Name, plr.Name, ClassService.medkits(reviver)))
 	d.char:SetAttribute("KilledBy", nil) -- (DemonAI won't hunt anyone still marked as killed)
 	d.hrp.Anchored = false
 	d.hum.WalkSpeed = d.walk
@@ -162,6 +172,12 @@ local function goDown(plr, char, hum, hrp)
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = hrp
 	d.prompt = prompt
+	-- (no medkit: say so the moment they start holding; the hold then does nothing)
+	prompt.PromptButtonHoldBegan:Connect(function(reviver)
+		if reviver ~= plr and ClassService.medkits(reviver) < 1 then
+			ClassService.notify(reviver, "medkit_required")
+		end
+	end)
 	prompt.Triggered:Connect(function(reviver)
 		local rhrp = standing(reviver)
 		if reviver == plr or not rhrp or downed[plr] ~= d or plr.Character ~= char then
@@ -170,7 +186,15 @@ local function goDown(plr, char, hum, hrp)
 		if (rhrp.Position - hrp.Position).Magnitude > REACH + 4 then
 			return
 		end
+		-- (checked, paid and revived in one step with no yield in between: a second reviver
+		-- finishing in the same moment finds downed[plr] already cleared above and pays nothing)
+		if not ClassService.takeMedkit(reviver) then
+			ClassService.notify(reviver, "medkit_required")
+			return
+		end
 		revive(plr, reviver)
+		ClassService.notify(reviver, "medkit_used", ClassService.medkits(reviver))
+		ClassService.notify(plr, "revived_you", reviver.DisplayName)
 	end)
 
 	-- the marker teammates see (drawn by SpinetinglerReviveMarker)
@@ -193,8 +217,19 @@ local function onCharacter(plr, char)
 	end
 	-- (the player's own side does the same: SpinetinglerDowned)
 	hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
+	local lastHealth = hum.Health
 	hum.HealthChanged:Connect(function(health)
-		if health <= 0 and plr.Character == char then
+		local before = lastHealth
+		lastHealth = health
+		if plr.Character ~= char then
+			return
+		end
+		-- (the Brawler's guard sees every hit first: it may take this one)
+		if health < before and not downed[plr] and ClassService.guard(plr, char, hum, before, health) then
+			lastHealth = hum.Health
+			return
+		end
+		if health <= 0 then
 			goDown(plr, char, hum, hrp)
 		end
 	end)

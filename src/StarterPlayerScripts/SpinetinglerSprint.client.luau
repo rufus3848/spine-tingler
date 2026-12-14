@@ -102,6 +102,16 @@ local DRAIN = StaminaConfig.SPRINT_DRAIN -- per second while sprinting
 local REGEN = StaminaConfig.REGEN -- per second while resting
 local REGEN_DELAY = StaminaConfig.REGEN_DELAY -- seconds after sprinting before it recovers
 local EXHAUST_RECOVER = StaminaConfig.EXHAUST_RECOVER -- once exhausted, sprinting returns at this much
+
+-- The Scout's class (ReplicatedStorage.ClassConfig: staminaMax / staminaRegen) raises the maximum and
+-- the recovery. The server sets the player's "Class"; this only tunes your own bar.
+local ClassConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("ClassConfig"))
+local function applyClassStamina()
+	local oldMax = MAX_STAMINA
+	MAX_STAMINA, REGEN = ClassConfig.stamina(game:GetService("Players").LocalPlayer:GetAttribute("Class"), StaminaConfig.MAX_STAMINA, StaminaConfig.REGEN)
+	return oldMax
+end
+applyClassStamina()
 SLIDE_STAMINA = StaminaConfig.DASH_COST
 
 -- Camera
@@ -223,6 +233,10 @@ local hum, hrp
 local sprintTrack
 
 local stamina = MAX_STAMINA
+game:GetService("Players").LocalPlayer:GetAttributeChangedSignal("Class"):Connect(function()
+	local oldMax = applyClassStamina()
+	stamina = math.clamp(stamina / oldMax * MAX_STAMINA, 0, MAX_STAMINA) -- (keeps the bar at the same fill)
+end)
 local exhausted = false
 local regenTimer = 0
 local breathPhase = 0

@@ -9,10 +9,11 @@ catacomb, chopping through plank barricades while a monster hunts them. Owner: R
 
 ## Places
 - Lobby / menu place: 133133689833350 (separate place, same universe). Holds the title screen
-  (PLAY / PERKS / SETTINGS / CREDITS), the lobbies and the perks screen. Its scripts live in the
-  place file; `lobby/` in this repo holds reference copies of the two UI scripts
-  (`StarterPlayerScripts.LobbyMenuClient`, `PerkMenuClient`). Rojo does NOT sync `lobby/`: mirror
-  it by hand into the lobby place. `LobbyServer`, `PerkServer`, `PlayerProfile`, `Progression` are
+  (PLAY / CLASS / PERKS / ENTITY INDEX / SETTINGS / CREDITS), the lobbies and the perks screen. Its
+  scripts live in the place file; `lobby/` in this repo holds reference copies of some of them
+  (`StarterPlayerScripts.LobbyMenuClient`, `PerkMenuClient`, `ClassMenuClient`;
+  `ServerScriptService.LobbyServer`, `ClassLobbyServer`). Rojo does NOT sync `lobby/`: mirror
+  it by hand into the lobby place. `PerkServer`, `PlayerProfile`, `Progression` are
   only in the place. The old `MusicClient` sits disabled in its `ServerStorage.RemovedScripts`.
 - Main game place: 117985618608273 (this repo). No title screen here any more:
   `SpinetinglerMainMenu` is only the loading screen, which marks the player ready (GameStarted)
@@ -20,6 +21,7 @@ catacomb, chopping through plank barricades while a monster hunts them. Owner: R
 - `ReplicatedStorage.HorrorUI` must be identical in both places (copy the repo file into both).
   So must the Entity Index files (`EntityRegistry`, `EntityIndexUI`, `EntityModels` in ReplicatedStorage;
   `EntityIndex` + `EntityIndexServer` in ServerScriptService): the lobby has its own copies.
+  And the class modules `ClassConfig`, `ClassAvatar`, `ClassUI` (ReplicatedStorage).
 
 ## Layout (Rojo, see `default.project.json`)
 - `src/ServerScriptService/*.server.luau`: Scripts
@@ -311,6 +313,42 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   Clients read the player attributes `EntityIndex` (comma list) and `EntityIndexStatus` (Loading/Ready/Offline).
 - New creature: a registry entry, a preview model in EntityModels, `near`/`discover` calls in its AI, then copy
   the registry and EntityModels into the lobby too.
+
+## Classes (both places)
+- Five classes, one player per class in a run: Medic, Scout, Brawler, Miner, Carpenter (`Survivor`, no
+  ability, only when all five are taken). Every number is in `ReplicatedStorage.ClassConfig` (both places);
+  each class's body is `ClassAvatar` (plain R15 description in the class colours + part-built gear welded
+  into a `ClassGear` folder: massless, no collide/query/touch); emblems are `ClassUI` (frames, no images).
+- Lobby: CLASS on the title screen opens `ClassMenuClient` (`ClassMenuGui`, `Open` attribute + `SetOpen`
+  BindableEvent, like the perks screen). `ClassLobbyServer` decides: remotes in `ReplicatedStorage.ClassRemotes`
+  (`ChooseClass` validated + rate-limited, `ClassState`, `GetClassState`), statues in `ClassPreviews`, the
+  player's `Class` attribute and body (ApplyDescription). One class per lobby group (`ServerStorage.LobbyGroup`,
+  made by LobbyServer; no lobby = a group of one); a clash after joining a lobby goes to the earlier pick.
+  START: LobbyServer invokes `ServerStorage.ClassLobby` "lock" (free classes for the rest, MemoryStore write)
+  before TeleportAsync and "unlock" if the teleport fails; lobby changes call "settle".
+- Hand-off: MemoryStore hash map `SpinetinglerClasses_v1`, key = UserId, `{ class, at }`, TTL 15 min (teleport
+  data can be faked). Game: `ServerScriptService.ClassService` (ModuleScript) reads it, keeps one per class
+  (taken or unpicked = first free in ORDER), spawns the first body with `LoadCharacterWithHumanoidDescription`
+  (SpinetinglerSession) and re-adds the gear on every CharacterAdded. Player attributes: `Class`, `Medkits`,
+  `BrawlerGuard` (Ready/Used). Remote `ClassNotice` (server -> client). HUD: `ClassHUD` (under the Entity
+  Index button, only while `UIState.gameplay()`; notices; relabels RevivePrompt "Revive (no medkit)").
+- Medkits: everyone 1, Medic 4. SpinetinglerRevive's prompt Triggered takes exactly one (`takeMedkit`, no
+  yield between the check and the revive, so two revivers can't both pay); none, no revive + MEDKIT REQUIRED.
+- Brawler: `ClassService.guard` is called from SpinetinglerRevive's HealthChanged before it downs anyone:
+  one blow that would down them (a drop >= guardMinHit, or no other damage in guardDotGap) leaves them at
+  guardHealth, then guardGrace seconds of immunity (the rest of the same attack). Not damage over time, not
+  `guardIgnores` kills (Demon, Dig, Host). Once per run.
+- Scout: SpinetinglerSprint (ClassConfig.stamina) and SpinetinglerExitMarker (exitLinger, exitRange).
+  Carpenter: TombGenerator chopBarrier takes `ClassService.chopPower` off HitsLeft (3 -> 2 blows).
+  Miner: Studio-only `OreSystem` (axeHit: `ClassService.oreBonus` credit, extra piece when it reaches 1,
+  passes `bonus` in the "mined" OreFx) and `OreHUD` ("MINER +1" in the flash).
+- Admin: `ServerStorage.AdminSetClass:Invoke(player, classId)` (made by ClassService) swaps class + body live.
+- Testing: Studio test players have UserIds -1, -2..., so a lobby Clients-and-Servers test followed within
+  15 min by one in the game place uses the same MemoryStore keys (a real hand-off test). Downed players bleed
+  out in 60 s: revive fast. A test client's ProximityPrompt can be held from execute_luau with
+  `prompt:InputHoldBegin()` / `InputHoldEnd()` (key input to an unfocused test window doesn't arrive).
+- New class: an entry in ClassConfig (and ORDER), a look in ClassAvatar.LOOKS, an icon in ClassUI.ICONS, its
+  effect where it acts; then copy the three modules into the lobby place too.
 
 ## Graphify first (owner's standing instruction)
 Use Graphify (repo `rufus3848/spine-tingler`) as fully as possible, every session:

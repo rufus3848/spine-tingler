@@ -11,6 +11,8 @@
 	scanlined, low red haze, the title on the left with a red double image, numbered entries.
 	- PLAY      opens the lobbies: create one (optional name), join one, start it (host) or leave.
 	            When the host starts, everyone in the lobby is teleported into the game.
+	- CLASS     opens the class screen (ClassMenuClient): Medic, Scout, Brawler, Miner, Carpenter,
+	            one of each per lobby (ClassLobbyServer decides).
 	- PERKS     opens the perks screen (PerkMenuClient). The P key does too.
 	- ENTITY INDEX  the creature archive (EntityIndexUI): every creature you've met in the game.
 	- SETTINGS  warning overlay, film grain, music volume. These follow the player into the game.
@@ -354,15 +356,31 @@ end
 
 local buttonsBox = make("Frame", {
 	Position = UDim2.fromOffset(0, 250),
-	Size = UDim2.fromOffset(420, 346),
+	Size = UDim2.fromOffset(420, 412),
 	BackgroundTransparency = 1,
 }, column)
 local playBtn, playEntry = makeEntry(buttonsBox, "PLAY", 1, 0)
-local perksBtn, perksEntry = makeEntry(buttonsBox, "PERKS", 2, 66)
-local indexBtn, indexEntry = makeEntry(buttonsBox, "ENTITY INDEX", 3, 132)
-local settingsBtn, settingsEntry = makeEntry(buttonsBox, "SETTINGS", 4, 198)
-local creditsBtn, creditsEntry = makeEntry(buttonsBox, "CREDITS", 5, 264)
-local menuEntries = { playEntry, perksEntry, indexEntry, settingsEntry, creditsEntry }
+local classBtn, classEntry = makeEntry(buttonsBox, "CLASS", 2, 66)
+local perksBtn, perksEntry = makeEntry(buttonsBox, "PERKS", 3, 132)
+local indexBtn, indexEntry = makeEntry(buttonsBox, "ENTITY INDEX", 4, 198)
+local settingsBtn, settingsEntry = makeEntry(buttonsBox, "SETTINGS", 5, 264)
+local creditsBtn, creditsEntry = makeEntry(buttonsBox, "CREDITS", 6, 330)
+local menuEntries = { playEntry, classEntry, perksEntry, indexEntry, settingsEntry, creditsEntry }
+
+-- the class you've picked, next to CLASS
+local classTag = HorrorUI.label(classBtn, "", F.techBold, 13, C.muted, {
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, -8, 0.5, 0),
+	Size = UDim2.fromOffset(120, 16),
+	TextXAlignment = Enum.TextXAlignment.Right,
+	ZIndex = 3,
+})
+local function drawClass()
+	local c = player:GetAttribute("Class")
+	classTag.Text = type(c) == "string" and string.upper(c) or "NONE"
+end
+player:GetAttributeChangedSignal("Class"):Connect(drawClass)
+drawClass()
 for _, e in ipairs(menuEntries) do
 	e.btn.Visible = false
 end
@@ -384,7 +402,7 @@ drawPoints()
 
 -- what lobby you're in, under the entries
 local lobbyHint = HorrorUI.label(column, "", F.tech, 14, C.muted, {
-	Position = UDim2.fromOffset(4, 606),
+	Position = UDim2.fromOffset(4, 672),
 	Size = UDim2.fromOffset(600, 18),
 })
 
@@ -747,6 +765,7 @@ end)
 local myLobby = nil -- the lobby we're in (from the server), or nil
 local openFrame = nil -- the panel showing, or nil for the title
 local perksOpen = false
+local classOpen = false
 local indexOpen = false
 local descending = false
 
@@ -760,7 +779,7 @@ local function selectFirst(btn)
 end
 
 local function refreshMenu()
-	menu.Visible = openFrame == nil and not perksOpen and not indexOpen and not descending
+	menu.Visible = openFrame == nil and not perksOpen and not classOpen and not indexOpen and not descending
 end
 
 local function perkGui()
@@ -769,6 +788,13 @@ end
 local function setPerks(on)
 	local pg = perkGui()
 	local ev = pg and pg:FindFirstChild("SetOpen")
+	if ev then
+		ev:Fire(on)
+	end
+end
+local function setClasses(on)
+	local cg = playerGui:FindFirstChild("ClassMenuGui")
+	local ev = cg and cg:FindFirstChild("SetOpen")
 	if ev then
 		ev:Fire(on)
 	end
@@ -785,6 +811,7 @@ local function showPanel(frame, firstButton)
 	end
 	if frame then
 		setPerks(false)
+		setClasses(false)
 		entityIndex:close()
 	end
 	openFrame = frame
@@ -953,7 +980,22 @@ perksBtn.Activated:Connect(function()
 	for _, e in ipairs(entries) do
 		e.reset()
 	end
+	setClasses(false)
 	setPerks(true)
+end)
+classBtn.Activated:Connect(function()
+	HorrorUI.playSound("click")
+	screenGlitch()
+	for _, e in ipairs(entries) do
+		e.reset()
+	end
+	if openFrame then
+		openFrame.Visible = false
+		openFrame = nil
+	end
+	setPerks(false)
+	entityIndex:close()
+	setClasses(true)
 end)
 indexBtn.Activated:Connect(function()
 	for _, e in ipairs(entries) do
@@ -964,6 +1006,7 @@ indexBtn.Activated:Connect(function()
 		openFrame = nil
 	end
 	setPerks(false)
+	setClasses(false)
 	screenGlitch()
 	entityIndex:open()
 end)
@@ -999,6 +1042,7 @@ task.spawn(function()
 		end
 		if perksOpen then
 			entityIndex:close()
+			setClasses(false)
 		end
 		refreshMenu()
 		if was and not perksOpen then
@@ -1007,6 +1051,24 @@ task.spawn(function()
 	end
 	pg:GetAttributeChangedSignal("Open"):Connect(onPerks)
 	onPerks()
+end)
+
+-- the class screen hides the title the same way (ClassMenuClient sets its gui's Open attribute)
+task.spawn(function()
+	local cg = playerGui:WaitForChild("ClassMenuGui", 30)
+	if not cg then
+		return
+	end
+	local function onClasses()
+		local was = classOpen
+		classOpen = cg:GetAttribute("Open") == true
+		refreshMenu()
+		if was and not classOpen then
+			selectFirst(classBtn)
+		end
+	end
+	cg:GetAttributeChangedSignal("Open"):Connect(onClasses)
+	onClasses()
 end)
 
 -- keys: M opens the lobbies; B / Backspace goes back (not while typing; not Escape: Roblox's menu)
@@ -1020,6 +1082,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		elseif perksOpen then
 			setPerks(false)
 		end
+		-- (the class screen closes itself on B / Backspace)
 	elseif input.KeyCode == Enum.KeyCode.M then
 		if openFrame == lobbiesFrame then
 			backToTitle()
@@ -1042,6 +1105,7 @@ local function showDescent(on)
 			openFrame = nil
 		end
 		setPerks(false)
+		setClasses(false)
 		entityIndex:close()
 		descent.Visible = true
 		descentLine.Text = "> OPENING THE WAY DOWN"
@@ -1093,7 +1157,7 @@ task.spawn(function()
 		HorrorUI.glitch(e.label, 0.12)
 		task.wait(0.12)
 	end
-	if not openFrame and not perksOpen and not indexOpen then
+	if not openFrame and not perksOpen and not classOpen and not indexOpen then
 		selectFirst(playBtn)
 	end
 end)

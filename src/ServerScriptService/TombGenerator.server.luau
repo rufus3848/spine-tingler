@@ -37,6 +37,7 @@ local RunService = game:GetService("RunService")
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local MansionBuilder = require(game:GetService("ServerScriptService"):WaitForChild("MansionBuilder"))
 local AxeConfig = require(ReplicatedStorage:WaitForChild("AxeConfig"))
+local ClassService = require(game:GetService("ServerScriptService"):WaitForChild("ClassService")) -- (the Carpenter chops harder)
 
 if not RunService:IsServer() then
 	warn("[Tomb] This must be a normal Script in ServerScriptService, not a LocalScript (and not inside another script).")
@@ -624,7 +625,12 @@ local function chopBarrier(hitbox, fromPos, swinger)
 		end
 	end
 
-	local hitsLeft = (hitbox:GetAttribute("HitsLeft") or PLANK_HITS) - 1
+	-- (a Carpenter's blow counts for more: ClassService.chopPower, ClassConfig's chopPower)
+	local power = swinger and ClassService.chopPower(swinger) or 1
+	local hitsLeft = (hitbox:GetAttribute("HitsLeft") or PLANK_HITS) - power
+	if hitsLeft < 0.01 then
+		hitsLeft = 0
+	end
 	hitbox:SetAttribute("HitsLeft", hitsLeft)
 
 	local toBreak = hitsLeft <= 0 and #boards or math.ceil(#boards / (hitsLeft + 1))
