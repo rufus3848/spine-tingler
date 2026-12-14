@@ -11,7 +11,7 @@
 
 return {
 	ENABLED = true, -- false = unlimited sprinting (for testing)
-	MAX_STAMINA = 120,
+	MAX_STAMINA = 100, -- (Scout x1.2 = 120; the Chest modification adds 20: both = 140)
 	SPRINT_DRAIN = 9.2, -- per second while sprinting (was 10, then 8.75)
 	REGEN = 17, -- per second while resting (was 15)
 	REGEN_DELAY = 1.2, -- seconds after sprinting or sliding before it starts to recover

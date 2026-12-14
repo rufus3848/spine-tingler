@@ -49,6 +49,11 @@ local AssetService = game:GetService("AssetService")
 local Debris = game:GetService("Debris")
 
 local AxeConfig = require(ReplicatedStorage:WaitForChild("AxeConfig"))
+local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
+-- Improved Strike (Right Arm modification): the whole swing runs this many times faster
+local function strikeRate(plr)
+	return ModificationConfig.equippedTier(plr, "armR") >= 1 and ModificationConfig.byId.armR.tiers[1].strikeSpeed or 1
+end
 local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
 
 local player = Players.LocalPlayer
@@ -334,7 +339,7 @@ local function canBlock()
 	local cam = workspace.CurrentCamera
 	return char ~= nil and tool ~= nil and tool.Parent == char and UIState.gameplay() and cam.CameraType == Enum.CameraType.Custom
 		and os.clock() >= blockCooldownUntil and player:GetAttribute("Sliding") ~= true
-		and os.clock() - swingStart >= AxeConfig.IMPACT_AT -- (a swing already landing finishes first)
+		and (os.clock() - swingStart) * strikeRate(player) >= AxeConfig.IMPACT_AT -- (a swing already landing finishes first)
 end
 
 local function setBlock(up)
@@ -464,7 +469,7 @@ local function swing(hint)
 	if now < nextSwing then
 		return
 	end
-	nextSwing = now + AxeConfig.COOLDOWN
+	nextSwing = now + AxeConfig.COOLDOWN / strikeRate(player)
 	swingStart = now
 	impactDone = false
 	hitKind = nil
@@ -472,7 +477,7 @@ local function swing(hint)
 	if swingRemote then
 		swingRemote:FireServer(hint)
 	end
-	task.delay(AxeConfig.WINDUP * 0.7, function()
+	task.delay(AxeConfig.WINDUP * 0.7 / strikeRate(player), function()
 		if swingStart == now then
 			local _, _, hrp = myRoot()
 			sfx("swing", hrp and hrp.Position)
@@ -747,10 +752,10 @@ local function poseBodies(dt, selfFirstPerson)
 			-- the swing on top of the tool-holding pose
 			local t
 			if plr == player then
-				t = os.clock() - swingStart
+				t = (os.clock() - swingStart) * strikeRate(player)
 			else
 				local at = axe:GetAttribute("SwingAt")
-				t = typeof(at) == "number" and (serverNow - at) or math.huge
+				t = typeof(at) == "number" and (serverNow - at) * (axe:GetAttribute("SwingRate") or 1) or math.huge
 			end
 			local sh, el, wa
 			if t >= 0 and t < AxeConfig.TOTAL then
@@ -882,7 +887,7 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 	local cam = workspace.CurrentCamera
 	local now = os.clock()
 	local char, hum, hrp = myRoot()
-	local t = now - swingStart
+	local t = (now - swingStart) * strikeRate(player) -- (Improved Strike runs the swing faster)
 
 	-- the hit lands (on your screen)
 	if not impactDone and t >= AxeConfig.IMPACT_AT then

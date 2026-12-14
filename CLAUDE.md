@@ -9,11 +9,11 @@ catacomb, chopping through plank barricades while a monster hunts them. Owner: R
 
 ## Places
 - Lobby / menu place: 133133689833350 (separate place, same universe). Holds the title screen
-  (PLAY / PERKS / ENTITY INDEX / SETTINGS / CREDITS; classes are picked inside a lobby), the lobbies and the perks screen. Its
+  (PLAY / MODIFICATIONS / ENTITY INDEX / SETTINGS / CREDITS; classes are picked inside a lobby), the lobbies and the modification terminal. Its
   scripts live in the place file; `lobby/` in this repo holds reference copies of some of them
-  (`StarterPlayerScripts.LobbyMenuClient`, `PerkMenuClient`, `ClassMenuClient`;
-  `ServerScriptService.LobbyServer`, `ClassLobbyServer`). Rojo does NOT sync `lobby/`: mirror
-  it by hand into the lobby place. `PerkServer`, `PlayerProfile`, `Progression` are
+  (`StarterPlayerScripts.LobbyMenuClient`, `ModTerminalClient`, `ClassMenuClient`;
+  `ServerScriptService.LobbyServer`, `ClassLobbyServer`, `ModificationServer`). Rojo does NOT sync `lobby/`: mirror
+  it by hand into the lobby place. `PlayerProfile`, `Progression` are
   only in the place. The old `MusicClient` sits disabled in its `ServerStorage.RemovedScripts`.
 - Main game place: 117985618608273 (this repo). No title screen here any more:
   `SpinetinglerMainMenu` is only the loading screen, which marks the player ready (GameStarted)
@@ -371,6 +371,27 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `prompt:InputHoldBegin()` / `InputHoldEnd()` (key input to an unfocused test window doesn't arrive).
 - New class: an entry in ClassConfig (and ORDER), a look in ClassAvatar.LOOKS, an icon in ClassUI.ICONS, its
   effect where it acts; then copy the three modules into the lobby place too.
+
+## Modifications (replaced perks, 14 Dec 2026)
+- `ReplicatedStorage.ModificationConfig` (BOTH places, plus `Progression` and `PlayerProfile` identical in both): 5 paths
+  (chest, head, armR, armL, legs) x 3 tiers, T1 £1,000/Lv10, T2 £10,000/Lv20, T3 £50,000/Lv30; tiers are cumulative.
+  Two equipped per run (`MAX_EQUIPPED`), slot 1/2 abilities on the profile's keys (default Q/R, set in lobby SETTINGS).
+- Profile fields `mods` {id=tier}, `loadout` {id,id}, `keys`. Old perks were refunded once as 500 FUNDS per perk point
+  (`modsMigrated`, `perkRefund`); the old `owned`/`equipped`/`perkPoints` fields are left untouched in the save.
+- Lobby: `ModificationServer` (remotes `ReplicatedStorage.ModRemotes`: GetState/Buy/SetLoadout/SetKeys, validated +
+  rate-limited, saves at once) and `ModTerminalClient` (`ModTerminalGui`, M key). PerkServer/PerkMenuClient sit disabled
+  in `ServerStorage.RemovedScripts`.
+- Game: `ModService` (ModuleScript; remote `ModAbility` client -> server (slot, look), `ModEvent` server -> clients as
+  (kind, player, ...)); player attributes `Mod_<id>`, `ModSlot1/2`, `ModReady1/2`, `ModBlocks`, `ModCharges`/`ModChargeAt`,
+  `OxygenUsed`/`BoostAt` (stamina is client-side: SpinetinglerSprint acts on those). `ModClient` = keys, HUD, tracker strip,
+  ore glow, effects. Defensive Blocks: `ModService.absorb` in SpinetinglerRevive between AxeBlock and the Brawler guard.
+  Sliding needs legs T1 (SpinetinglerSession). Max stamina 100, Scout x1.2, chest T1 +20 (Scout + T1 = 140).
+  Fire = `FireBlock`-tagged zones in `workspace.ModFires` with a "ModFire" PathfindingModifier; noise =
+  `ServerStorage.CreatureNoise` (player, pos, radius). Only BruteAI reacts to both so far.
+- Studio test: `ServerStorage.AdminMods:Invoke(player, { legs = 3, armR = 2 })` (not saved). Studio play uses your REAL
+  profile: buying in a lobby playtest spends real funds, and execute_luau's `require` is a separate module copy, so
+  stubbing Profile.save from there does nothing.
+- Phase 2 (not built): the modification room, door cutscene, radio (and removing the menu music), station, Blender models.
 
 ## Graphify first (owner's standing instruction)
 Use Graphify (repo `rufus3848/spine-tingler`) as fully as possible, every session:

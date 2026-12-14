@@ -42,6 +42,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 
 local ClassService = require(ServerScriptService:WaitForChild("ClassService"))
 local AxeBlock = require(ServerScriptService:WaitForChild("AxeBlock"))
+local ModService = require(ServerScriptService:WaitForChild("ModService")) -- (modifications: Defensive Blocks, and it runs the abilities)
 
 --// CONFIG ------------------------------------------------------
 local BLEED_OUT = 60 -- seconds you have, once down
@@ -227,9 +228,11 @@ local function onCharacter(plr, char)
 		if plr.Character ~= char then
 			return
 		end
-		-- (a raised axe guard, then the Brawler's guard, see every hit first: either may take this one)
+		-- (a raised axe guard, then a Defensive Block (Left Arm modification), then the Brawler's guard,
+		-- see every hit first: any one of them may take this one)
 		if health < before and not downed[plr]
-			and (AxeBlock.absorb(plr, char, hum, before, health) or ClassService.guard(plr, char, hum, before, health)) then
+			and (AxeBlock.absorb(plr, char, hum, before, health) or ModService.absorb(plr, char, hum, before, health)
+				or ClassService.guard(plr, char, hum, before, health)) then
 			lastHealth = hum.Health
 			return
 		end

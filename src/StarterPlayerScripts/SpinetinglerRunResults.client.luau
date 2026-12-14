@@ -6,7 +6,7 @@
 
 	After the death screen, shows how deep you got and the XP it earned, as a small field
 	report: the number counts up, the segmented level bar fills, and if you levelled up the
-	bar flashes, the level number jumps and you're told about the new perk points.
+	bar flashes, the level number jumps and you're told how many levels you gained.
 ]]
 
 local Players = game:GetService("Players")
@@ -132,7 +132,7 @@ resultsRemote.OnClientEvent:Connect(function(r)
 	barText.Text = ("%d / %d XP"):format(r.xp, r.xpNext)
 
 	if r.levelsGained > 0 then
-		note.Text = ("LEVEL UP   +%d PERK POINT%s"):format(r.levelsGained, r.levelsGained > 1 and "S" or "")
+		note.Text = ("LEVEL UP   +%d LEVEL%s"):format(r.levelsGained, r.levelsGained > 1 and "S" or "")
 		note.TextColor3 = C.bloodBright
 	elseif not r.saved then
 		note.Text = "(progress not saved: no data access)"

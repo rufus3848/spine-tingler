@@ -3,7 +3,7 @@
 	------------------------------------------------------------
 	SETUP: LocalScript in StarterPlayer > StarterPlayerScripts of the LOBBY place.
 	Needs ReplicatedStorage > HorrorUI (the same module as the game place), the LobbyRemotes
-	folder and the LobbyServer script. PerkMenuClient draws the perks screen and the player card.
+	folder and the LobbyServer script. ModTerminalClient draws the modification terminal and the player card.
 	The ENTITY INDEX entry needs ReplicatedStorage > EntityIndexUI, EntityRegistry and EntityModels,
 	and ServerScriptService > EntityIndex + EntityIndexServer (all the same as the game place).
 
@@ -13,9 +13,10 @@
 	            In a lobby, CLASS opens the class screen (ClassMenuClient): Medic, Scout, Brawler,
 	            Miner, Carpenter, one of each per lobby (ClassLobbyServer decides). The host can only
 	            START once everyone in the lobby has a class; then everyone is teleported into the game.
-	- PERKS     opens the perks screen (PerkMenuClient). The P key does too.
+	- MODIFICATIONS  opens the modification terminal (ModTerminalClient). The M key does too.
 	- ENTITY INDEX  the creature archive (EntityIndexUI): every creature you've met in the game.
-	- SETTINGS  warning overlay, film grain, music volume. These follow the player into the game.
+	- SETTINGS  warning overlay, film grain, music volume (these follow the player into the game), and
+	            the two ability keys for modifications (saved in the profile by ModificationServer).
 	- CREDITS
 	PC, mobile and controller (stick / d-pad moves between entries, B or Backspace goes back).
 	The M key opens the lobbies.
@@ -63,7 +64,6 @@ local lobbyUpdatedRemote = remotes:WaitForChild("LobbyUpdated")
 local lobbyStatusRemote = remotes:WaitForChild("LobbyStatus")
 local startGameRemote = remotes:WaitForChild("StartGame")
 
-local GOLD = Color3.fromRGB(222, 196, 150) -- perk points (same pale gold as the game's XP)
 
 --// Scene: core UI the menu replaces, frozen controls (chat and the player list stay)
 pcall(function()
@@ -360,7 +360,7 @@ local buttonsBox = make("Frame", {
 	BackgroundTransparency = 1,
 }, column)
 local playBtn, playEntry = makeEntry(buttonsBox, "PLAY", 1, 0)
-local perksBtn, perksEntry = makeEntry(buttonsBox, "PERKS", 2, 66)
+local perksBtn, perksEntry = makeEntry(buttonsBox, "MODIFICATIONS", 2, 66)
 local indexBtn, indexEntry = makeEntry(buttonsBox, "ENTITY INDEX", 3, 132)
 local settingsBtn, settingsEntry = makeEntry(buttonsBox, "SETTINGS", 4, 198)
 local creditsBtn, creditsEntry = makeEntry(buttonsBox, "CREDITS", 5, 264)
@@ -369,20 +369,6 @@ for _, e in ipairs(menuEntries) do
 	e.btn.Visible = false
 end
 
--- unspent perk points, next to PERKS
-local pointsTag = HorrorUI.label(perksBtn, "", F.techBold, 13, GOLD, {
-	AnchorPoint = Vector2.new(1, 0.5),
-	Position = UDim2.new(1, -8, 0.5, 0),
-	Size = UDim2.fromOffset(120, 16),
-	TextXAlignment = Enum.TextXAlignment.Right,
-	ZIndex = 3,
-})
-local function drawPoints()
-	local p = player:GetAttribute("PerkPoints") or 0
-	pointsTag.Text = p > 0 and ("%d POINT%s"):format(p, p == 1 and "" or "S") or ""
-end
-player:GetAttributeChangedSignal("PerkPoints"):Connect(drawPoints)
-drawPoints()
 
 -- what lobby you're in, under the entries
 local lobbyHint = HorrorUI.label(column, "", F.tech, 14, C.muted, {
@@ -604,7 +590,7 @@ for i, entry in ipairs(CREDITS) do
 end
 
 -- ---------------------------------------------- settings (they follow the player into the game)
-local settingsFrame, settingsPanel, settingsBack = makePanel("Settings", "SETTINGS", "// FILE 04  -  CONFIGURATION", 600, 470)
+local settingsFrame, settingsPanel, settingsBack = makePanel("Settings", "SETTINGS", "// FILE 04  -  CONFIGURATION", 600, 660)
 local SETTINGS = {
 	{
 		key = "Overlay",
@@ -677,6 +663,120 @@ for i, s in ipairs(SETTINGS) do
 		HorrorUI.glitch(opt, 0.08)
 	end)
 	table.insert(settingButtons, opt)
+end
+
+-- ability keys (modifications): click a slot, press a key. Checked and saved by the server
+-- (ModificationServer: not a key the game uses, and not the same key for both).
+do
+	local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
+	local y0 = 122 + #SETTINGS * 84
+	HorrorUI.label(settingsPanel, "ABILITY KEYS", F.heading, 24, C.text, { Position = UDim2.fromOffset(34, y0), Size = UDim2.fromOffset(300, 30), ZIndex = 21 })
+	local keyInfo = HorrorUI.label(settingsPanel, "Modification ability slots 1 and 2.", F.body, 15, C.muted, { Position = UDim2.fromOffset(34, y0 + 32), Size = UDim2.fromOffset(330, 20), ZIndex = 21 })
+	local keyButtons = {}
+	local capturing = nil -- which slot is waiting for a key
+	local function keyOf(i)
+		local k = player:GetAttribute("ModKey" .. i)
+		return ModificationConfig.validKey(k) and k or ModificationConfig.DEFAULT_KEYS[i]
+	end
+	local function drawKeys()
+		for i, b in ipairs(keyButtons) do
+			b.Text = capturing == i and "PRESS A KEY..." or ("SLOT %d   [ %s ]"):format(i, keyOf(i))
+		end
+	end
+	local function send(k1, k2)
+		local folder = ReplicatedStorage:FindFirstChild("ModRemotes")
+		local setKeys = folder and folder:FindFirstChild("SetKeys")
+		if not setKeys then
+			keyInfo.Text = "Couldn't reach the server, try again"
+			return
+		end
+		local ok, success, message = pcall(setKeys.InvokeServer, setKeys, k1, k2)
+		keyInfo.Text = ok and (message or "") or "Couldn't reach the server, try again"
+		keyInfo.TextColor3 = (ok and success) and C.muted or C.bloodBright
+		drawKeys()
+	end
+	for i = 1, 2 do
+		local b = make("TextButton", {
+			Name = "AbilityKey" .. i,
+			Position = UDim2.fromOffset(34 + (i - 1) * 182, y0 + 62),
+			Size = UDim2.fromOffset(170, 40),
+			BackgroundColor3 = C.panel,
+			BackgroundTransparency = 0.2,
+			AutoButtonColor = false,
+			FontFace = F.techBold,
+			TextSize = 15,
+			TextColor3 = C.text,
+			Selectable = true,
+			SelectionImageObject = selectionBox,
+			ZIndex = 21,
+		}, settingsPanel)
+		local st = HorrorUI.stroke(b, C.charcoalLight, 1)
+		b.MouseEnter:Connect(function()
+			HorrorUI.playSound("hover")
+			tween(st, 0.15, { Color = C.bloodBright })
+		end)
+		b.MouseLeave:Connect(function()
+			tween(st, 0.2, { Color = C.charcoalLight })
+		end)
+		b.Activated:Connect(function()
+			HorrorUI.playSound("click")
+			capturing = capturing ~= i and i or nil
+			drawKeys()
+		end)
+		keyButtons[i] = b
+		table.insert(settingButtons, b)
+	end
+	local reset = make("TextButton", {
+		Name = "AbilityKeysDefault",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.fromOffset(566, y0 + 62),
+		Size = UDim2.fromOffset(170, 40),
+		BackgroundColor3 = C.panel,
+		BackgroundTransparency = 0.2,
+		AutoButtonColor = false,
+		FontFace = F.techBold,
+		TextSize = 14,
+		TextColor3 = C.muted,
+		Text = "RESTORE  Q / R",
+		Selectable = true,
+		SelectionImageObject = selectionBox,
+		ZIndex = 21,
+	}, settingsPanel)
+	HorrorUI.stroke(reset, C.charcoalLight, 1)
+	reset.Activated:Connect(function()
+		HorrorUI.playSound("click")
+		capturing = nil
+		send(ModificationConfig.DEFAULT_KEYS[1], ModificationConfig.DEFAULT_KEYS[2])
+	end)
+	table.insert(settingButtons, reset)
+	UserInputService.InputBegan:Connect(function(input)
+		if not capturing or input.UserInputType ~= Enum.UserInputType.Keyboard then
+			return
+		end
+		local name = input.KeyCode.Name
+		local slot = capturing
+		capturing = nil
+		if name == "Escape" or name == "Backspace" then
+			drawKeys() -- (cancelled)
+			return
+		end
+		if not ModificationConfig.validKey(name) then
+			keyInfo.Text = name .. " is used by the game: pick another key"
+			keyInfo.TextColor3 = C.bloodBright
+			drawKeys()
+			return
+		end
+		local k = { keyOf(1), keyOf(2) }
+		if k[3 - slot] == name then
+			k[3 - slot] = k[slot] -- (taking the other slot's key swaps the two)
+		end
+		k[slot] = name
+		HorrorUI.playSound("click")
+		send(k[1], k[2])
+	end)
+	player:GetAttributeChangedSignal("ModKey1"):Connect(drawKeys)
+	player:GetAttributeChangedSignal("ModKey2"):Connect(drawKeys)
+	drawKeys()
 end
 
 -- ------------------------------------------------------------ music
@@ -780,7 +880,7 @@ local function refreshMenu()
 end
 
 local function perkGui()
-	return playerGui:FindFirstChild("PerkMenuGui")
+	return playerGui:FindFirstChild("ModTerminalGui") -- (the modification terminal: ModTerminalClient)
 end
 local function setPerks(on)
 	local pg = perkGui()
@@ -1098,9 +1198,9 @@ for _, b in ipairs({ lobbiesBack, settingsBack, creditsBack }) do
 	b.Activated:Connect(backToTitle)
 end
 
--- the perks screen hides the title while it's open (PerkMenuClient sets its gui's Open attribute)
+-- the modification terminal hides the title while it's open (ModTerminalClient sets its gui's Open attribute)
 task.spawn(function()
-	local pg = playerGui:WaitForChild("PerkMenuGui", 30)
+	local pg = playerGui:WaitForChild("ModTerminalGui", 30)
 	if not pg then
 		return
 	end

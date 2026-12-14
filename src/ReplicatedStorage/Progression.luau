@@ -1,5 +1,5 @@
 --[[
-	SPINETINGLER - Progression (levels, XP and perks: the shared settings)
+	SPINETINGLER - Progression (levels and XP: the shared settings)
 	------------------------------------------------------------
 	SETUP: ModuleScript named "Progression" in ReplicatedStorage, in BOTH places
 	(the menu place and the game). Keep the two copies identical.
@@ -32,29 +32,8 @@ function Progression.xpToNext(level)
 	return math.floor(500 * level ^ 1.5)
 end
 
-Progression.PERK_POINTS_PER_LEVEL = 1
-
--- how many perks can be equipped at once
-function Progression.slotsForLevel(level)
-	return math.min(4, 1 + math.floor(level / 5))
-end
-
---// PERKS ---------------------------------------------------------
--- To add a perk: add an entry here (both copies), then give it an effect in the
--- game's SpinetinglerPerks script (EFFECTS table, same id).
---   id      saved in player data: never rename one that players already own
---   unlock  level needed to buy it
---   cost    perk points
-Progression.PERKS = {
-	{ id = "thick_skin", name = "Thick Skin", icon = "🛡", description = "+20 max health.", unlock = 2, cost = 1 },
-	{ id = "second_wind", name = "Second Wind", icon = "❤", description = "Your health comes back twice as fast.", unlock = 4, cost = 1 },
-	{ id = "iron_will", name = "Iron Will", icon = "✊", description = "Take 15% less damage from the things down there.", unlock = 6, cost = 2 },
-}
-
-Progression.byId = {}
-for _, perk in ipairs(Progression.PERKS) do
-	Progression.byId[perk.id] = perk
-end
+-- (Perks were replaced by modifications: see ReplicatedStorage.ModificationConfig.
+-- Old saves keep their perkPoints/owned/equipped fields untouched; nothing reads them now.)
 
 -- a brand new player's saved data
 function Progression.defaultData()
@@ -65,9 +44,10 @@ function Progression.defaultData()
 		totalXP = 0,
 		best = 0, -- deepest room ever reached
 		runs = 0,
-		perkPoints = 0,
-		owned = {}, -- [perkId] = true
-		equipped = {}, -- { perkId, ... }
+		mods = {}, -- [pathId] = highest tier owned (ModificationConfig)
+		loadout = {}, -- { pathId, pathId }: what you take into a run (ability slot 1, slot 2)
+		keys = { "Q", "R" }, -- ability slot keys (KeyCode names)
+		modsMigrated = true, -- (new players have no perks to refund)
 	}
 end
 

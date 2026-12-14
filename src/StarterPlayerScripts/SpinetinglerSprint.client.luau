@@ -107,10 +107,23 @@ local EXHAUST_RECOVER = StaminaConfig.EXHAUST_RECOVER -- once exhausted, sprinti
 -- The Scout's class (ReplicatedStorage.ClassConfig: staminaMax / staminaRegen) raises the maximum and
 -- the recovery. The server sets the player's "Class"; this only tunes your own bar.
 local ClassConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("ClassConfig"))
+-- Modifications (ReplicatedStorage.ModificationConfig, switched on by the server's ModService):
+--   Chest tier 1+  +20 maximum stamina, on top of the class (Scout 120 + 20 = 140)
+--   Chest tier 2+  the oxygen tank refills stamina (the server bumps the player's OxygenUsed)
+--   Legs tier 1+   you may slide at all
+--   Legs tier 2+   the boost launches you (the server bumps the player's BoostAt)
+local ModificationConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("ModificationConfig"))
 local function applyClassStamina()
 	local oldMax = MAX_STAMINA
-	MAX_STAMINA, REGEN = ClassConfig.stamina(game:GetService("Players").LocalPlayer:GetAttribute("Class"), StaminaConfig.MAX_STAMINA, StaminaConfig.REGEN)
+	local me = game:GetService("Players").LocalPlayer
+	MAX_STAMINA, REGEN = ClassConfig.stamina(me:GetAttribute("Class"), StaminaConfig.MAX_STAMINA, StaminaConfig.REGEN)
+	if ModificationConfig.equippedTier(me, "chest") >= 1 then
+		MAX_STAMINA += ModificationConfig.byId.chest.tiers[1].staminaBonus
+	end
 	return oldMax
+end
+local function canSlide()
+	return ModificationConfig.equippedTier(game:GetService("Players").LocalPlayer, "legs") >= 1
 end
 applyClassStamina()
 SLIDE_STAMINA = StaminaConfig.DASH_COST
@@ -234,10 +247,12 @@ local hum, hrp
 local sprintTrack
 
 local stamina = MAX_STAMINA
-game:GetService("Players").LocalPlayer:GetAttributeChangedSignal("Class"):Connect(function()
+local function onStaminaChange()
 	local oldMax = applyClassStamina()
 	stamina = math.clamp(stamina / oldMax * MAX_STAMINA, 0, MAX_STAMINA) -- (keeps the bar at the same fill)
-end)
+end
+game:GetService("Players").LocalPlayer:GetAttributeChangedSignal("Class"):Connect(onStaminaChange)
+game:GetService("Players").LocalPlayer:GetAttributeChangedSignal("Mod_chest"):Connect(onStaminaChange)
 local exhausted = false
 local regenTimer = 0
 local breathPhase = 0
@@ -359,6 +374,36 @@ if player.Character then
 	task.spawn(setup, player.Character)
 end
 player.CharacterAdded:Connect(setup)
+
+-- The oxygen tank (Chest modification): the server approved it, refill completely
+player:GetAttributeChangedSignal("OxygenUsed"):Connect(function()
+	stamina = MAX_STAMINA
+	exhausted = false
+	regenTimer = 0
+end)
+
+-- The boost (Legs modification): the server approved it. A launch forward and a little up, carried
+-- through the air like a slide jump; land holding C to slide on with the speed.
+local boostGrace = 0 -- (just after launching you're still on the floor: that isn't a landing)
+player:GetAttributeChangedSignal("BoostAt"):Connect(function()
+	local def = ModificationConfig.activeTier("legs", ModificationConfig.equippedTier(player, "legs"))
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not (def and hum and hrp) or hum.Health <= 0 then
+		return
+	end
+	local look = workspace.CurrentCamera.CFrame.LookVector
+	local dir = Vector3.new(look.X, 0, look.Z)
+	dir = dir.Magnitude > 0.05 and dir.Unit or Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z).Unit
+	slideT = 0
+	carrySpeed, carryDir = math.min(HOP_MAX, def.speed), dir
+	landT, hopCount = nil, 1
+	boostGrace = os.clock() + 0.25
+	hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	hrp.AssemblyLinearVelocity = dir * carrySpeed + Vector3.new(0, def.lift, 0)
+	kickVel -= 40
+end)
 
 -- The server bumps this attribute when a stamina syringe is used
 player:GetAttributeChangedSignal("SyringeUsed"):Connect(function()
@@ -559,8 +604,8 @@ local function step(dt)
 	-- Slide: press crouch while running fast
 	-- Landing from a slide jump / hop with crouch held goes straight into another slide at the kept speed
 	local grounded = hum.FloorMaterial ~= Enum.Material.Air -- (not the forgiving onGround: this must be exact)
-	local chain = carrySpeed > 0 and grounded and crouchDown and not blocking
-	if (crouchPressed or chain) and slideT <= 0 and onGround and flat > SPRINT_SPEED * 0.6
+	local chain = carrySpeed > 0 and grounded and crouchDown and not blocking and os.clock() >= boostGrace
+	if (crouchPressed or chain) and canSlide() and slideT <= 0 and onGround and flat > SPRINT_SPEED * 0.6
 		and (chain or os.clock() - lastSlide > SLIDE_COOLDOWN) and (not STAMINA_ENABLED or chain or stamina >= SLIDE_STAMINA) then
 		slideT = SLIDE_TIME
 		lastSlide = os.clock()
@@ -587,7 +632,7 @@ local function step(dt)
 	end
 
 	-- Bunny hopping: touch down, then leave the floor again within HOP_WINDOW by jumping = a hop
-	if carrySpeed > 0 and not sliding then
+	if carrySpeed > 0 and not sliding and os.clock() >= boostGrace then
 		if grounded then
 			if not landT then
 				landT = 0

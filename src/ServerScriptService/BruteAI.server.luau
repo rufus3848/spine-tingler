@@ -842,6 +842,7 @@ local function spawnBrute(cf)
 			AgentCanJump = false,
 			AgentCanClimb = false,
 			WaypointSpacing = PATH_SPACING,
+			Costs = { ModFire = math.huge }, -- (fire from a Molotov / Incendiary Grenade: never through it)
 		}),
 		sounds = {
 			spawn = addSound(root, SOUNDS.spawn, 1),
@@ -1451,6 +1452,60 @@ local function nearestPlayer(m)
 	return best, bestHrp, bestDist
 end
 
+-- HEARING: ServerStorage.CreatureNoise (player, position, radius) is fired by loud things players do
+-- (the Creature Tracker modification's pulse). If it is within earshot while chasing, it goes after
+-- whoever made the noise for NOISE_FOCUS seconds instead of the nearest player.
+local NOISE_FOCUS = 10
+task.spawn(function()
+	local ev = game:GetService("ServerStorage"):WaitForChild("CreatureNoise", 60)
+	if not ev then
+		return
+	end
+	ev.Event:Connect(function(plr, pos, radius)
+		local m = M
+		if not m or cycle ~= "Chasing" or typeof(pos) ~= "Vector3" or typeof(radius) ~= "number" then
+			return
+		end
+		if (pos - m.root.Position).Magnitude <= radius and activeCharacter(plr) then
+			m.noiseTarget, m.noiseUntil = plr, os.clock() + NOISE_FOCUS
+			m.waypoints, m.lastPath = nil, 0 -- (re-plan towards them right away)
+			dprint("heard", plr.Name, "- going after them")
+		end
+	end)
+end)
+
+-- who it is after: whoever it heard (for a while), otherwise the nearest player
+local function pickTarget(m)
+	local p = m.noiseTarget
+	if p and os.clock() < (m.noiseUntil or 0) then
+		local _, _, hrp = activeCharacter(p)
+		if hrp then
+			return p, hrp, (hrp.Position - m.root.Position).Magnitude
+		end
+	end
+	m.noiseTarget = nil
+	return nearestPlayer(m)
+end
+
+-- FIRE (FireBlock parts: the Molotov / Incendiary Grenade). If its next few studs run into the fire
+-- it stops and waits, glaring at you, until it burns out; if it is standing in it, it backs out.
+-- Returns the fire zone, and the way out if it is inside one.
+local function fireAhead(here, dir)
+	for _, z in ipairs(CollectionService:GetTagged("FireBlock")) do
+		local c = z.Position
+		local r = (z:GetAttribute("Radius") or 6) + 2.5
+		local fromFire = Vector3.new(here.X - c.X, 0, here.Z - c.Z)
+		if fromFire.Magnitude < r then
+			return z, fromFire.Magnitude > 0.1 and fromFire.Unit or -dir
+		end
+		local ahead = here + dir * 5
+		if Vector3.new(ahead.X - c.X, 0, ahead.Z - c.Z).Magnitude < r then
+			return z, nil
+		end
+	end
+	return nil
+end
+
 -- The moment it notices a player: stand still and stare (if enabled), otherwise chase straight away
 beginAggro = function(m)
 	local target = nearestPlayer(m)
@@ -1610,7 +1665,7 @@ local function faceAt(m, pos)
 end
 
 local function chaseStep(m, now)
-	local target, tHrp, dist = nearestPlayer(m)
+	local target, tHrp, dist = pickTarget(m)
 	if not target then
 		if m.state ~= "Idle" then
 			setState(m, "Idle")
@@ -1793,7 +1848,13 @@ RunService.Heartbeat:Connect(function(dt)
 			if dir.Magnitude < 0.1 then
 				dir = off
 			end
-			m.hum:Move(dir.Unit)
+			local fire, way = fireAhead(here, dir.Unit)
+			if fire then
+				m.hum:Move(way or Vector3.zero) -- (backs out of it, or waits at its edge)
+				turnToward(m, tPos, dt)
+			else
+				m.hum:Move(dir.Unit)
+			end
 		end
 		m.driving = true
 		if dist <= ATTACK_RANGE and math.abs(tPos.Y - here.Y) < 9 and now >= m.nextAttack then

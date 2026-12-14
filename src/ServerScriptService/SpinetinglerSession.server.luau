@@ -60,10 +60,13 @@ returnRemote.Parent = ReplicatedStorage
 local crouchRemote = Instance.new("RemoteEvent")
 crouchRemote.Name = "SetCrouch"
 crouchRemote.Parent = ReplicatedStorage
+local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
 crouchRemote.OnServerEvent:Connect(function(plr, crouching, sliding)
 	if typeof(crouching) == "boolean" and plr.Character then
+		-- (sliding is the Legs modification's tier 1: without it equipped you only crouch)
+		local canSlide = ModificationConfig.equippedTier(plr, "legs") >= 1
 		plr.Character:SetAttribute("Crouching", crouching or nil)
-		plr.Character:SetAttribute("Sliding", (typeof(sliding) == "boolean" and sliding and crouching) or nil)
+		plr.Character:SetAttribute("Sliding", (typeof(sliding) == "boolean" and sliding and crouching and canSlide) or nil)
 	end
 end)
 

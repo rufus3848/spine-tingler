@@ -37,6 +37,7 @@ local RunService = game:GetService("RunService")
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local MansionBuilder = require(game:GetService("ServerScriptService"):WaitForChild("MansionBuilder"))
 local AxeConfig = require(ReplicatedStorage:WaitForChild("AxeConfig"))
+local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig")) -- (Improved Strike: faster swings)
 local ClassService = require(game:GetService("ServerScriptService"):WaitForChild("ClassService")) -- (the Carpenter chops harder)
 
 if not RunService:IsServer() then
@@ -880,7 +881,8 @@ swingRemote.OnServerEvent:Connect(function(plr, hint)
 		return
 	end
 	local now = os.clock()
-	if now - (lastSwing[plr] or -math.huge) < AxeConfig.SERVER_MIN_GAP then
+	local rate = ModificationConfig.equippedTier(plr, "armR") >= 1 and ModificationConfig.byId.armR.tiers[1].strikeSpeed or 1
+	if now - (lastSwing[plr] or -math.huge) < AxeConfig.SERVER_MIN_GAP / rate then
 		return
 	end
 	lastSwing[plr] = now
@@ -888,13 +890,14 @@ swingRemote.OnServerEvent:Connect(function(plr, hint)
 		hint = nil -- (findTarget only ever takes a hint that is a real plank hitbox or deposit in reach)
 	end
 	tool:SetAttribute("SwingAt", workspace:GetServerTimeNow())
+	tool:SetAttribute("SwingRate", rate ~= 1 and rate or nil) -- (other screens play it at this speed)
 	tool:SetAttribute("SwingN", (tool:GetAttribute("SwingN") or 0) + 1)
-	task.delay(AxeConfig.WINDUP * 0.7, function()
+	task.delay(AxeConfig.WINDUP * 0.7 / rate, function()
 		if tool.Parent == char then
 			swingSound(hrp.Position, plr)
 		end
 	end)
-	task.delay(AxeConfig.IMPACT_AT, function()
+	task.delay(AxeConfig.IMPACT_AT / rate, function()
 		if tool.Parent ~= char or hum.Health <= 0 or char:GetAttribute("Downed") then
 			return
 		end
