@@ -11,8 +11,9 @@ catacomb, chopping through plank barricades while a monster hunts them. Owner: R
 - Lobby / menu place: 133133689833350 (separate place, same universe). Holds the title screen
   (PLAY / MODIFICATIONS / ENTITY INDEX / SETTINGS / CREDITS; classes are picked inside a lobby), the lobbies and the modification terminal. Its
   scripts live in the place file; `lobby/` in this repo holds reference copies of some of them
-  (`StarterPlayerScripts.LobbyMenuClient`, `ModTerminalClient`, `ClassMenuClient`;
-  `ServerScriptService.LobbyServer`, `ClassLobbyServer`, `ModificationServer`). Rojo does NOT sync `lobby/`: mirror
+  (`StarterPlayerScripts.LobbyMenuClient`, `ModTerminalClient`, `ClassMenuClient`, `ModRoomClient`;
+  `ServerScriptService.LobbyServer`, `ClassLobbyServer`, `ModificationServer`, `ModRoomServer`, `ModRoomBuilder`;
+  `ReplicatedStorage.ModRoomConfig`, `RadioConfig`). Rojo does NOT sync `lobby/`: mirror
   it by hand into the lobby place. `PlayerProfile`, `Progression` are
   only in the place. The old `MusicClient` sits disabled in its `ServerStorage.RemovedScripts`.
 - Main game place: 117985618608273 (this repo). No title screen here any more:
@@ -391,7 +392,20 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Studio test: `ServerStorage.AdminMods:Invoke(player, { legs = 3, armR = 2 })` (not saved). Studio play uses your REAL
   profile: buying in a lobby playtest spends real funds, and execute_luau's `require` is a separate module copy, so
   stubbing Profile.save from there does nothing.
-- Phase 2 (not built): the modification room, door cutscene, radio (and removing the menu music), station, Blender models.
+- Modification room (lobby, 14 Dec 2026): `ModRoomBuilder` (ModuleScript, SSS) builds `workspace.ModRoom` in code at
+  `ModRoomConfig.ORIGIN` (all room-space points/timings in `ReplicatedStorage.ModRoomConfig`); the model is
+  `Persistent` (the lobby has StreamingEnabled: without it the far-away room arrived after ModRoomClient started).
+  `ModRoomServer`: door (Door attributes State/T0, `Door.Block` collision), station (ScanUserId/ScanAt, started by
+  the server's ScanPrompt), Leave prompt (player attribute ModRoom: Entering/Inside/Leaving), radio (On/Track/
+  StartedAt), remote `ModRoom` ("enter", "door", "inside", "leave"). `ModRoomClient`: walk-in/out (first-person
+  sequence camera, arm reach on the hand scanner, movement keys sunk: the lobby has NO PlayerModule, never
+  WaitForChild it), door/ring animation from attributes, room lighting, screens, radio playback. Menu MODIFICATIONS
+  fires `ModRoomGui.Enter`; the terminal (no M key any more) opens after a station scan.
+  Radio tracks: `ReplicatedStorage.RadioConfig` only (APM library ids). The menu music is gone; the MUSIC setting
+  is the radio's volume. Automated tests can't press prompts (client Triggered doesn't fire): set the server
+  attributes instead. The room is built from parts (no Blender in this environment, no file path into Studio).
+- XP: `Progression.XP_SCALE` 125 (level 30 ~ 236k XP, ~50 runs to room 90); `XP_CURVE` 2: saves are re-levelled
+  once from totalXP (never lowered). Bump XP_CURVE if the curve changes again.
 
 ## Graphify first (owner's standing instruction)
 Use Graphify (repo `rufus3848/spine-tingler`) as fully as possible, every session:

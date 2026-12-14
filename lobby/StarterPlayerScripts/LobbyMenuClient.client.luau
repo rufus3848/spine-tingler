@@ -13,7 +13,8 @@
 	            In a lobby, CLASS opens the class screen (ClassMenuClient): Medic, Scout, Brawler,
 	            Miner, Carpenter, one of each per lobby (ClassLobbyServer decides). The host can only
 	            START once everyone in the lobby has a class; then everyone is teleported into the game.
-	- MODIFICATIONS  opens the modification terminal (ModTerminalClient). The M key does too.
+	- MODIFICATIONS  walks you down into the modification room (ModRoomClient: the corridor, the vault
+	            door, the station and the radio). There is no menu music: the room's radio plays instead.
 	- ENTITY INDEX  the creature archive (EntityIndexUI): every creature you've met in the game.
 	- SETTINGS  warning overlay, film grain, music volume (these follow the player into the game), and
 	            the two ability keys for modifications (saved in the profile by ModificationServer).
@@ -36,8 +37,6 @@ local CREDITS = {
 	{ role = "Special Thanks", name = "Claude" },
 }
 
-local MUSIC_ID = "rbxassetid://125295792074994" -- Creepy Horror Spooky Ambient
-local MUSIC_VOLUME = 0.5 -- at the "FULL" music setting
 --// END CONFIG --------------------------------------------------
 
 local Players = game:GetService("Players")
@@ -606,8 +605,8 @@ local SETTINGS = {
 	},
 	{
 		key = "Music",
-		name = "MENU MUSIC",
-		info = "How loud the music on this screen is.",
+		name = "MUSIC",
+		info = "How loud the radio in the modification room is.",
 		options = { { "FULL", 1 }, { "LOW", 0.5 }, { "OFF", 0 } },
 	},
 }
@@ -778,18 +777,6 @@ do
 	player:GetAttributeChangedSignal("ModKey2"):Connect(drawKeys)
 	drawKeys()
 end
-
--- ------------------------------------------------------------ music
-local music = make("Sound", {
-	Name = "AmbientMusic",
-	SoundId = MUSIC_ID,
-	Volume = MUSIC_VOLUME * HorrorUI.getSetting("Music"),
-	Looped = true,
-}, gui)
-music:Play()
-HorrorUI.settingChanged("Music", function(level)
-	tween(music, 0.6, { Volume = MUSIC_VOLUME * level })
-end)
 
 -- ------------------------------------------------------------ descent (shown while teleporting)
 local descent = make("CanvasGroup", {
@@ -1166,7 +1153,14 @@ perksBtn.Activated:Connect(function()
 		e.reset()
 	end
 	setClasses(false)
-	setPerks(true)
+	-- into the modification room (ModRoomClient plays the walk-in, then hides this menu)
+	local roomGui = playerGui:FindFirstChild("ModRoomGui")
+	local enter = roomGui and roomGui:FindFirstChild("Enter")
+	if enter then
+		enter:Fire()
+	else
+		setPerks(true) -- (no room in this place: the terminal on its own)
+	end
 end)
 indexBtn.Activated:Connect(function()
 	for _, e in ipairs(entries) do
@@ -1216,7 +1210,7 @@ task.spawn(function()
 			setClasses(false)
 		end
 		refreshMenu()
-		if was and not perksOpen then
+		if was and not perksOpen and not player:GetAttribute("ModRoom") then
 			selectFirst(perksBtn)
 		end
 	end
@@ -1281,9 +1275,7 @@ local function showDescent(on)
 		descent.Visible = true
 		descentLine.Text = "> OPENING THE WAY DOWN"
 		tween(descent, 0.6, { GroupTransparency = 0 })
-		tween(music, 1.5, { Volume = 0 })
 	else
-		tween(music, 1, { Volume = MUSIC_VOLUME * HorrorUI.getSetting("Music") })
 		tween(descent, 0.4, { GroupTransparency = 1 }).Completed:Connect(function()
 			if not descending then
 				descent.Visible = false

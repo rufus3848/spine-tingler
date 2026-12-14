@@ -5,7 +5,7 @@
 	Needs ReplicatedStorage > ModificationConfig, Progression, HorrorUI and the ModificationServer script.
 
 	- The player card in the top-right corner: level, XP bar and FUNDS (money from selling ore).
-	- The title screen's MODIFICATIONS entry (or M) opens the terminal: a short biometric scan, then
+	- The station in the modification room (ModRoomClient, after its scan) opens the terminal: a short biometric scan, then
 	  CHEST / HEAD / ARMS / LEGS. Each path shows its three tiers (what they do, the good and the bad,
 	  recharge, price, level needed, and exactly what's missing), a rotating preview of the hardware,
 	  and your loadout (two modifications per run: slot 1 = ability key 1, slot 2 = ability key 2).
@@ -626,10 +626,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	if processed or UserInputService:GetFocusedTextBox() then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.M then
-		HorrorUI.playSound("click")
-		setOpen(not open)
-	elseif open and (input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.ButtonB) then
+	if open and (input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.ButtonB) then
 		setOpen(false)
 	end
 end)
