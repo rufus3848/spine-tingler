@@ -123,9 +123,11 @@ local function template()
 	return nil
 end
 
--- The left glove: the right one (ViewHand + HandGlow) mirrored through the handle, built once per
--- session from the mesh with an EditableMesh (there is no left-hand asset). Vertices go straight into
--- GripRef space, so the new part sits at `rel` (its bounds centre) from the grip, like the others.
+-- The left glove: the right one (ViewHand + HandGlow) mirrored across the handle's length (your two
+-- hands on a broom handle are mirror images like that: knuckles the same way, thumbs pointing at each
+-- other), built once per session from the mesh with an EditableMesh (there is no left-hand asset).
+-- Vertices go straight into GripRef space, so the new part sits at `rel` (its bounds centre) from the
+-- grip, like the others.
 -- { { part, rel, glow } } once built; false if it can't be built (the guard is then one-handed).
 local leftHand = nil
 local leftBuilding = false
@@ -137,14 +139,20 @@ local function mirroredPart(src, gripCF)
 	local from = AssetService:CreateEditableMeshAsync(Content.fromUri(src.MeshId))
 	local to = AssetService:CreateEditableMesh()
 	local function flip(v)
-		return Vector3.new(-v.X, v.Y, v.Z)
+		return Vector3.new(v.X, -v.Y, v.Z) -- (GripRef Y runs up the handle)
 	end
 	local vmap, nmap, umap = {}, {}, {}
+	local verts, pos = from:GetVertices(), {}
 	local lo, hi = Vector3.one * math.huge, -Vector3.one * math.huge
-	for _, v in ipairs(from:GetVertices()) do
+	for i, v in ipairs(verts) do
 		local p = flip(rel * (from:GetPosition(v) * scale))
 		lo, hi = lo:Min(p), hi:Max(p)
-		vmap[v] = to:AddVertex(p)
+		pos[i] = p
+	end
+	-- (an EditableMesh is drawn round the part's origin as it stands, not re-centred: centre it here)
+	local centre = (lo + hi) / 2
+	for i, v in ipairs(verts) do
+		vmap[v] = to:AddVertex(pos[i] - centre)
 	end
 	for _, n in ipairs(from:GetNormals()) do
 		nmap[n] = to:AddNormal(flip(rot * from:GetNormal(n)))
@@ -178,7 +186,7 @@ local function mirroredPart(src, gripCF)
 	if sa then
 		sa:Clone().Parent = part
 	end
-	return part, CFrame.new((lo + hi) / 2)
+	return part, CFrame.new(centre)
 end
 
 local function buildLeftHand()
@@ -200,6 +208,14 @@ local function buildLeftHand()
 					if name == "HandGlow" then
 						part.Material = Enum.Material.Neon
 						part.Color = AxeConfig.GLOW_COLOR
+					elseif AxeConfig.VIEW_LIGHT > 0 then
+						-- (its own cuff LED's fill light, like the right glove's: the glove is black and the left is unlit)
+						local l = Instance.new("PointLight")
+						l.Color = AxeConfig.GLOW_COLOR
+						l.Range = 2.4
+						l.Brightness = AxeConfig.VIEW_LIGHT
+						l.Shadows = false
+						l.Parent = part
 					end
 					table.insert(list, { part = part, rel = rel, glow = name == "HandGlow" })
 				end
@@ -665,7 +681,7 @@ local function joint(char, partName, jointName)
 	return part and part:FindFirstChild(jointName)
 end
 
-local function poseBodies(dt)
+local function poseBodies(dt, selfFirstPerson)
 	local serverNow = workspace:GetServerTimeNow()
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local char = plr.Character
@@ -694,13 +710,14 @@ local function poseBodies(dt)
 
 			local amt
 			if plr == player then
-				amt = smooth(blockK)
+				-- (in first person the viewmodel's hands do it: raised real arms would poke into view)
+				amt = selfFirstPerson and 0 or smooth(blockK)
 			else
 				amt = damp(blockAmt[char] or 0, blocking and 1 or 0, blocking and 14 or 9, dt)
 				blockAmt[char] = amt
 			end
 			local shove = 0
-			if typeof(blockedAt) == "number" then
+			if typeof(blockedAt) == "number" and not (plr == player and selfFirstPerson) then
 				local k = (serverNow - blockedAt) / AxeConfig.BLOCK_IMPACT_TIME
 				if k >= 0 and k < 1 then
 					shove = math.sin(math.min(k / 0.15, 1) * math.pi * 0.5) * (1 - k) ^ 2
@@ -825,11 +842,11 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 		blockK = math.max(0, blockK - dt / AxeConfig.BLOCK_LOWER)
 	end
 
-	poseBodies(dt)
-
 	local active = tool ~= nil and char ~= nil and tool.Parent == char and UIState.gameplay() and cam.CameraType == Enum.CameraType.Custom
 	local head = char and char:FindFirstChild("Head")
 	local firstPerson = active and head ~= nil and (cam.CFrame.Position - head.Position).Magnitude < 1.6
+
+	poseBodies(dt, firstPerson and view ~= nil)
 
 	-- camera swing (only for your own swings, only in play), and the jolt of a blow on your guard
 	local sp, sr, camDeg, fovPunch = swingPose(t)

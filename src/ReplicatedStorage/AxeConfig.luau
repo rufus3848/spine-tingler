@@ -73,13 +73,14 @@ AxeConfig.BODY_KEYS = {
 	strike = { shoulder = Vector3.new(-0.95, 0, -0.1), elbow = Vector3.new(0.05, 0, 0), waist = Vector3.new(0.22, -0.3, 0) },
 }
 
--- Sliding with the axe (first person). When a slide starts the axe whips down out of the sprint
--- carry into a low brace out in front of you (the blade in view, angled into the ground like a
--- rudder), chatters over the ground while you skid, and flicks back up when the slide ends.
--- Offsets from the ready pose, like VIEW_KEYS (studs right/up/back, radians pitch/yaw/roll).
+-- Sliding with the axe (first person). When a slide starts the axe whips up out of the sprint
+-- carry and leans in across your view (the hazard-striped blade turned to you, clear of the
+-- crosshair), held braced and chattering while you skid, then flicks back to the ready pose when
+-- the slide ends. Offsets from the ready pose, like VIEW_KEYS (studs right/up/back, radians
+-- pitch/yaw/roll).
 AxeConfig.SLIDE_KEYS = {
-	brace = { p = Vector3.new(-0.3, 0.05, -0.15), r = Vector3.new(-0.5, 0.45, -0.75) },
-	flick = { p = Vector3.new(0.05, 0.3, 0.1), r = Vector3.new(0.45, 0.05, 0.25) }, -- the top of the flick back up
+	brace = { p = Vector3.new(-0.05, 0.25, 0), r = Vector3.new(0.1, -0.1, 0.45) },
+	flick = { p = Vector3.new(0.05, 0.12, 0.05), r = Vector3.new(0.3, 0, -0.15) }, -- the top of the flick back
 }
 AxeConfig.SLIDE_IN = 0.17 -- seconds to drop into the brace (it overshoots a little and settles)
 AxeConfig.SLIDE_OUT = 0.32 -- seconds to swing back up when the slide ends
@@ -102,10 +103,10 @@ AxeConfig.BLOCK_WALK_SPEED = 8 -- you shuffle while blocking (no sprinting or sl
 -- The guard in first person. Where your right hand holds the axe (studs from the camera: right, up,
 -- back; negative back = in front of you), which way the handle runs from that hand, and which way
 -- the blade's edge faces. Your left hand closes round the handle BLOCK_LEFT_GRIP studs further up.
-AxeConfig.BLOCK_HAND = Vector3.new(0.75, -0.8, -1.55)
-AxeConfig.BLOCK_SHAFT = Vector3.new(-1, 0.32, -0.12)
-AxeConfig.BLOCK_EDGE = Vector3.new(0.1, 1, 0.45)
-AxeConfig.BLOCK_LEFT_GRIP = 1.65
+AxeConfig.BLOCK_HAND = Vector3.new(0.7, -0.62, -1.5)
+AxeConfig.BLOCK_SHAFT = Vector3.new(-1, 0.24, -0.1)
+AxeConfig.BLOCK_EDGE = Vector3.new(0.1, 1, 0.5)
+AxeConfig.BLOCK_LEFT_GRIP = 1.45
 AxeConfig.BLOCK_LEFT_TURN = 0 -- radians the left hand is turned round the handle
 AxeConfig.BLOCK_FLIP = math.pi -- how far the axe spins round its handle on the way up (radians)
 -- A blocked blow: the guard is driven back at you and shudders (studs/radians at the peak), the view

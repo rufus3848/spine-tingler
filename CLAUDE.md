@@ -36,7 +36,8 @@ Because Rojo matches by name, **renaming a script file leaves the old copy in St
 running**. Likewise a new script created in Studio by hand (not by Rojo) gets a second copy once
 Rojo syncs the file, and both run: after adding a script, check Studio has exactly one of it (and that it's Enabled: people sometimes disable a
 duplicate instead of deleting it). Delete the old one in Studio by hand if you rename. (That is why
-`SpingtinglerFootsteps` keeps its typo.)
+`SpingtinglerFootsteps` keeps its typo.) On 14 Dec 2026 a Rojo connect left two copies each of AxeConfig,
+ClassService, ClassConfig, ClassUI, ClassAvatar, SpinetinglerAxe and ClassHUD (identical; the extras were removed).
 
 ## Not in the repo (lives only in the place file)
 - `ServerStorage.BruteRig`: the skinned mesh monster (R15, AnimationConstraints,
@@ -101,6 +102,14 @@ pressed; server rate-limits, stamps `SwingAt`/`SwingN` on the Tool, and resolves
 `ReplicatedStorage.AxeConfig.findTarget`). Prompts with an `AxePrompt` attribute ("Chop"/"Mine") are swung at by
 `SpinetinglerAxe` (it equips the axe from the backpack if needed); the server no longer chops on prompt Triggered.
 `SetCrouch` now takes (crouching, sliding) and sets the character's `Crouching` and `Sliding` attributes.
+`AxeBlock` (ServerScriptService.AxeBlock ModuleScript, required by SpinetinglerRevive; client -> server, a boolean:
+guard up/down, validated + rate-limited): hold right click / L2 / the BLOCK touch button with the axe out. The server
+sets the character's `Blocking`; `AxeBlock.absorb` runs before the Brawler guard on every health drop and puts ONE
+blow back if the guard has been up for AxeConfig.BLOCK_RAISE (not DoT, not BLOCK_IGNORES kills, not AllowDeath), then
+`BlockedAt` (server time) + BLOCK_COOLDOWN. Clients pose arms/sounds from those attributes. The client sets the
+player's own `AxeBlocking` attribute (SpinetinglerSprint: no sprint/slide, BLOCK_WALK_SPEED). The first-person left
+glove is ViewHand mirrored along the handle with an EditableMesh at runtime (no asset): EditableMesh vertices are
+drawn round the part origin as given (not re-centred), so the mesh is centred before CreateMeshPartAsync.
 `playSfx(kind, pos, delay, except)` in TombGenerator skips `except` (the swinger already heard it locally).
 Monster state is shared through attributes on the monster model (`State`, `FlashCount`,
 `AttackCount`, `BreakCount`, `Crawl`, `TargetUserId`, `Jumpscare`). `Room_1` carries a
