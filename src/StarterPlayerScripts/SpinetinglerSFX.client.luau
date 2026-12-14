@@ -47,10 +47,11 @@ local FALLBACK_ID = "rbxassetid://84939363835764" -- your footstep sound (known 
 local SFX = {
 	chop = { -- axe biting into the planks
 		layers = {
-			{ id = "rbxassetid://124719136373441", volume = 2, speed = { 0.92, 1.08 } }, -- your chop_hit
-			{ ids = { 9120950231, 9120950762, 9120948013 }, volume = 2.4, speed = { 0.85, 1.05 }, length = 0.5 }, -- heavy wooden thud (3 takes)
-			{ ids = { 9120965080, 9120965769, 9120965777 }, volume = 1.3, speed = { 1.05, 1.3 }, length = 0.35 }, -- the grain cracking (3 takes)
-			{ id = "rbxassetid://9120808956", volume = 1.1, speed = { 0.95, 1.1 }, length = 0.45 }, -- a real axe biting wood
+			{ id = "rbxassetid://124719136373441", volume = 0.7, speed = { 0.92, 1.08 } }, -- your chop_hit (now under the real recordings)
+			{ ids = { 9120950231, 9120950762, 9120948013 }, volume = 1.8, speed = { 0.8, 0.95 }, length = 0.5 }, -- heavy wooden thud (3 takes)
+			{ ids = { 9120965080, 9120965769, 9120965777 }, volume = 1.7, speed = { 1.0, 1.2 }, length = 0.4 }, -- the grain cracking (3 takes)
+			{ id = "rbxassetid://9120808956", volume = 2.4, speed = { 0.95, 1.08 }, length = 0.6 }, -- a real axe biting wood (the lead)
+			{ id = "rbxassetid://9126242455", volume = 0.6, speed = { 1.0, 1.15 }, length = 0.4, delay = 0.03 }, -- splinters tearing off
 		},
 		fallback = { { 0.45, 0.6, 3.5, 0 }, { 1.5, 1.9, 1.8, 0.015 } },
 	},
@@ -83,17 +84,17 @@ local SFX = {
 	},
 	swing = { -- the axe cutting the air: your axe_swing + a heavier, airy whoosh under it
 		layers = {
-			{ id = "rbxassetid://72744394272044", volume = 1.3, speed = { 0.92, 1.08 } }, -- your axe_swing
-			{ id = "rbxassetid://9114374049", volume = 0.7, speed = { 1.35, 1.55 }, startAt = 0.25, length = 0.38 }, -- fast airy whoosh
+			{ id = "rbxassetid://72744394272044", volume = 0.8, speed = { 0.92, 1.08 } }, -- your axe_swing
+			{ id = "rbxassetid://9114374049", volume = 1.2, speed = { 1.05, 1.25 }, startAt = 0.22, length = 0.45 }, -- heavy airy whoosh (the lead: a big head cutting the air)
 		},
 	},
 	oreHit = { -- the blade biting rock: crack, a ringing metal note, grit, and the LEDs spitting a spark
 		layers = {
-			{ ids = { 9118627630, 9118627392, 9118630399, 9118628381 }, volume = 1.5, speed = { 0.9, 1.1 }, length = 0.6 }, -- the blade biting rock (4 takes)
-			{ id = "rbxassetid://9118580168", volume = 0.9, speed = { 1.0, 1.2 }, length = 0.35 }, -- metal on stone
-			{ id = "rbxassetid://9116652038", volume = 0.45, speed = { 1.2, 1.45 }, length = 0.45 }, -- the steel ringing
-			{ id = "rbxassetid://9118770617", volume = 0.32, speed = { 0.95, 1.15 }, startAt = 0.2, length = 0.55, delay = 0.07 }, -- grit sifting off the face
-			{ ids = { 9116328255, 9116327919 }, volume = 0.26, speed = { 1.05, 1.25 }, startAt = 0.3, length = 0.6, delay = 0.12 }, -- a few pebbles skittering down
+			{ ids = { 9118627630, 9118627392, 9118630399, 9118628381 }, volume = 1.7, speed = { 0.88, 1.05 }, length = 0.6 }, -- the blade biting rock (4 takes)
+			{ id = "rbxassetid://9118580168", volume = 1.5, speed = { 1.0, 1.15 }, length = 0.4 }, -- steel striking stone (the bright crack in front)
+			{ id = "rbxassetid://9116652038", volume = 0.75, speed = { 1.2, 1.45 }, length = 0.55 }, -- the steel ringing
+			{ id = "rbxassetid://9118770617", volume = 0.6, speed = { 0.95, 1.15 }, startAt = 0.2, length = 0.6, delay = 0.07 }, -- grit sifting off the face
+			{ ids = { 9116328255, 9116327919 }, volume = 0.5, speed = { 1.05, 1.25 }, startAt = 0.3, length = 0.7, delay = 0.12 }, -- a few pebbles skittering down
 			{ id = "rbxassetid://9116276051", volume = 0.2, speed = { 1.3, 1.6 }, length = 0.2 }, -- the LEDs spitting
 		},
 	},
@@ -170,7 +171,7 @@ local SHAKE_RANGE = 30
 -- The space every sound plays in: a stone catacomb (one shared echo for all of them)
 local ROOM = {
 	decay = 1.5, -- seconds the echo takes to die away
-	wet = -11, -- how loud the echo is (dB; 0 = as loud as the sound itself)
+	wet = -6, -- how loud the echo is (dB; 0 = as loud as the sound itself)
 	density = 0.9, -- 0..1: how dense the reflections are (stone = dense)
 	diffusion = 0.7, -- 0..1: how smeared the reflections are
 }
