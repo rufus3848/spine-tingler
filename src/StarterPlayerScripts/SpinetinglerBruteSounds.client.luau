@@ -65,7 +65,7 @@ end
 
 -- ---------------------------------------------------------------- helpers
 local function brutePos(model)
-	local skull = model:FindFirstChild("BruteSkull")
+	local skull = model:FindFirstChild("Head") or model:FindFirstChild("BruteSkull") -- (the mesh rig calls it Head)
 	if skull then
 		return skull.Position
 	end
@@ -237,7 +237,7 @@ end
 local function canSee(model)
 	local cam = workspace.CurrentCamera
 	local root = localRoot()
-	local target = model:FindFirstChild("BruteSkull") or model.PrimaryPart
+	local target = model:FindFirstChild("Head") or model:FindFirstChild("BruteSkull") or model.PrimaryPart
 	if not cam or not root or not target then
 		return false
 	end

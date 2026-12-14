@@ -10,7 +10,10 @@
 	  ViewHand + AxeBody). It sways behind your view when you turn, bobs with your steps and drops to
 	  your side while you sprint. Raising it in when you equip it.
 	- Sliding: the axe whips down into a low brace out in front of you, chatters over the ground
-	  while you skid and flicks back up when the slide ends (AxeConfig.SLIDE_*).
+	  while you skid and flicks back up when the slide ends; your free left hand drops to the ground
+	  beside you, knuckles skimming the dirt, and is pulled back out when you come up (AxeConfig.SLIDE_*).
+	- Crouching: the axe drops into a low, tucked carry (it dips as you go down and settles, lifts as
+	  you stand), and crouch-walking turns the bob into a slow rolling creep (AxeConfig.CROUCH_*).
 	- Blocking: hold right click / L2 / the BLOCK button. The axe tips over to the left and turns in
 	  your fist as the handle slides down through your right hand (the hand only tilts), then your left
 	  hand comes up and catches the head end, which drops into it (a mirror of the right glove, built
@@ -26,6 +29,9 @@
 	EVERYONE ELSE'S AXE
 	- The server stamps each swing on the Tool (SwingAt, server time), and this script swings that
 	  player's arm and body in step with it (AxeConfig.BODY_KEYS).
+	- Crouched or sliding with the axe (the character's `Crouching` / `Sliding`): the axe arm tucks the axe
+	  in low / swings out for balance, the free arm guards / reaches for the ground (AxeConfig.BODY_CROUCH,
+	  BODY_SLIDE), on top of SpinetinglerSprint's legs.
 	- A raised guard (the character's `Blocking` attribute) brings both arms up across the body
 	  (AxeConfig.BLOCK_BODY); a blocked blow (`BlockedAt`) shoves them back and rings out (blockHit).
 
@@ -99,6 +105,10 @@ local sprintBlend = 0
 
 -- the slide: when the current slide began (os.clock), when the last one ended
 local wasSliding, slideT0, slideT1 = false, -math.huge, -math.huge
+local slideHandK = 0 -- your left hand: 0 = out of view, 1 = on the ground beside you
+
+-- the crouch: how far into the low carry (0..1), and when you last went down (+1) or stood up (-1)
+local crouchK, wasCrouching, crouchChangeAt, crouchChangeDir = 0, false, -math.huge, 0
 
 -- the guard
 local BLOCK_ACTION = "SpinetinglerAxeBlock"
@@ -676,6 +686,7 @@ local function bodyPose(t)
 end
 
 local blockAmt = setmetatable({}, { __mode = "k" }) -- char -> 0..1 how far that body's guard is up
+local stanceAmt = setmetatable({}, { __mode = "k" }) -- char -> { c = crouched 0..1, s = sliding 0..1 }
 local seenBlocking = setmetatable({}, { __mode = "k" }) -- char -> last Blocking value seen (for the raise sound)
 local seenBlockedAt = setmetatable({}, { __mode = "k" }) -- char -> last BlockedAt seen (for the impact)
 
@@ -746,12 +757,35 @@ local function poseBodies(dt, selfFirstPerson)
 				sh, el, wa = bodyPose(t)
 			end
 
-			if sh or amt > 0.001 or shove > 0.001 then
+			-- crouched / sliding (yours from this screen at once, everyone else's from their character)
+			local sliding, crouched
+			if plr == player then
+				sliding = player:GetAttribute("Sliding") == true
+				crouched = player:GetAttribute("Crouching") == true
+			else
+				sliding = char:GetAttribute("Sliding") == true
+				crouched = char:GetAttribute("Crouching") == true
+			end
+			crouched = crouched and not sliding -- (the server keeps Crouching on through a slide)
+			local st = stanceAmt[char]
+			if not st then
+				st = { c = 0, s = 0 }
+				stanceAmt[char] = st
+			end
+			st.c = damp(st.c, crouched and 1 or 0, 11, dt)
+			st.s = damp(st.s, sliding and 1 or 0, sliding and 16 or 8, dt)
+			local cw, sw = st.c * (1 - amt), st.s * (1 - amt) -- (the guard wins over both)
+			if plr == player and selfFirstPerson then
+				cw, sw = 0, 0 -- (in first person the viewmodel does it)
+			end
+
+			if sh or amt > 0.001 or shove > 0.001 or cw > 0.001 or sw > 0.001 then
 				-- one offset per joint per frame (offsetJoint replaces its own last write)
 				local B = AxeConfig.BLOCK_BODY
+				local C, S = AxeConfig.BODY_CROUCH, AxeConfig.BODY_SLIDE
 				local sv = AxeConfig.BLOCK_BODY_SHOVE * shove
-				local rs = angles((sh or Vector3.zero) + B.rightShoulder * amt + sv)
-				local re = angles((el or Vector3.zero) + B.rightElbow * amt)
+				local rs = angles((sh or Vector3.zero) + B.rightShoulder * amt + sv + C.rightShoulder * cw + S.rightShoulder * sw)
+				local re = angles((el or Vector3.zero) + B.rightElbow * amt + C.rightElbow * cw + S.rightElbow * sw)
 				local wa2 = angles((wa or Vector3.zero) + B.waist * amt)
 				local j = joint(char, "RightUpperArm", "RightShoulder")
 				if j then
@@ -765,18 +799,18 @@ local function poseBodies(dt, selfFirstPerson)
 				if j then
 					offsetJoint(j, wa2)
 				end
-				if amt > 0.001 or shove > 0.001 then
+				if amt > 0.001 or shove > 0.001 or cw > 0.001 or sw > 0.001 then
 					j = joint(char, "RightHand", "RightWrist")
 					if j then
-						offsetJoint(j, angles(B.rightWrist * amt))
+						offsetJoint(j, angles(B.rightWrist * amt + C.rightWrist * cw + S.rightWrist * sw))
 					end
 					j = joint(char, "LeftUpperArm", "LeftShoulder")
 					if j then
-						offsetJoint(j, angles(B.leftShoulder * amt + sv))
+						offsetJoint(j, angles(B.leftShoulder * amt + sv + C.leftShoulder * cw + S.leftShoulder * sw))
 					end
 					j = joint(char, "LeftLowerArm", "LeftElbow")
 					if j then
-						offsetJoint(j, angles(B.leftElbow * amt))
+						offsetJoint(j, angles(B.leftElbow * amt + C.leftElbow * cw + S.leftElbow * sw))
 					end
 				end
 			end
@@ -808,6 +842,26 @@ local function slidePose(now, sliding, speedFrac)
 		return slideFromP:Lerp(Vector3.zero, e) + SK.flick.p * arc, slideFromR:Lerp(Vector3.zero, e) + SK.flick.r * arc
 	end
 	return Vector3.zero, Vector3.zero
+end
+
+-- your left hand in a slide: where its fist sits (camera space, where its grip would be). Slapped down
+-- onto the ground with a small bounce, shuddering over it with your speed, pulled back out smoothly.
+local function slideHandPose(now, k, landing, speedFrac)
+	local e = landing and easeOutBack(k) or smooth(k)
+	local amp = AxeConfig.SLIDE_HAND_SHUDDER * speedFrac * k
+	local n1, n2 = math.noise(now * 29, 4.1), math.noise(now * 33, 8.6)
+	local chatter = CFrame.new(n1 * amp * 0.6, math.abs(n2) * amp, 0) * CFrame.Angles(n2 * amp * 3, 0, n1 * amp * 4)
+	return workspace.CurrentCamera.CFrame * CFrame.new(AxeConfig.SLIDE_HAND_FROM * (1 - e)) * AxeConfig.SLIDE_HAND * chatter
+end
+
+-- going down into a crouch: a dip that settles with a small overshoot (standing up: the same, lifting).
+-- Signed: 0 at both ends, so it never pops.
+local function crouchSettle(now)
+	local k = (now - crouchChangeAt) / AxeConfig.CROUCH_SETTLE_TIME
+	if k < 0 or k >= 1 then
+		return 0
+	end
+	return math.sin(k * math.pi * 1.5) * (1 - k) ^ 2 * crouchChangeDir
 end
 
 -- a blow on your guard: 0..1 how hard it is shoving the axe back right now
@@ -914,9 +968,23 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 	local speed = Vector3.new(vel.X, 0, vel.Z).Magnitude
 	local grounded = hum.FloorMaterial ~= Enum.Material.Air
 	local sliding = player:GetAttribute("Sliding") == true
+	-- the crouch carry: eased in and out, with a dip as you go down (a lift as you stand) that settles
+	local crouching = player:GetAttribute("Crouching") == true and not sliding
+	if crouching ~= wasCrouching then
+		wasCrouching = crouching
+		crouchChangeAt = now
+		crouchChangeDir = crouching and 1 or -1
+	end
+	crouchK = damp(crouchK, crouching and 1 or 0, 3 / (crouching and AxeConfig.CROUCH_IN or AxeConfig.CROUCH_OUT), dt)
+	local settle = crouchSettle(now)
+	local crouchP = AxeConfig.CROUCH_VIEW.p * crouchK + AxeConfig.CROUCH_SETTLE.p * settle
+	local crouchR = AxeConfig.CROUCH_VIEW.r * crouchK + AxeConfig.CROUCH_SETTLE.r * settle
+
 	bobAmt = damp(bobAmt, (grounded and not sliding and speed > 1) and math.clamp(speed / 16, 0, 1.6) or 0, 8, dt)
-	bobPhase = (bobPhase + dt * (4 + speed * 0.32)) % (math.pi * 2)
-	local bob = Vector3.new(math.cos(bobPhase) * 0.045, -math.abs(math.sin(bobPhase)) * 0.06, 0) * bobAmt * AxeConfig.VIEW_BOB
+	-- (crouched, the steps are slower and heavier: more sway and roll, less bounce)
+	bobPhase = (bobPhase + dt * (4 + speed * 0.32) * (1 - 0.3 * crouchK)) % (math.pi * 2)
+	local bob = Vector3.new(math.cos(bobPhase) * 0.045 * (1 + 0.9 * crouchK), -math.abs(math.sin(bobPhase)) * 0.06 * (1 - 0.35 * crouchK), 0) * bobAmt * AxeConfig.VIEW_BOB
+	crouchR += Vector3.new(0, 0, math.cos(bobPhase) * AxeConfig.CROUCH_CREEP * crouchK * math.min(bobAmt * 2, 1))
 	sprintBlend = damp(sprintBlend, (grounded and not sliding and speed > 26 and t > AxeConfig.TOTAL) and 1 or 0, 7, dt)
 	if sliding ~= wasSliding then
 		wasSliding = sliding
@@ -937,12 +1005,12 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 	local breathe = math.sin(now * 1.6) * 0.012
 	local stance = CFrame.new():Lerp(AxeConfig.VIEW_SPRINT, sprintBlend)
 	local root = cam.CFrame
-		* CFrame.new(sp + slideP + bob + Vector3.new(swayX * 0.6, swayY * 0.5 + breathe, 0))
+		* CFrame.new(sp + slideP + crouchP + bob + Vector3.new(swayX * 0.6, swayY * 0.5 + breathe, 0))
 		* equipCF
 		* AxeConfig.VIEW_OFFSET
 		* stance
 		* CFrame.Angles(swayY * 0.4, swayX * 0.5, swayR * 0.5)
-		* angles(sr + slideR)
+		* angles(sr + slideR + crouchR)
 
 	-- the guard. Your right hand (handRoot) only tilts, taking the shortest way to the guard, and slides
 	-- BLOCK_HAND_SLIDE down the handle; the axe (root) tips over through it, turning BLOCK_HAND_TWIST in
@@ -973,11 +1041,24 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 
 	-- the left hand comes up from below as the axe tips over, closing on the handle at the catch
 	-- (held the same way round as the right hand, so it turns the handle by the same twist)
+	-- (sliding instead: it drops to the ground beside you, knuckles skimming the dirt)
+	local handTarget = (sliding and blockK <= 0) and 1 or 0
+	if handTarget > slideHandK then
+		slideHandK = math.min(1, slideHandK + dt / AxeConfig.SLIDE_HAND_IN)
+	else
+		slideHandK = math.max(0, slideHandK - dt / AxeConfig.SLIDE_HAND_OUT)
+	end
 	if leftHand then
 		local hk = math.clamp((blockK - 0.4) / (AxeConfig.BLOCK_CATCH_K - 0.4), 0, 1)
-		local show = hk > 0
-		local reach = cam.CFrame * CFrame.new(Vector3.new(-0.7, -1.3, 0.45) * (1 - easeOutCubic(hk))) * cam.CFrame:Inverse()
-		local grip = root * CFrame.new(0, AxeConfig.BLOCK_LEFT_GRIP, 0) * CFrame.Angles(0, twist + AxeConfig.BLOCK_LEFT_TURN, 0)
+		local show = hk > 0 or slideHandK > 0
+		local reach, grip
+		if hk > 0 then
+			reach = cam.CFrame * CFrame.new(Vector3.new(-0.7, -1.3, 0.45) * (1 - easeOutCubic(hk))) * cam.CFrame:Inverse()
+			grip = root * CFrame.new(0, AxeConfig.BLOCK_LEFT_GRIP, 0) * CFrame.Angles(0, twist + AxeConfig.BLOCK_LEFT_TURN, 0)
+		elseif slideHandK > 0 then
+			reach = CFrame.identity
+			grip = slideHandPose(now, slideHandK, handTarget > 0, math.clamp(speed / AxeConfig.SLIDE_FULL_SPEED, 0, 1))
+		end
 		for _, l in ipairs(leftHand) do
 			if show then
 				l.part.CFrame = reach * grip * l.rel
@@ -1012,6 +1093,9 @@ do
 	local p, r = slidePose(AxeConfig.SLIDE_OUT - 1e-4, false, 0)
 	assert(p.Magnitude < 0.01 and r.Magnitude < 0.01, "the slide flick does not end on the ready pose")
 	slideFromP, slideFromR, slideT1 = Vector3.zero, Vector3.zero, -math.huge
+	crouchChangeAt, crouchChangeDir = 0, 1
+	assert(math.abs(crouchSettle(0)) < 1e-6 and math.abs(crouchSettle(AxeConfig.CROUCH_SETTLE_TIME - 1e-4)) < 1e-4, "the crouch dip pops")
+	crouchChangeAt, crouchChangeDir = -math.huge, 0
 	blockImpactAt = 0
 	assert(blockShove(0) < 1e-6 and blockShove(AxeConfig.BLOCK_IMPACT_TIME - 1e-4) < 1e-4, "a blow on the guard pops")
 	blockImpactAt = -math.huge

@@ -86,6 +86,44 @@ AxeConfig.SLIDE_IN = 0.17 -- seconds to drop into the brace (it overshoots a lit
 AxeConfig.SLIDE_OUT = 0.32 -- seconds to swing back up when the slide ends
 AxeConfig.SLIDE_SHUDDER = 0.03 -- studs the axe chatters over the ground at full slide speed
 AxeConfig.SLIDE_FULL_SPEED = 54 -- the speed that counts as "full" for the chatter (SpinetinglerSprint SLIDE_SPEED)
+-- ...and your free left hand drops to the ground beside you as you go down, gloved knuckles skimming the
+-- dirt (shuddering with it) until the slide ends, then it is pulled back out of view. SLIDE_HAND is where
+-- that fist sits (camera space, like BLOCK_POSE: where its grip would be); it comes up from SLIDE_HAND_FROM.
+AxeConfig.SLIDE_HAND = CFrame.new(-0.95, -1.12, -1.35) * CFrame.Angles(math.rad(10), math.rad(-25), math.rad(-80))
+AxeConfig.SLIDE_HAND_FROM = Vector3.new(-0.35, -0.9, 0.5) -- (studs: out of view below and behind)
+AxeConfig.SLIDE_HAND_IN = 0.14 -- seconds for the hand to reach the ground
+AxeConfig.SLIDE_HAND_OUT = 0.22 -- seconds to pull it back out of view
+AxeConfig.SLIDE_HAND_SHUDDER = 0.045 -- studs the knuckles bounce over the ground at full slide speed
+
+-- Crouching with the axe (first person): a low, tucked carry, closer to your chest with the head tipped
+-- forward, ready to come up. Dropping into the crouch dips the axe (it settles with a small overshoot),
+-- standing up lifts it; crouch-walking turns the step bob into a slow, rolling creep.
+-- Offsets from the ready pose, like SLIDE_KEYS.
+AxeConfig.CROUCH_VIEW = { p = Vector3.new(0.05, -0.32, 0.2), r = Vector3.new(-0.5, 0.2, 0.12) }
+AxeConfig.CROUCH_SETTLE = { p = Vector3.new(0.02, -0.16, 0.03), r = Vector3.new(-0.12, 0, 0.06) } -- the dip at its deepest
+AxeConfig.CROUCH_SETTLE_TIME = 0.34
+AxeConfig.CROUCH_IN = 0.2 -- seconds (about) into the crouch carry
+AxeConfig.CROUCH_OUT = 0.24 -- ...and back out of it
+AxeConfig.CROUCH_CREEP = 0.06 -- radians the axe rolls side to side with each crouched step
+
+-- What everyone else sees while you crouch or slide holding the axe: extra joint rotation on top of the
+-- tool-holding pose (radians). Crouched: the axe arm drops and tucks the axe in low across the hips, the
+-- free arm comes up in front as a guard. Sliding: the axe arm swings out and back for balance with the
+-- head trailing, the free arm reaches back and down to the ground.
+AxeConfig.BODY_CROUCH = {
+	rightShoulder = Vector3.new(-0.55, 0, -0.2),
+	rightElbow = Vector3.new(0.75, 0, 0),
+	rightWrist = Vector3.new(0.35, 0, 0),
+	leftShoulder = Vector3.new(0.85, 0, 0.3),
+	leftElbow = Vector3.new(1.05, 0, 0),
+}
+AxeConfig.BODY_SLIDE = {
+	rightShoulder = Vector3.new(-0.35, 0, 0.95),
+	rightElbow = Vector3.new(0.45, 0, 0),
+	rightWrist = Vector3.new(-0.55, 0, 0),
+	leftShoulder = Vector3.new(-0.75, 0, -0.45),
+	leftElbow = Vector3.new(0.15, 0, 0),
+}
 
 -- Blocking: hold right click (L2 on a controller, the BLOCK button on a touch screen). The axe tips
 -- over and turns in your fist as the handle slides down through your right hand, and your left hand
@@ -223,6 +261,7 @@ do
 	local bp = AxeConfig.BLOCK_POSE
 	assert(math.abs(bp.UpVector:Dot(AxeConfig.BLOCK_SHAFT.Unit) - 1) < 1e-4, "guard pose: the handle runs along GripRef Y")
 	assert(AxeConfig.BLOCK_CATCH_K > 0 and AxeConfig.BLOCK_CATCH_K < 1, "the catch happens during the raise")
+	assert(AxeConfig.CROUCH_IN > 0 and AxeConfig.CROUCH_OUT > 0 and AxeConfig.SLIDE_HAND_IN > 0 and AxeConfig.SLIDE_HAND_OUT > 0, "crouch/slide hand times must be > 0")
 	local _, handTurn = (AxeConfig.VIEW_OFFSET.Rotation:Inverse() * bp.Rotation * CFrame.Angles(0, AxeConfig.BLOCK_HAND_TWIST, 0)):ToAxisAngle()
 	assert(handTurn < math.rad(120), "guard pose: the right hand would have to spin to reach it")
 end

@@ -161,7 +161,7 @@ local function bruteDistance()
 		if model.Parent then
 			local state = model:GetAttribute("Action") -- (BruteAI: what it is doing in the chase)
 			local counts = not REQUIRE_CHASE or state == "Chase" or state == "Stare" or state == "Break"
-			local p = model:FindFirstChild("BruteSkull") or model.PrimaryPart
+			local p = model:FindFirstChild("Head") or model:FindFirstChild("BruteSkull") or model.PrimaryPart
 			if counts and p then
 				local d = (p.Position - hrp.Position).Magnitude
 				if not best or d < best then

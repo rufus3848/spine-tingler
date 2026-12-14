@@ -478,6 +478,9 @@ local function step(dt)
 		if player:GetAttribute("Sliding") then
 			player:SetAttribute("Sliding", nil)
 		end
+		if player:GetAttribute("Crouching") then
+			player:SetAttribute("Crouching", nil)
+		end
 		if sentCrouch then
 			sentCrouch = false
 			local remote = game:GetService("ReplicatedStorage"):FindFirstChild("SetCrouch")
@@ -689,6 +692,11 @@ local function step(dt)
 	if sliding ~= sentSliding then
 		sentSliding = sliding
 		player:SetAttribute("Sliding", sliding or nil) -- (read by SpinetinglerAxe on this screen)
+	end
+	-- (crouched on your feet, not sliding: SpinetinglerAxe's low carry; no wait for the server's echo)
+	local crouchedNow = (crouchDown and not sliding) or nil
+	if player:GetAttribute("Crouching") ~= crouchedNow then
+		player:SetAttribute("Crouching", crouchedNow)
 	end
 	crouchAlpha = damp(crouchAlpha, (crouchDown or sliding) and 1 or 0, 14, dt)
 	if (crouchDown or sliding) ~= sentCrouch or sliding ~= sentSlideToServer then

@@ -49,7 +49,7 @@ end
 
 local function bruteNear(pos)
 	for _, model in ipairs(CollectionService:GetTagged("Brute")) do
-		local part = model:FindFirstChild("BruteSkull") or model.PrimaryPart
+		local part = model:FindFirstChild("Head") or model:FindFirstChild("BruteSkull") or model.PrimaryPart
 		if part and (part.Position - pos).Magnitude <= BRUTE_KILL_RANGE then
 			return true
 		end

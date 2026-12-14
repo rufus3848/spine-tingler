@@ -218,8 +218,13 @@ local function noiseShake(e, amp, speed)
 	return CFrame.Angles(math.noise(n, 1.3) * amp, math.noise(n, 7.1) * amp, math.noise(n, 3.7) * amp * 1.5)
 end
 
+-- the death screen's brute scare is playing (HorrorDeathScreen sets it): the camera is its
+local function deathScareActive()
+	return player:GetAttribute("DeathScare") == true
+end
+
 local function runScare(fright)
-	if scaring then
+	if scaring or deathScareActive() then
 		return
 	end
 	local char = myCharacter()
@@ -290,10 +295,13 @@ local function runScare(fright)
 	local hidden = {}
 	local function finish()
 		RunService:UnbindFromRenderStep("FrightScare")
-		if cam.CameraType == Enum.CameraType.Scriptable then
-			cam.CameraType = Enum.CameraType.Custom
+		-- (if the brute's death scare has taken over, the camera is its: don't hand it back mid-scare)
+		if not deathScareActive() then
+			if cam.CameraType == Enum.CameraType.Scriptable then
+				cam.CameraType = Enum.CameraType.Custom
+			end
+			cam.FieldOfView = startFov
 		end
-		cam.FieldOfView = startFov
 		grade:Destroy()
 		blur:Destroy()
 		lamp:Destroy()
@@ -311,8 +319,8 @@ local function runScare(fright)
 
 	RunService:BindToRenderStep("FrightScare", Enum.RenderPriority.Camera.Value + 60, function()
 		local e = os.clock() - t0
-		if e >= F or not myCharacter() then
-			finish() -- (also bails out if you die mid-scare, so the death screen can have the camera)
+		if e >= F or not myCharacter() or deathScareActive() then
+			finish() -- (also bails out if you go down mid-scare, so the death screen can have the camera)
 			return
 		end
 		-- you don't see your own body while it is on you
