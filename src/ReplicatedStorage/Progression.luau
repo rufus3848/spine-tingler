@@ -26,11 +26,25 @@ function Progression.xpForRun(best)
 	return total
 end
 
--- XP needed to get from `level` to the next one: steep, and steeper every level
--- (500, 1414, 2598, 4000, 5590 ... 15811 at level 10)
+-- XP needed to get from `level` to the next one, steeper every level: XP_SCALE * level ^ 1.5
+-- With 125: level 10 after ~14k XP in all, level 20 after ~84k, level 30 after ~236k: about 50 runs
+-- that reach room 90 (a run to room 90 pays ~4,500 XP). Raise XP_SCALE to make levelling slower.
+Progression.XP_SCALE = 125
+Progression.XP_CURVE = 2 -- bump this whenever the curve changes: saves are re-levelled from their totalXP
 function Progression.xpToNext(level)
-	return math.floor(500 * level ^ 1.5)
+	return math.floor(Progression.XP_SCALE * level ^ 1.5)
 end
+
+-- the level (and XP towards the next one) that `total` XP earned in all comes to on this curve
+function Progression.levelFromTotal(total)
+	local level, xp = 1, math.max(0, math.floor(total or 0))
+	while xp >= Progression.xpToNext(level) do
+		xp -= Progression.xpToNext(level)
+		level += 1
+	end
+	return level, xp
+end
+assert(Progression.levelFromTotal(0) == 1 and Progression.levelFromTotal(Progression.xpToNext(1)) == 2, "levelFromTotal")
 
 -- (Perks were replaced by modifications: see ReplicatedStorage.ModificationConfig.
 -- Old saves keep their perkPoints/owned/equipped fields untouched; nothing reads them now.)
@@ -48,6 +62,7 @@ function Progression.defaultData()
 		loadout = {}, -- { pathId, pathId }: what you take into a run (ability slot 1, slot 2)
 		keys = { "Q", "R" }, -- ability slot keys (KeyCode names)
 		modsMigrated = true, -- (new players have no perks to refund)
+		xpCurve = Progression.XP_CURVE, -- (which XP curve `level` was worked out on)
 	}
 end
 

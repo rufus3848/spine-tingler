@@ -61,6 +61,7 @@ local function reconcile(data)
 		return fresh
 	end
 	local isOld = data.modsMigrated == nil
+	local recurve = data.xpCurve ~= Progression.XP_CURVE
 	for k, v in pairs(fresh) do
 		if data[k] == nil then
 			data[k] = v
@@ -80,6 +81,14 @@ local function reconcile(data)
 			data.perkRefund = spent * PERK_REFUND -- (shown once by the lobby terminal)
 		end
 		data.modsMigrated = true
+	end
+	-- the XP curve changed: work the level out again from all the XP ever earned (never lower)
+	if recurve then
+		local level, xp = Progression.levelFromTotal(data.totalXP)
+		if type(data.level) ~= "number" or level >= data.level then
+			data.level, data.xp = level, xp
+		end
+		data.xpCurve = Progression.XP_CURVE
 	end
 	-- only real paths and tiers 0-3; the loadout only holds owned, distinct paths (2 at most)
 	for id, t in pairs(data.mods) do
