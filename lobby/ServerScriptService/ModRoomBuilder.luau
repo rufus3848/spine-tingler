@@ -10,13 +10,21 @@
 	  Station                  Pad (the prompt), Ring (a Model, moved by every client), Screens, Arm, Console
 	  Radio                    Body, Speaker (the music comes out of this part), Needle, Led
 	  Props                    workstations, surgical chair, cabinets, bench, tanks
+
+	THE KIT: the furniture and fittings are modelled in Blender (assets/ModRoom/source/build_room_kit.py)
+	and exported as one GLB per piece into ReplicatedStorage.ModRoomKit (a Model per kit, named after
+	the kit). Each piece is cloned and pivoted to its placement. The parts code below is the fallback:
+	if a kit is missing, that piece is built from parts exactly as before, so the room always works.
+	Kit part names carry a material token ("Body__Metal"); finishKit strips it and sets the material.
+
 	Every point is in ROOM space (ModRoomConfig): x across, y up from the floor, z from the door inwards.
 	Screens are parts tagged "ModScreen" (attribute Kind); ModRoomClient draws on them.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local C = require(game:GetService("ReplicatedStorage"):WaitForChild("ModRoomConfig"))
+local C = require(ReplicatedStorage:WaitForChild("ModRoomConfig"))
 local O = C.ORIGIN
 
 local ModRoomBuilder = {}
@@ -42,6 +50,30 @@ local COL = {
 	glass = Color3.fromRGB(150, 190, 200),
 }
 local M = Enum.Material
+
+-- the kit's material tokens (the names end "__<Token>" in the GLBs)
+local TOKEN_MATERIAL = {
+	Metal = M.Metal,
+	DiamondPlate = M.DiamondPlate,
+	SmoothPlastic = M.SmoothPlastic,
+	Rubber = M.Rubber,
+	Fabric = M.Fabric,
+	Leather = M.Leather,
+	Wood = M.Wood,
+	WoodPlanks = M.WoodPlanks,
+	Concrete = M.Concrete,
+	Glass = M.Glass,
+	Neon = M.Neon,
+}
+-- kit parts of these materials are for looking at, not walking into (as the parts build was)
+local DECOR_TOKENS = { Rubber = true, Fabric = true, Glass = true, Neon = true, SmoothPlastic = true }
+-- named kit parts that stay non-collidable
+local DECOR_NAMES = { Knuckle = true, Speaker = true, Needle = true, Led = true, LockerLed = true, Key1 = true, Key2 = true, Key3 = true, SurgicalLens = true }
+
+local KIT = ReplicatedStorage:FindFirstChild("ModRoomKit")
+if not KIT then
+	warn("ModRoomBuilder: ReplicatedStorage.ModRoomKit is missing, the room is built from parts")
+end
 
 -- one anchored part; cf is in ROOM space. opts: collide, shape, transparency, reflect, name
 local function part(parent, name, size, cf, color, material, opts)
@@ -132,6 +164,49 @@ local function sign(p, face, text, size, color)
 	pad.PaddingTop, pad.PaddingBottom = UDim.new(0.12, 0), UDim.new(0.12, 0)
 	pad.Parent = t
 	g.Parent = p
+end
+
+--// KIT: the modelled furniture ----------------------------------------
+-- Clones a kit model, pivots it to cf (room space) and returns it; nil when the kit is missing,
+-- so the caller falls back to the parts build.
+local function finishKit(m, noCollide)
+	for _, d in ipairs(m:GetDescendants()) do
+		if d:IsA("BasePart") then
+			local base, token = d.Name:match("^(.-)__(%a+)$")
+			if base then
+				d.Name = base
+			end
+			if token and TOKEN_MATERIAL[token] then
+				d.Material = TOKEN_MATERIAL[token]
+			end
+			if token == "Glass" then
+				d.Transparency = 0.45
+			end
+			d.Anchored = true
+			d.CanCollide = not noCollide and not (DECOR_TOKENS[token] or DECOR_NAMES[base])
+			d.CanTouch = false
+		end
+	end
+end
+local function kitModel(kitName, cf, parent, name, noCollide)
+	local kit = KIT and KIT:FindFirstChild(kitName)
+	if not kit then
+		return nil
+	end
+	local m = kit:Clone()
+	m.Name = name or kitName
+	m:PivotTo(O * cf)
+	finishKit(m, noCollide)
+	m.Parent = parent
+	return m
+end
+-- the lit parts the scripts and the look depend on are set by the builder, not by the file
+local function tint(m, name, colour)
+	local p = m and m:FindFirstChild(name, true)
+	if p then
+		p.Color = colour
+		p.Material = M.Neon
+	end
 end
 
 --// SHELL: the corridor and the room ---------------------------------------
@@ -229,11 +304,9 @@ local function buildShell(root)
 end
 
 --// THE DOOR ------------------------------------------------------------
-local function buildDoor(root)
-	local D = C.DOOR
+-- the jambs, header, sill, hazard banding and hinge knuckles (the fallback for the DoorFrame kit)
+local function doorFrameParts(frame, D)
 	local dw, dh, wall = D.halfWidth, D.height, D.wall
-	local door = model(root, "Door")
-	local frame = folder(door, "Frame")
 	-- heavy jambs and header, hazard banding on the corridor side
 	for _, s in ipairs({ -1, 1 }) do
 		part(frame, "Jamb", Vector3.new(1.0, dh + 1, wall + 0.8), at(s * (dw + 0.5), (dh + 1) / 2, 0), COL.steelDark, M.Metal, { collide = true })
@@ -246,6 +319,17 @@ local function buildDoor(root)
 	-- hinge knuckles (the leaf turns about x = -dw)
 	for _, y in ipairs({ 1.6, dh / 2, dh - 1.6 }) do
 		part(frame, "Knuckle", Vector3.new(1.3, 0.55, 0.55), at(-dw, y, 0.55, 0, 0, 90), COL.steel, M.Metal, { shape = Enum.PartType.Cylinder })
+	end
+end
+
+local function buildDoor(root)
+	local D = C.DOOR
+	local dw, dh, wall = D.halfWidth, D.height, D.wall
+	local door = model(root, "Door")
+	local frame = kitModel("DoorFrame", CFrame.new(), door, "Frame", false)
+	if not frame then
+		frame = folder(door, "Frame")
+		doorFrameParts(frame, D)
 	end
 
 	local leaf = model(door, "Leaf")
@@ -306,31 +390,62 @@ local function buildDoor(root)
 end
 
 --// THE STATION ----------------------------------------------------------
-local function buildStation(root)
-	local st = model(root, "Station")
-	local P = C.SPOTS.pad
-	local px, pz = P.X, P.Z
-	-- the pad
+-- the rails, canopy, motor, rear unit, cables and console (the fallback for the StationFrame kit)
+local function stationFrameParts(st, px, pz)
 	part(st, "Base", Vector3.new(0.5, 8.6, 8.6), at(px, 0.25, pz, 0, 0, 90), COL.steelDark, M.DiamondPlate, { shape = Enum.PartType.Cylinder, collide = true })
-	local pad = part(st, "Pad", Vector3.new(0.12, 3.4, 3.4), at(px, 0.56, pz, 0, 0, 90), COL.graphite, M.Metal, { shape = Enum.PartType.Cylinder, query = true })
-	local padRing = part(st, "PadRing", Vector3.new(0.1, 3.7, 3.7), at(px, 0.53, pz, 0, 0, 90), COL.cyan, M.Neon, { shape = Enum.PartType.Cylinder, transparency = 0.45 })
-	padRing.CastShadow = false
-	-- two rails and the canopy that carries the ring's motor
 	for _, s in ipairs({ -1, 1 }) do
-		part(st, "Rail", Vector3.new(0.55, 9.6, 0.55), at(px + s * 3.1, 5.2, pz), COL.steel, M.Metal, { collide = true })
 		part(st, "RailFoot", Vector3.new(1.2, 0.5, 1.2), at(px + s * 3.1, 0.6, pz), COL.steelDark)
+		part(st, "Rail", Vector3.new(0.55, 9.6, 0.55), at(px + s * 3.1, 5.2, pz), COL.steel, M.Metal, { collide = true })
 		for y = 1.5, 9, 1.5 do
 			part(st, "Rung", Vector3.new(0.62, 0.08, 0.62), at(px + s * 3.1, y, pz), COL.steelDark)
 		end
 	end
 	part(st, "Canopy", Vector3.new(7.6, 0.8, 5.4), at(px, 10.2, pz + 1.6), COL.graphite)
 	part(st, "CanopyLip", Vector3.new(7.8, 0.25, 0.3), at(px, 9.7, pz - 1.05), COL.steel)
+	part(st, "Motor", Vector3.new(1.6, 1.1, 1.6), at(px, 11.15, pz + 1.6), COL.steelDark)
+	local rz = pz + 5
+	part(st, "Unit", Vector3.new(8.4, 9.6, 2.6), at(px, 4.8, rz + 0.3), COL.graphite, M.Metal, { collide = true })
+	part(st, "UnitTrim", Vector3.new(8.6, 0.3, 2.8), at(px, 9.75, rz + 0.3), COL.steel)
+	part(st, "UnitKick", Vector3.new(8.6, 0.8, 2.8), at(px, 0.4, rz + 0.3), COL.steelDark, M.DiamondPlate)
+	part(st, "Bezel", Vector3.new(5.4, 3.3, 0.25), at(px, 6.1, rz - 1.05), COL.black)
+	for _, s in ipairs({ -1, 1 }) do
+		part(st, "SideBezel", Vector3.new(1.7, 2.5, 0.25), at(px + s * 3.35, 5.7, rz - 1.05) * CFrame.Angles(0, math.rad(-s * 12), 0), COL.black)
+		for y = 1.6, 3.4, 0.45 do
+			part(st, "Vent", Vector3.new(2.4, 0.12, 0.1), at(px + s * 2.6, y, rz - 1.04), COL.black)
+		end
+		-- cables from the unit to the rails
+		local a = Vector3.new(px + s * 3.9, 2.2, rz - 1)
+		local b = Vector3.new(px + s * 3.6, 0.35, rz - 2.6)
+		local c = Vector3.new(px + s * 3.2, 0.9, pz + 0.6)
+		rod(st, "Cable", a, b, 0.22, COL.rubber, M.Rubber)
+		rod(st, "Cable", b, c, 0.22, COL.rubber, M.Rubber)
+	end
+	-- a console on the left of the pad
+	local cx, cz = px - 4.6, pz - 1.2
+	part(st, "ConsoleBody", Vector3.new(1.8, 3.2, 1.6), at(cx, 1.6, cz), COL.graphite, M.Metal, { collide = true })
+	part(st, "ConsoleTop", Vector3.new(2.0, 0.2, 1.9), at(cx, 3.35, cz - 0.1, -25, 0, 0), COL.steelDark)
+	for i, colr in ipairs({ COL.cyan, COL.green, COL.amber }) do
+		local b = part(st, "Key" .. i, Vector3.new(0.18, 0.08, 0.18), at(cx - 0.5 + i * 0.25, 3.47, cz + 0.55, -25, 0, 0), colr, M.Neon)
+		b.CastShadow = false
+	end
+end
+
+local function buildStation(root)
+	local st = model(root, "Station")
+	local P = C.SPOTS.pad
+	local px, pz = P.X, P.Z
+	-- the pad
+	local pad = part(st, "Pad", Vector3.new(0.12, 3.4, 3.4), at(px, 0.56, pz, 0, 0, 90), COL.graphite, M.Metal, { shape = Enum.PartType.Cylinder, query = true })
+	local padRing = part(st, "PadRing", Vector3.new(0.1, 3.7, 3.7), at(px, 0.53, pz, 0, 0, 90), COL.cyan, M.Neon, { shape = Enum.PartType.Cylinder, transparency = 0.45 })
+	padRing.CastShadow = false
+	if not kitModel("StationFrame", CFrame.new(px, 0, pz), st) then
+		stationFrameParts(st, px, pz)
+	end
+	-- the canopy light, then the scan ring (a Model every client moves up and down)
 	local canopyLight = part(st, "CanopyLight", Vector3.new(2.4, 0.08, 2.4), at(px, 9.77, pz), COL.cyan, M.Neon, { transparency = 0.6 })
 	canopyLight.CastShadow = false
 	spot(canopyLight, Enum.NormalId.Bottom, COL.cyan, 0.6, 14, 60, true)
-	part(st, "Motor", Vector3.new(1.6, 1.1, 1.6), at(px, 11.15, pz + 1.6), COL.steelDark)
 
-	-- the scan ring (a Model every client moves up and down)
 	local ring = model(st, "Ring")
 	local centre = part(ring, "Centre", Vector3.new(0.2, 0.2, 0.2), at(px, 7.6, pz), COL.black, M.Metal, { transparency = 1 })
 	ring.PrimaryPart = centre
@@ -352,25 +467,11 @@ local function buildStation(root)
 	local ringLight = glow(centre, COL.cyan, 0, 9)
 	ringLight.Name = "ScanLight"
 
-	-- the rear unit: screens, vents, cables
+	-- the rear unit's screens and their cables' stands (the unit body itself is in the StationFrame kit)
 	local rz = pz + 5
-	part(st, "Unit", Vector3.new(8.4, 9.6, 2.6), at(px, 4.8, rz + 0.3), COL.graphite, M.Metal, { collide = true })
-	part(st, "UnitTrim", Vector3.new(8.6, 0.3, 2.8), at(px, 9.75, rz + 0.3), COL.steel)
-	part(st, "UnitKick", Vector3.new(8.6, 0.8, 2.8), at(px, 0.4, rz + 0.3), COL.steelDark, M.DiamondPlate)
-	part(st, "Bezel", Vector3.new(5.4, 3.3, 0.25), at(px, 6.1, rz - 1.05), COL.black)
 	screen(st, "MainScreen", Vector3.new(5, 2.9, 0.1), at(px, 6.1, rz - 1.2), "Main")
 	for _, s in ipairs({ -1, 1 }) do
-		part(st, "SideBezel", Vector3.new(1.7, 2.5, 0.25), at(px + s * 3.35, 5.7, rz - 1.05) * CFrame.Angles(0, math.rad(-s * 12), 0), COL.black)
 		screen(st, s < 0 and "LeftScreen" or "RightScreen", Vector3.new(1.45, 2.2, 0.1), at(px + s * 3.35, 5.7, rz - 1.2) * CFrame.Angles(0, math.rad(-s * 12), 0), s < 0 and "Vitals" or "Hardware")
-		for y = 1.6, 3.4, 0.45 do
-			part(st, "Vent", Vector3.new(2.4, 0.12, 0.1), at(px + s * 2.6, y, rz - 1.04), COL.black)
-		end
-		-- cables from the unit to the rails
-		local a = Vector3.new(px + s * 3.9, 2.2, rz - 1)
-		local b = Vector3.new(px + s * 3.6, 0.35, rz - 2.6)
-		local c = Vector3.new(px + s * 3.2, 0.9, pz + 0.6)
-		rod(st, "Cable", a, b, 0.22, COL.rubber, M.Rubber)
-		rod(st, "Cable", b, c, 0.22, COL.rubber, M.Rubber)
 	end
 	local status = part(st, "Status", Vector3.new(5, 0.1, 0.06), at(px, 7.95, rz - 1.2), COL.cyan, M.Neon, { transparency = 0.2 })
 	status.CastShadow = false
@@ -387,21 +488,14 @@ local function buildStation(root)
 	local lens = part(arm, "Lens", Vector3.new(0.3, 0.3, 0.06), CFrame.lookAt(tip, Vector3.new(px, 4.5, pz)) * CFrame.new(0, 0, -0.47), COL.cyan, M.Neon)
 	lens.CastShadow = false
 	head:SetAttribute("Aim", Vector3.new(px, 4.5, pz))
-	-- a console on the left of the pad
+	-- the console's screen (its body and keys are in the kit)
 	local cx, cz = px - 4.6, pz - 1.2
-	part(st, "ConsoleBody", Vector3.new(1.8, 3.2, 1.6), at(cx, 1.6, cz), COL.graphite, M.Metal, { collide = true })
-	part(st, "ConsoleTop", Vector3.new(2.0, 0.2, 1.9), at(cx, 3.35, cz - 0.1, -25, 0, 0), COL.steelDark)
 	screen(st, "ConsoleScreen", Vector3.new(1.5, 0.9, 0.05), at(cx, 3.47, cz - 0.15, 65, 0, 0), "Console") -- (tilted up towards whoever stands at it)
-	for i, colr in ipairs({ COL.cyan, COL.green, COL.amber }) do
-		local b = part(st, "Key", Vector3.new(0.18, 0.08, 0.18), at(cx - 0.5 + i * 0.25, 3.47, cz + 0.55, -25, 0, 0), colr, M.Neon)
-		b.CastShadow = false
-	end
 	return st
 end
 
 --// THE RADIO ---------------------------------------------------------------
-local function buildRadio(root, cf)
-	local r = model(root, "Radio")
+local function radioParts(r, cf)
 	local function rp(name, size, offset, color, material, opts)
 		return part(r, name, size, cf * offset, color, material, opts)
 	end
@@ -421,7 +515,7 @@ local function buildRadio(root, cf)
 	end
 	local needle = rp("Needle", Vector3.new(0.025, 0.28, 0.02), CFrame.new(0.2, 0.98, -0.555), COL.red, M.Neon)
 	needle.CastShadow = false
-	for i, x in ipairs({ 0.3, 0.8 }) do
+	for _, x in ipairs({ 0.3, 0.8 }) do
 		rp("Knob", Vector3.new(0.16, 0.3, 0.3), CFrame.new(x, 0.45, -0.58) * CFrame.Angles(0, math.rad(90), 0), COL.black, M.SmoothPlastic, { shape = Enum.PartType.Cylinder })
 		rp("KnobCap", Vector3.new(0.03, 0.22, 0.22), CFrame.new(x, 0.45, -0.67) * CFrame.Angles(0, math.rad(90), 0), COL.steel, M.Metal, { shape = Enum.PartType.Cylinder })
 	end
@@ -433,60 +527,65 @@ local function buildRadio(root, cf)
 	end
 	rp("Handle", Vector3.new(1.7, 0.1, 0.12), CFrame.new(0, 1.78, 0), COL.black, M.Rubber)
 	rp("Antenna", Vector3.new(2.2, 0.05, 0.05), CFrame.new(1.0, 2.2, 0.25) * CFrame.Angles(0, 0, math.rad(62)), COL.steel, M.Metal, { shape = Enum.PartType.Cylinder, reflect = 0.2 })
+end
+
+local function buildRadio(root, cf)
+	local r = kitModel("Radio", cf, root, "Radio", true)
+	if r then
+		tint(r, "Needle", COL.red)
+		tint(r, "Led", COL.green)
+		return r
+	end
+	r = model(root, "Radio")
+	radioParts(r, cf)
 	return r
 end
 
 --// FURNITURE ---------------------------------------------------------------
-local function buildProps(root)
-	local props = folder(root, "Props")
-	local hw = C.ROOM.halfWidth
-	-- two workstations on the left wall (monitors face into the room)
-	for i, z in ipairs({ 9, 17 }) do
-		local x = -hw + 2
-		part(props, "Desk", Vector3.new(2.6, 0.25, 5), at(x, 3, z), COL.steelDark, M.Metal, { collide = true })
-		part(props, "DeskModesty", Vector3.new(0.15, 2.6, 4.8), at(x - 1.2, 1.6, z), COL.graphite)
-		for _, dz in ipairs({ -2.2, 2.2 }) do
-			part(props, "DeskLeg", Vector3.new(2.4, 2.9, 0.2), at(x, 1.45, z + dz), COL.graphite)
-		end
-		for j, dz in ipairs({ -1.15, 1.15 }) do
-			local yaw = j == 1 and -98 or -82 -- (screens face into the room, +x)
-			part(props, "MonitorStand", Vector3.new(0.15, 0.7, 0.15), at(x - 0.4, 3.45, z + dz), COL.black)
-			part(props, "MonitorBezel", Vector3.new(2.1, 1.35, 0.12), at(x - 0.35, 4.4, z + dz, 0, yaw, 0), COL.black)
-			screen(props, "Monitor", Vector3.new(1.9, 1.15, 0.04), at(x - 0.28, 4.4, z + dz, 0, yaw, 0), i == 1 and (j == 1 and "Vitals" or "Code") or (j == 1 and "Schematic" or "Code"))
-		end
-		part(props, "Keyboard", Vector3.new(0.55, 0.06, 1.5), at(x + 0.5, 3.16, z, 0, 0, -4), COL.black)
-		-- the chair
-		local cx = x + 2.1
-		part(props, "ChairSeat", Vector3.new(1.4, 0.25, 1.4), at(cx, 1.75, z), COL.rubber, M.Fabric)
-		part(props, "ChairBack", Vector3.new(0.2, 1.5, 1.3), at(cx + 0.65, 2.75, z, 0, 0, -8), COL.rubber, M.Fabric)
-		part(props, "ChairPost", Vector3.new(0.18, 1.2, 0.18), at(cx, 1.05, z), COL.steel)
-		for a = 0, 288, 72 do
-			local r = math.rad(a)
-			part(props, "ChairFoot", Vector3.new(0.9, 0.1, 0.12), at(cx + math.cos(r) * 0.4, 0.4, z + math.sin(r) * 0.4, 0, -a, 0), COL.black)
-		end
+-- workstation: the desk, stands, bezels, keyboard and chair (the screens are added by buildProps)
+local function workstationParts(props, x, z)
+	part(props, "Desk", Vector3.new(2.6, 0.25, 5), at(x, 3, z), COL.steelDark, M.Metal, { collide = true })
+	part(props, "DeskModesty", Vector3.new(0.15, 2.6, 4.8), at(x - 1.2, 1.6, z), COL.graphite)
+	for _, dz in ipairs({ -2.2, 2.2 }) do
+		part(props, "DeskLeg", Vector3.new(2.4, 2.9, 0.2), at(x, 1.45, z + dz), COL.graphite)
 	end
-	-- three equipment lockers at the back left
-	for i = 0, 2 do
-		local z = 24 + i * 2.6
-		local x = -hw + 1.0
-		part(props, "Locker", Vector3.new(1.8, 8.2, 2.4), at(x, 4.1, z), COL.steelDark, M.Metal, { collide = true })
-		part(props, "LockerDoor", Vector3.new(0.08, 7.6, 2.1), at(x + 0.93, 4.1, z), COL.steel, M.Metal, { reflect = 0.03 })
-		for y = 6.4, 7.4, 0.25 do
-			part(props, "LockerVent", Vector3.new(0.05, 0.08, 1.4), at(x + 0.98, y, z), COL.black)
-		end
-		part(props, "LockerHandle", Vector3.new(0.12, 0.9, 0.12), at(x + 1.0, 4, z + 0.75), COL.black)
-		local led = part(props, "LockerLed", Vector3.new(0.05, 0.1, 0.1), at(x + 0.98, 5.1, z + 0.75), i == 1 and COL.amber or COL.green, M.Neon)
-		led.CastShadow = false
-		part(props, "LockerLabel", Vector3.new(0.04, 0.35, 1.1), at(x + 0.99, 7.9, z), COL.hazard, M.SmoothPlastic)
+	for j, dz in ipairs({ -1.15, 1.15 }) do
+		local yaw = j == 1 and -98 or -82 -- (screens face into the room, +x)
+		part(props, "MonitorStand", Vector3.new(0.15, 0.7, 0.15), at(x - 0.4, 3.45, z + dz), COL.black)
+		part(props, "MonitorBezel", Vector3.new(2.1, 1.35, 0.12), at(x - 0.35, 4.4, z + dz, 0, yaw, 0), COL.black)
 	end
-	-- the augmentation chair, with its overhead arm and surgical lamp
-	local sx, sz = -6, 16
+	part(props, "Keyboard", Vector3.new(0.55, 0.06, 1.5), at(x + 0.5, 3.16, z, 0, 0, -4), COL.black)
+	local cx = x + 2.1
+	part(props, "ChairSeat", Vector3.new(1.4, 0.25, 1.4), at(cx, 1.75, z), COL.rubber, M.Fabric)
+	part(props, "ChairBack", Vector3.new(0.2, 1.5, 1.3), at(cx + 0.65, 2.75, z, 0, 0, -8), COL.rubber, M.Fabric)
+	part(props, "ChairPost", Vector3.new(0.18, 1.2, 0.18), at(cx, 1.05, z), COL.steel)
+	for a = 0, 288, 72 do
+		local r = math.rad(a)
+		part(props, "ChairFoot", Vector3.new(0.9, 0.1, 0.12), at(cx + math.cos(r) * 0.4, 0.4, z + math.sin(r) * 0.4, 0, -a, 0), COL.black)
+	end
+end
+
+-- one equipment locker; i = 0..2 (the middle one's light is amber)
+local function lockerParts(props, x, z, i)
+	part(props, "Locker", Vector3.new(1.8, 8.2, 2.4), at(x, 4.1, z), COL.steelDark, M.Metal, { collide = true })
+	part(props, "LockerDoor", Vector3.new(0.08, 7.6, 2.1), at(x + 0.93, 4.1, z), COL.steel, M.Metal, { reflect = 0.03 })
+	for y = 6.4, 7.4, 0.25 do
+		part(props, "LockerVent", Vector3.new(0.05, 0.08, 1.4), at(x + 0.98, y, z), COL.black)
+	end
+	part(props, "LockerHandle", Vector3.new(0.12, 0.9, 0.12), at(x + 1.0, 4, z + 0.75), COL.black)
+	local led = part(props, "LockerLed", Vector3.new(0.05, 0.1, 0.1), at(x + 0.98, 5.1, z + 0.75), i == 1 and COL.amber or COL.green, M.Neon)
+	led.CastShadow = false
+	part(props, "LockerLabel", Vector3.new(0.04, 0.35, 1.1), at(x + 0.99, 7.9, z), COL.hazard, M.SmoothPlastic)
+end
+
+-- the augmentation chair, with its overhead arm and surgical lamp, and the instrument tray
+local function surgicalChairParts(props, sx, sz)
 	part(props, "ChairPedestal", Vector3.new(1.4, 2.0, 1.4), at(sx, 1.0, sz), COL.steel, M.Metal, { collide = true })
 	part(props, "ChairBase", Vector3.new(0.3, 3.2, 3.2), at(sx, 0.15, sz, 0, 0, 90), COL.steelDark, M.DiamondPlate, { shape = Enum.PartType.Cylinder })
 	part(props, "Seat", Vector3.new(2.2, 0.45, 2.6), at(sx, 2.3, sz + 0.3), Color3.fromRGB(44, 52, 56), M.Leather, { collide = true })
 	part(props, "Backrest", Vector3.new(2.2, 0.45, 3.4), at(sx, 3.2, sz - 2.1, 35, 0, 0), Color3.fromRGB(44, 52, 56), M.Leather, { collide = true })
 	part(props, "Headrest", Vector3.new(1.3, 0.4, 1.0), at(sx, 4.3, sz - 3.75, 35, 0, 0), Color3.fromRGB(44, 52, 56), M.Leather)
-	part(props, "Legrest", Vector3.new(2.0, 0.4, 2.2), at(sx, 1.85, sz + 2.5, 25, 0, 0), Color3.fromRGB(44, 52, 56), M.Leather)
+	part(props, "Legrest", Vector3.new(2.0, 0.4, 2.2), at(sx, 1.85, sz + 2.5, 25, 0, 0), Color3.fromRGB(44, 52, 56), M.Leather, { collide = true })
 	for _, s in ipairs({ -1, 1 }) do
 		part(props, "Armrest", Vector3.new(0.4, 0.25, 2.2), at(sx + s * 1.3, 2.9, sz - 0.3), COL.steelDark)
 		part(props, "Strap", Vector3.new(0.45, 0.3, 0.25), at(sx + s * 1.3, 3.0, sz + 0.4), COL.rubber, M.Leather)
@@ -507,9 +606,10 @@ local function buildProps(root)
 	for i = 0, 3 do
 		part(props, "Instrument", Vector3.new(0.06, 0.06, 0.7), at(sx - 3.0 + i * 0.3, 3.38, sz + 1.2), COL.steel, M.Metal, { reflect = 0.3 })
 	end
+end
 
-	-- the right wall: a workbench with a pegboard (the radio sits here), a medical cabinet, oxygen tanks
-	local bx = hw - 1.6
+-- the bench with its pegboard, tools, vice and canister (the radio sits on it)
+local function workbenchParts(props, hw, bx)
 	part(props, "Bench", Vector3.new(2.6, 0.3, 9), at(bx, 3, 10), COL.wood, M.WoodPlanks, { collide = true })
 	for _, dz in ipairs({ -4.2, 4.2 }) do
 		part(props, "BenchLeg", Vector3.new(2.3, 2.85, 0.25), at(bx, 1.43, 10 + dz), COL.steelDark)
@@ -521,8 +621,10 @@ local function buildProps(root)
 	end
 	part(props, "Vice", Vector3.new(0.8, 0.6, 0.7), at(bx - 0.4, 3.45, 13.8), COL.steelDark)
 	part(props, "Canister", Vector3.new(0.9, 0.5, 0.5), at(bx + 0.2, 3.6, 6.4, 0, 0, 90), COL.tank, M.Metal, { shape = Enum.PartType.Cylinder })
-	-- medical cabinet with glass doors
-	local mz = 21
+end
+
+-- medical cabinet with glass doors
+local function medCabinetParts(props, hw, mz)
 	part(props, "Cabinet", Vector3.new(1.6, 6.6, 5), at(hw - 0.8, 3.3, mz), COL.steelDark, M.Metal, { collide = true })
 	part(props, "CabinetGlass", Vector3.new(0.06, 3.8, 4.6), at(hw - 1.62, 4.4, mz), COL.glass, M.Glass, { transparency = 0.6 })
 	for y = 3.2, 5.6, 1.2 do
@@ -534,13 +636,65 @@ local function buildProps(root)
 	end
 	local cross = part(props, "CabinetSign", Vector3.new(0.04, 0.6, 0.6), at(hw - 1.63, 6.3, mz), COL.green, M.Neon)
 	cross.CastShadow = false
-	-- a rack of oxygen tanks
-	for i = 0, 2 do
-		local z = 26.5 + i * 1.1
+end
+
+-- a rack of three upright oxygen tanks with a hazard strap
+local function oxygenRackParts(props, hw, z0)
+	for _, z in ipairs({ 26.5, 27.6, 28.7 }) do
 		part(props, "Tank", Vector3.new(4.2, 0.9, 0.9), at(hw - 1.0, 2.1, z, 0, 0, 90), COL.tank, M.Metal, { shape = Enum.PartType.Cylinder, collide = true })
 		part(props, "TankValve", Vector3.new(0.4, 0.35, 0.35), at(hw - 1.0, 4.35, z, 0, 0, 90), COL.steel, M.Metal, { shape = Enum.PartType.Cylinder })
 	end
-	part(props, "TankStrap", Vector3.new(0.2, 0.2, 3.6), at(hw - 0.5, 3.2, 27.6), COL.hazard, M.SmoothPlastic)
+	part(props, "TankStrap", Vector3.new(0.2, 0.2, 3.6), at(hw - 0.5, 3.2, z0), COL.hazard, M.SmoothPlastic)
+end
+
+local function buildProps(root)
+	local props = folder(root, "Props")
+	local hw = C.ROOM.halfWidth
+	-- two workstations on the left wall (monitors face into the room); the screens stay parts
+	for i, z in ipairs({ 9, 17 }) do
+		local x = -hw + 2
+		if not kitModel("Workstation", CFrame.new(x, 0, z), props) then
+			workstationParts(props, x, z)
+		end
+		for j, dz in ipairs({ -1.15, 1.15 }) do
+			local yaw = j == 1 and -98 or -82
+			screen(props, "Monitor", Vector3.new(1.9, 1.15, 0.04), at(x - 0.28, 4.4, z + dz, 0, yaw, 0), i == 1 and (j == 1 and "Vitals" or "Code") or (j == 1 and "Schematic" or "Code"))
+		end
+	end
+	-- three equipment lockers at the back left; the middle one's light is amber
+	for i = 0, 2 do
+		local z = 24 + i * 2.6
+		local x = -hw + 1.0
+		local locker = kitModel("Locker", CFrame.new(x, 0, z), props)
+		if locker then
+			tint(locker, "LockerLed", i == 1 and COL.amber or COL.green)
+		else
+			lockerParts(props, x, z, i)
+		end
+	end
+	-- the augmentation chair, with its overhead arm and surgical lamp
+	local sx, sz = -6, 16
+	local chair = kitModel("SurgicalChair", CFrame.new(sx, 0, sz), props)
+	if chair then
+		local lamp = chair:FindFirstChild("SurgicalLamp", true)
+		if lamp then
+			spot(lamp, Enum.NormalId.Left, COL.warm, 1.1, 12, 45, true)
+		end
+		tint(chair, "SurgicalLens", COL.warm)
+	else
+		surgicalChairParts(props, sx, sz)
+	end
+	-- the right wall: a workbench with a pegboard (the radio sits here), a medical cabinet, oxygen tanks
+	local bx = hw - 1.6
+	if not kitModel("Workbench", CFrame.new(bx, 0, 10), props) then
+		workbenchParts(props, hw, bx)
+	end
+	if not kitModel("MedCabinet", CFrame.new(hw - 0.8, 0, 21), props) then
+		medCabinetParts(props, hw, 21)
+	end
+	if not kitModel("OxygenRack", CFrame.new(hw - 1, 0, 27.6), props) then
+		oxygenRackParts(props, hw, 27.6)
+	end
 end
 
 --// BUILD ---------------------------------------------------------------------

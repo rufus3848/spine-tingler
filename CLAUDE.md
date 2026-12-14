@@ -403,7 +403,12 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   fires `ModRoomGui.Enter`; the terminal (no M key any more) opens after a station scan.
   Radio tracks: `ReplicatedStorage.RadioConfig` only (APM library ids). The menu music is gone; the MUSIC setting
   is the radio's volume. Automated tests can't press prompts (client Triggered doesn't fire): set the server
-  attributes instead. The room is built from parts (no Blender in this environment, no file path into Studio).
+  attributes instead. Furniture is a kit: `assets/ModRoom/source/build_room_kit.py` (headless bpy 5.x, pip `bpy`)
+  exports `assets/ModRoom/kit/*.glb` (Radio, SurgicalChair, Workstation, Locker, MedCabinet, OxygenRack, Workbench,
+  StationFrame, DoorFrame). Import each GLB in the lobby place as a Model under `ReplicatedStorage.ModRoomKit`, named
+  after the kit (the builder clones it, pivots it to its placement, and strips the "__<Material>" name tokens). Until a
+  kit is imported the builder falls back to the parts build, so the room always works. Door leaf, scan ring, screens,
+  pads and the shell stay parts (animated or lit by the scripts). Kit imports are NOT yet done in Studio.
 - XP: `Progression.XP_SCALE` 125 (level 30 ~ 236k XP, ~50 runs to room 90); `XP_CURVE` 2: saves are re-levelled
   once from totalXP (never lowered). Bump XP_CURVE if the curve changes again.
 
