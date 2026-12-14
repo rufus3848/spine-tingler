@@ -81,10 +81,11 @@ local SCARE = {
 	wind = 0.42, -- it rears back (the scream cuts dead)
 	knock = 0.5, -- the blow throws you onto the floor
 	floor = 2.1, -- on your back, looking up as it stoops over you
-	faceFar = 2.5, -- studs from its eyes to your eyes when it appears...
-	faceNear = 1.55, -- ...pushing in to this while it screams
-	fovFar = 100, -- the view narrows from this to fovNear while it screams (dolly zoom)
-	fovNear = 52,
+	faceFar = 5.2, -- studs from its eyes to your eyes when it appears (its eyes are ~1.9 studs apart)...
+	faceNear = 3.3, -- ...pushing in to this while it screams (its jaw juts ~0.7 studs past its eyes)
+	aimDrop = 0.9, -- the view aims this far below its eyes, so the eyes and the open mouth share the frame
+	fovFar = 88, -- the view narrows from this to fovNear while it screams (dolly zoom)
+	fovNear = 50,
 	twitchMin = 0.06, -- stop-motion: each held head pose lasts this long...
 	twitchMax = 0.16, -- ...to this
 	jawOpen = 0.35, -- extra jaw opening while it screams (radians)
@@ -141,6 +142,7 @@ cracks.Parent = gui
 -- the death text: big condensed red letters, a darker red double image, a thin red line and a
 -- small technical line under it (the look comes from ReplicatedStorage > HorrorUI)
 local HorrorUI = require(game:GetService("ReplicatedStorage"):WaitForChild("HorrorUI"))
+local UIState = require(game:GetService("ReplicatedStorage"):WaitForChild("UIState"))
 local deathText = Instance.new("TextLabel")
 deathText.AnchorPoint = Vector2.new(0.5, 0.5)
 deathText.Position = UDim2.fromScale(0.5, 0.48)
@@ -493,7 +495,7 @@ local function bruteScare(char, cam, brute)
 	blur.Name = "ScareBlur"
 	blur.Size = 0
 	blur.Parent = Lighting
-	-- a cold light under its chin, and a dim red one behind you
+	-- a cold light low by your face (lighting it from below), and a red rim light behind its head
 	local lamp = Instance.new("Part")
 	lamp.Name = "JumpscareLight"
 	lamp.Size = Vector3.new(0.2, 0.2, 0.2)
@@ -505,15 +507,31 @@ local function bruteScare(char, cam, brute)
 	lamp.Parent = workspace
 	local light = Instance.new("PointLight")
 	light.Color = Color3.fromRGB(205, 218, 255)
-	light.Range = 9
+	light.Range = 16
 	light.Brightness = 0
 	light.Shadows = true
 	light.Parent = lamp
+	local rimPart = lamp:Clone()
+	rimPart.Name = "JumpscareRim"
+	rimPart:ClearAllChildren()
+	rimPart.Parent = workspace
 	local back = Instance.new("PointLight")
 	back.Color = Color3.fromRGB(255, 40, 30)
-	back.Range = 14
+	back.Range = 11
 	back.Brightness = 0
-	back.Parent = lamp
+	back.Shadows = true
+	back.Parent = rimPart
+	-- the game's bloom turns its tiny neon eyes into huge blobs this close: turned down while it plays
+	local bloom = Lighting:FindFirstChildOfClass("BloomEffect")
+	local bloomWas = bloom and bloom.Intensity
+	if bloom then
+		bloom.Intensity = bloomWas * 0.2
+	end
+	-- the gameplay HUD steps aside (UIState), and comes back afterwards if nothing else changed it
+	local uiWas = UIState and UIState.get and UIState.get()
+	if UIState and UIState.set then
+		pcall(UIState.set, "Cutscene")
+	end
 
 	-- the eyes in the dark (a ViewportFrame over the black: nothing else in it)
 	local vp = Instance.new("ViewportFrame")
@@ -557,8 +575,9 @@ local function bruteScare(char, cam, brute)
 	local scream, breath
 	local struck, floorReady = false, false
 	local landAt, floorCF, impactCF
+	local standDist, ceilingDrop = 4.4, 0
 	local side = rng:NextNumber() < 0.5 and -1 or 1
-	local camLook = eye + dir * SCARE.faceFar
+	local camLook = eye + dir * SCARE.faceFar - UP * SCARE.aimDrop
 	local twistCF, nextTwist = CFrame.identity, 0
 	local nextFlash = 0
 	local strikeW, windW = 0, 0
@@ -584,6 +603,13 @@ local function bruteScare(char, cam, brute)
 		model:Destroy()
 		vp:Destroy()
 		lamp:Destroy()
+		rimPart:Destroy()
+		if bloom and bloom.Parent then
+			bloom.Intensity = bloomWas
+		end
+		if uiWas and UIState.get() == "Cutscene" then
+			pcall(UIState.set, uiWas)
+		end
 		grade:Destroy()
 		blur:Destroy()
 		cracks:ClearAllChildren()
@@ -661,8 +687,8 @@ local function bruteScare(char, cam, brute)
 					scream.Volume = SOUND_VOLUME
 					scream:Play()
 				end
-				light.Brightness = 3.2
-				back.Brightness = 1.2
+				light.Brightness = 4.5
+				back.Brightness = 2.5
 			end
 			-- head thrown back as it appears, then it lunges forward into you
 			local pitch = 0.6 - 0.68 * smoother((tt - 0.28) / 0.14)
@@ -737,25 +763,45 @@ local function bruteScare(char, cam, brute)
 				overlay.BackgroundTransparency = 0
 				TweenService:Create(overlay, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
 				tint.BackgroundTransparency = 0.35
-				TweenService:Create(tint, TweenInfo.new(1.6), { BackgroundTransparency = 0.68 }):Play()
+				TweenService:Create(tint, TweenInfo.new(1.6), { BackgroundTransparency = 0.8 }):Play()
 				blur.Size = 32
-				TweenService:Create(blur, TweenInfo.new(1.1), { Size = 8 }):Play()
+				TweenService:Create(blur, TweenInfo.new(1.1), { Size = 4 }):Play()
 				grade.Brightness = 0.35
 				grade.Saturation = -0.9
 				local vs = cam.ViewportSize
 				drawCracks(Vector2.new(vs.X * rng:NextNumber(0.42, 0.6), vs.Y * rng:NextNumber(0.38, 0.55)))
-				-- knocked back and sideways onto the floor
-				landAt = eye - dir * 1.3 + right * side * 0.9
-				local hit = workspace:Raycast(landAt + UP * 2, Vector3.new(0, -16, 0), rayParams)
-				landAt = Vector3.new(landAt.X, (hit and hit.Position.Y or floorY) + 0.7, landAt.Z)
+				-- knocked back and sideways onto the floor (straight down if something is in the way)
+				local want = eye - dir * 1.3 + right * side * 0.9
+				if workspace:Raycast(eye, want - eye, rayParams) then
+					want = eye
+				end
+				local hit = workspace:Raycast(want + UP * 2, Vector3.new(0, -16, 0), rayParams)
+				landAt = Vector3.new(want.X, (hit and hit.Position.Y or floorY) + 0.7, want.Z)
+				-- where it stands over you: the closest spot from which its face isn't hidden from you
+				-- (benches, tombs, pillars), and how far it must stoop to fit under the ceiling
+				local faceUp = p.standH + 2.2 -- (its face is about this high when it stands)
+				standDist, ceilingDrop = 3.4, 0
+				for _, d in ipairs({ 4.4, 3.6, 2.8, 2 }) do
+					local feet = Vector3.new(landAt.X, floorY, landAt.Z) + dir * d
+					local faceAt = feet + UP * faceUp
+					if not workspace:Raycast(landAt, faceAt - landAt, rayParams) then
+						standDist = d
+						break
+					end
+				end
+				local feet = Vector3.new(landAt.X, floorY, landAt.Z) + dir * standDist
+				local roof = workspace:Raycast(feet + UP * 0.5, UP * (faceUp + 2), rayParams)
+				if roof then
+					ceilingDrop = math.max(0, (floorY + faceUp + 1.2) - roof.Position.Y)
+				end
 			end
 			local tt = e - T4
 			impactCF = impactCF or CFrame.lookAt(eye, camLook)
 			-- (during the flash) it is standing over where you'll land
 			if not floorReady and tt > 0.05 then
 				floorReady = true
-				local feet = Vector3.new(landAt.X, floorY, landAt.Z) + dir * 4.4
-				rootPos = feet + UP * p.standH
+				local feet = Vector3.new(landAt.X, floorY, landAt.Z) + dir * standDist
+				rootPos = feet + UP * (p.standH - ceilingDrop)
 				root.CFrame = facing + rootPos
 			end
 			strikeW = math.max(0, strikeW - dt * 2.5)
@@ -766,8 +812,8 @@ local function bruteScare(char, cam, brute)
 			jaw = 0.3 * stoop
 			if floorReady then
 				-- it stoops down over you (the root sinks and leans in; the floor hides its legs)
-				local feet = Vector3.new(landAt.X, floorY, landAt.Z) + dir * (4.4 - 1.7 * stoop)
-				rootPos = feet + UP * (p.standH - 2.8 * stoop)
+				local feet = Vector3.new(landAt.X, floorY, landAt.Z) + dir * (standDist - math.min(1.7, standDist - 1) * stoop)
+				rootPos = feet + UP * (p.standH - ceilingDrop - 2.8 * stoop)
 				root.CFrame = facing * CFrame.Angles(-0.35 * stoop, 0, 0) + rootPos
 			end
 			followRate = nil
@@ -785,11 +831,11 @@ local function bruteScare(char, cam, brute)
 			if e >= T5 and e >= floorBeat then
 				floorBeat = e + 0.55 + 0.8 * kf
 				oneShot(SCARE.heartbeat, 3 - 1.8 * kf, 0.95 - 0.15 * kf)
-				blur.Size = math.max(blur.Size, 14)
-				TweenService:Create(blur, TweenInfo.new(0.5), { Size = 6 + 6 * kf }):Play()
+				blur.Size = math.max(blur.Size, 9)
+				TweenService:Create(blur, TweenInfo.new(0.5), { Size = 2 + 4 * kf }):Play()
 			end
 			local kk = outCubic(tt / SCARE.knock)
-			local roll = math.rad(65) * side * (1 - 0.6 * stoop)
+			local roll = math.rad(30) * side * (1 - 0.6 * stoop)
 			floorCF = CFrame.lookAt(landAt, camLook) * CFrame.Angles(0, 0, roll)
 			local amp = 0.25 * (1 - kk) + 0.012
 			camCF = impactCF:Lerp(floorCF, kk) * shake(e, amp, 14) * CFrame.new(0, math.sin(e * 3.2) * 0.03, 0)
@@ -797,8 +843,8 @@ local function bruteScare(char, cam, brute)
 			grade.Brightness *= 0.9
 			grade.Contrast = 0.3
 			grade.Saturation = -0.9 - 0.1 * stoop
-			light.Brightness = 2.4 * (0.75 + 0.25 * math.noise(e * 7, 0.5))
-			back.Brightness = 0.6
+			light.Brightness = 3.6 * (0.75 + 0.25 * math.noise(e * 7, 0.5))
+			back.Brightness = 2
 		end
 
 		-- pose the puppet (and keep its face where it should be)
@@ -815,9 +861,17 @@ local function bruteScare(char, cam, brute)
 			root.CFrame = facing + rootPos
 		end
 		local face = facePoint()
-		camLook = camLook:Lerp(face, 1 - math.exp(-16 * dt))
+		camLook = camLook:Lerp(face - UP * SCARE.aimDrop, 1 - math.exp(-16 * dt))
 		cam.CFrame = camCF
-		lamp.Position = camCF.Position + (face - camCF.Position) * 0.45 - UP * 0.9
+		local toFace = face - camCF.Position
+		if floorReady then
+			-- (on the floor: the light hangs just in front of its face, not by yours, so it lights it
+			-- and not the floor beside you)
+			lamp.Position = face - (toFace.Magnitude > 0.1 and toFace.Unit * 2.6 or Vector3.zero) - UP * 0.6
+		else
+			lamp.Position = camCF.Position - UP * 1.1 + (toFace.Magnitude > 0.1 and toFace.Unit * 0.5 or Vector3.zero)
+		end
+		rimPart.Position = face + dir * 3.2 + UP * 1.6 -- (behind its head, from where you see it)
 	end
 
 	RunService:BindToRenderStep("BruteScare", Enum.RenderPriority.Camera.Value + 80, function(dt)

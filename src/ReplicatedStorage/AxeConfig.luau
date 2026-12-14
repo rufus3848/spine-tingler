@@ -89,7 +89,7 @@ AxeConfig.SLIDE_FULL_SPEED = 54 -- the speed that counts as "full" for the chatt
 -- ...and your free left hand drops to the ground beside you as you go down, gloved knuckles skimming the
 -- dirt (shuddering with it) until the slide ends, then it is pulled back out of view. SLIDE_HAND is where
 -- that fist sits (camera space, like BLOCK_POSE: where its grip would be); it comes up from SLIDE_HAND_FROM.
-AxeConfig.SLIDE_HAND = CFrame.new(-0.95, -1.12, -1.35) * CFrame.Angles(math.rad(10), math.rad(-25), math.rad(-80))
+AxeConfig.SLIDE_HAND = CFrame.new(-0.85, -0.8, -1.3) * CFrame.Angles(math.rad(10), math.rad(-25), math.rad(-80))
 AxeConfig.SLIDE_HAND_FROM = Vector3.new(-0.35, -0.9, 0.5) -- (studs: out of view below and behind)
 AxeConfig.SLIDE_HAND_IN = 0.14 -- seconds for the hand to reach the ground
 AxeConfig.SLIDE_HAND_OUT = 0.22 -- seconds to pull it back out of view
@@ -99,7 +99,7 @@ AxeConfig.SLIDE_HAND_SHUDDER = 0.045 -- studs the knuckles bounce over the groun
 -- forward, ready to come up. Dropping into the crouch dips the axe (it settles with a small overshoot),
 -- standing up lifts it; crouch-walking turns the step bob into a slow, rolling creep.
 -- Offsets from the ready pose, like SLIDE_KEYS.
-AxeConfig.CROUCH_VIEW = { p = Vector3.new(0.05, -0.32, 0.2), r = Vector3.new(-0.5, 0.2, 0.12) }
+AxeConfig.CROUCH_VIEW = { p = Vector3.new(-0.1, -0.15, 0.12), r = Vector3.new(-0.32, 0.2, 0.18) } -- (low, but kept up in your flashlight)
 AxeConfig.CROUCH_SETTLE = { p = Vector3.new(0.02, -0.16, 0.03), r = Vector3.new(-0.12, 0, 0.06) } -- the dip at its deepest
 AxeConfig.CROUCH_SETTLE_TIME = 0.34
 AxeConfig.CROUCH_IN = 0.2 -- seconds (about) into the crouch carry
@@ -120,7 +120,7 @@ AxeConfig.BODY_CROUCH = {
 AxeConfig.BODY_SLIDE = {
 	rightShoulder = Vector3.new(-0.35, 0, 0.95),
 	rightElbow = Vector3.new(0.45, 0, 0),
-	rightWrist = Vector3.new(-0.55, 0, 0),
+	rightWrist = Vector3.new(-1.05, 0, 0), -- (the head tipped back, trailing the slide)
 	leftShoulder = Vector3.new(-0.75, 0, -0.45),
 	leftElbow = Vector3.new(0.15, 0, 0),
 }

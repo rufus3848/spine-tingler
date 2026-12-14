@@ -42,8 +42,11 @@ ClassService, ClassConfig, ClassUI, ClassAvatar, SpinetinglerAxe and ClassHUD (i
 ## Not in the repo (lives only in the place file)
 - `ServerStorage.BruteRig`: the skinned mesh monster (R15, AnimationConstraints,
   14.3 studs, attributes `MeshRig`, `RootToSole`, `CrawlHipHeight`, `HasEyes`, `ClipRig`).
-  Its head part is `BruteSkull` (no `Head`), the same name the block fallback built in
-  BruteAI uses, so code that looks for the monster's head should look for `BruteSkull`.
+  Its head part is `Head` (renamed from `BruteSkull` on 12 Dec 2026: the skinned head binds to a bone
+  named after its part). The block fallback built in BruteAI still calls it `BruteSkull`, so code that
+  looks for the monster's head must check `Head` first, then `BruteSkull`. (The death screen looking only
+  for `BruteSkull` is why the jumpscare silently stopped playing; it happened twice.) `Head > EyeL / EyeR`
+  are marker Attachments (eyes ~1.9 studs apart), `EyeLGlow / EyeRGlow` the neon eyes.
   Since 10 Dec 2026 it is the Blender redesign (huge mouth, tiny glowing eyes; source, textures
   and build scripts in `assets/BruteRedesign/`, model asset 99695449452883). Extra bones: `Jaw`
   in BruteSkull and 3-joint Index/Middle/Thumb fingers. Its animations are Blender clips made for this
@@ -102,6 +105,9 @@ pressed; server rate-limits, stamps `SwingAt`/`SwingN` on the Tool, and resolves
 `ReplicatedStorage.AxeConfig.findTarget`). Prompts with an `AxePrompt` attribute ("Chop"/"Mine") are swung at by
 `SpinetinglerAxe` (it equips the axe from the backpack if needed); the server no longer chops on prompt Triggered.
 `SetCrouch` now takes (crouching, sliding) and sets the character's `Crouching` and `Sliding` attributes.
+On your own screen SpinetinglerSprint also sets the PLAYER's `Sliding` and `Crouching` (crouched on your feet, not
+sliding) at once, for SpinetinglerAxe's first-person crouch carry / slide brace (AxeConfig.CROUCH_*, SLIDE_*); everyone
+else's crouch/slide arm poses (AxeConfig.BODY_CROUCH / BODY_SLIDE) come from their character's attributes.
 `AxeBlock` (ServerScriptService.AxeBlock ModuleScript, required by SpinetinglerRevive; client -> server, a boolean:
 guard up/down, validated + rate-limited): hold right click / L2 / the BLOCK touch button with the axe out. The server
 sets the character's `Blocking`; `AxeBlock.absorb` runs before the Brawler guard on every health drop and puts ONE
@@ -153,7 +159,11 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `Died` fire (death screen, spectating, network ownership taken). Never disable Dead on the client
   alone: that was the old desync (dead on the server, walking on its own screen).
 - Monster kill scripts (DigClient, WallCrawlerClient, HorrorDeathScreen, DemonAI) hand the camera
-  back when the victim is only `Downed`. `ReviveAt` / the loading screen's revive-spawn branch are from
+  back when the victim is only `Downed`.
+- The brute's death scare (HorrorDeathScreen `bruteScare`, tuned in `SCARE`) is staged on a local clone of
+  `ReplicatedStorage.BrutePuppet`, posed by `BruteClips.posePuppet`. It plays when the brute is near OR hit you
+  (`BruteHit`) in the last BRUTE_KILL_WINDOW s. While it runs the player attribute `DeathScare` is set: any other
+  client scare holding the camera (FrightClient does) must let go and not hand the camera back. `ReviveAt` / the loading screen's revive-spawn branch are from
   the old respawn revive and are no longer set; harmless, left in place.
 - `StarterCharacterScripts.Health` (Studio only) is a custom regen that never heals at 0 HP. Keep it.
 - LocalScripts directly in StarterGui re-run on every spawn.
