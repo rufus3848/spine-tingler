@@ -3119,7 +3119,10 @@ end
 
 -- Flooded Crypt: black water over the floor, coffins and crates half drowned in it
 local function floodedCrypt(m, C)
-	deco(m, "FloodWater", Vector3.new(CELL - 2 * WALL_T, 0.9, CELL - 2 * WALL_T), CFrame.new(C + up(0.45)), Color3.fromRGB(16, 22, 22), Enum.Material.Glass, { Transparency = 0.25, Reflectance = 0.3 })
+	-- a thin sheet, not a slab: a thick one showed its side as a grey step in the doorway.
+	-- SmoothPlastic, no Reflectance: Glass (and reflectance, which mirrors the bright sky) turned
+	-- milky grey in the flashlight. At 0.6 the floor still shows faintly through the black water.
+	deco(m, "FloodWater", Vector3.new(CELL - 2 * WALL_T, 0.1, CELL - 2 * WALL_T), CFrame.new(C + up(0.55)), Color3.fromRGB(10, 14, 14), Enum.Material.SmoothPlastic, { Transparency = 0.6 })
 	for _, p in ipairs(quadrantSpots(C, 5, 12, 28)) do
 		local kind = rng:NextInteger(1, 3)
 		if kind == 1 then
