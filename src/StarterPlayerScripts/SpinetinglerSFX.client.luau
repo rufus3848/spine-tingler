@@ -102,6 +102,21 @@ local SFX = {
 			{ id = "rbxassetid://9118939725", volume = 0.35, speed = { 1.2, 1.35 }, length = 0.45, delay = 0.06 }, -- servo burst
 		},
 	},
+	axeBlock = { -- flipping the axe up into a guard: the haft slapping into both gloves, the cells whining
+		layers = {
+			{ id = "rbxassetid://9113757296", volume = 0.45, speed = { 1.35, 1.5 }, length = 0.22 }, -- chain on metal, short and bright
+			{ id = "rbxassetid://9118624147", volume = 0.35, speed = { 0.8, 0.9 }, length = 0.18 }, -- a dull slap (glove on the tape)
+			{ id = "rbxassetid://9118939725", volume = 0.18, speed = { 1.45, 1.6 }, length = 0.25, delay = 0.04 }, -- servo
+		},
+	},
+	blockHit = { -- a blow landing on the guard: a heavy crack, the steel ringing out, the LEDs spitting
+		layers = {
+			{ id = "rbxassetid://9118627630", volume = 1.6, speed = { 0.7, 0.8 }, length = 0.55 }, -- heavy hit, pitched down
+			{ id = "rbxassetid://9118580168", volume = 1.1, speed = { 0.85, 0.95 }, length = 0.4 }, -- metal struck
+			{ id = "rbxassetid://9116652038", volume = 0.7, speed = { 0.75, 0.85 }, length = 0.9 }, -- the steel ringing, long
+			{ id = "rbxassetid://9116276051", volume = 0.35, speed = { 1.1, 1.3 }, length = 0.25, delay = 0.02 }, -- electric crackle
+		},
+	},
 	slideStart = { -- dropping into a slide: body hitting the dirt and skidding
 		layers = {
 			{ id = "rbxassetid://9113312791", volume = 0.9, speed = { 0.95, 1.1 }, length = 0.55 }, -- body slide on dirt
@@ -121,7 +136,7 @@ local SFX = {
 }
 
 -- Camera kick (degrees) when a hit happens right next to you; fades out by SHAKE_RANGE studs
-local CAMERA_SHAKE = { chop = 0.9, snap = 0.2, crash = 1.6, oreHit = 1.1, wallHit = 0.8 }
+local CAMERA_SHAKE = { chop = 0.9, snap = 0.2, crash = 1.6, oreHit = 1.1, wallHit = 0.8, blockHit = 1.4 }
 local SHAKE_RANGE = 30
 --// END CONFIG --------------------------------------------------
 

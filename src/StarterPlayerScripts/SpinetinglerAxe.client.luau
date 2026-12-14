@@ -7,8 +7,15 @@
 	- Click / tap / R2 swings it. So does E at a boarded-up doorway or an ore deposit (the prompt);
 	  if the axe is in your backpack, E takes it out first. No axe at all: the prompt says so.
 	- First person: you see your gloved hand and the axe (ReplicatedStorage.ToolModels.SalvagedAxe,
-	  ViewHand + AxeBody). It sways behind your view when you turn, bobs with your steps, drops to
-	  your side while you sprint and swings wide while you slide. Raising it in when you equip it.
+	  ViewHand + AxeBody). It sways behind your view when you turn, bobs with your steps and drops to
+	  your side while you sprint. Raising it in when you equip it.
+	- Sliding: the axe whips down into a low brace out in front of you, chatters over the ground
+	  while you skid and flicks back up when the slide ends (AxeConfig.SLIDE_*).
+	- Blocking: hold right click / L2 / the BLOCK button. The axe spins round its handle and comes up
+	  across your body, your left hand closing on the handle (a mirror of the right glove, built once
+	  from ViewHand's mesh with an EditableMesh). It stops one blow (the server decides: AxeBlock);
+	  the blow drives the guard back into you, then it drops and can't come up for a few seconds.
+	  No swinging, sprinting or sliding with the guard up.
 	- A swing: wind-up over the shoulder (the view lifts a little), a fast strike (the view nods
 	  into it, the field of view snaps in), then a springy recovery. Hitting something stops the
 	  blade dead for a moment and kicks it back; the LEDs flare. Hitting nothing follows through.
@@ -18,6 +25,8 @@
 	EVERYONE ELSE'S AXE
 	- The server stamps each swing on the Tool (SwingAt, server time), and this script swings that
 	  player's arm and body in step with it (AxeConfig.BODY_KEYS).
+	- A raised guard (the character's `Blocking` attribute) brings both arms up across the body
+	  (AxeConfig.BLOCK_BODY); a blocked blow (`BlockedAt`) shoves them back and rings out (blockHit).
 
 	Without the Blender model in ReplicatedStorage.ToolModels there is no first-person hand: the
 	axe stays in the character's hand and the arm swing still plays.
@@ -28,6 +37,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local CollectionService = game:GetService("CollectionService")
 local ProximityPromptService = game:GetService("ProximityPromptService")
+local ContextActionService = game:GetService("ContextActionService")
+local AssetService = game:GetService("AssetService")
 local Debris = game:GetService("Debris")
 
 local AxeConfig = require(ReplicatedStorage:WaitForChild("AxeConfig"))
@@ -51,6 +62,9 @@ end
 local function easeOutBack(k)
 	local c = 1.6
 	return 1 + (c + 1) * (k - 1) ^ 3 + c * (k - 1) ^ 2
+end
+local function smooth(k)
+	return k * k * (3 - 2 * k)
 end
 
 --// SOUNDS (through SpinetinglerSFX) -----------------------------
@@ -80,7 +94,22 @@ local camApplied, camLast, fovApplied = false, CFrame.new(), 0
 local lastLook = nil
 local swayX, swayY, swayR = 0, 0, 0
 local bobPhase, bobAmt = 0, 0
-local sprintBlend, slideBlend = 0, 0
+local sprintBlend = 0
+
+-- the slide: when the current slide began (os.clock), when the last one ended
+local wasSliding, slideT0, slideT1 = false, -math.huge, -math.huge
+
+-- the guard
+local BLOCK_ACTION = "SpinetinglerAxeBlock"
+local blockWant = false -- the block input is held
+local blockUp = false -- the guard is up on this screen (and the server has been told)
+local blockK = 0 -- 0 = ready pose, 1 = guard fully raised
+local blockCooldownUntil = 0
+local blockImpactAt = -math.huge -- os.clock() of the last blow on your guard
+local blockRemote = nil
+task.spawn(function()
+	blockRemote = ReplicatedStorage:WaitForChild("AxeBlock", 60)
+end)
 
 --// VIEWMODEL -----------------------------------------------------
 local view = nil -- { model, parts = { {part, rel} }, glows = { parts } }
@@ -94,8 +123,104 @@ local function template()
 	return nil
 end
 
+-- The left glove: the right one (ViewHand + HandGlow) mirrored through the handle, built once per
+-- session from the mesh with an EditableMesh (there is no left-hand asset). Vertices go straight into
+-- GripRef space, so the new part sits at `rel` (its bounds centre) from the grip, like the others.
+-- { { part, rel, glow } } once built; false if it can't be built (the guard is then one-handed).
+local leftHand = nil
+local leftBuilding = false
+
+local function mirroredPart(src, gripCF)
+	local rel = gripCF:ToObjectSpace(src.CFrame)
+	local rot = rel.Rotation
+	local scale = src.Size / src.MeshSize
+	local from = AssetService:CreateEditableMeshAsync(Content.fromUri(src.MeshId))
+	local to = AssetService:CreateEditableMesh()
+	local function flip(v)
+		return Vector3.new(-v.X, v.Y, v.Z)
+	end
+	local vmap, nmap, umap = {}, {}, {}
+	local lo, hi = Vector3.one * math.huge, -Vector3.one * math.huge
+	for _, v in ipairs(from:GetVertices()) do
+		local p = flip(rel * (from:GetPosition(v) * scale))
+		lo, hi = lo:Min(p), hi:Max(p)
+		vmap[v] = to:AddVertex(p)
+	end
+	for _, n in ipairs(from:GetNormals()) do
+		nmap[n] = to:AddNormal(flip(rot * from:GetNormal(n)))
+	end
+	for _, u in ipairs(from:GetUVs()) do
+		umap[u] = to:AddUV(from:GetUV(u))
+	end
+	for _, f in ipairs(from:GetFaces()) do
+		-- (a mirror turns every triangle inside out: wind them the other way)
+		local fv, fn, fu = from:GetFaceVertices(f), from:GetFaceNormals(f), from:GetFaceUVs(f)
+		local nf = to:AddTriangle(vmap[fv[1]], vmap[fv[3]], vmap[fv[2]])
+		if #fn == 3 then
+			to:SetFaceNormals(nf, { nmap[fn[1]], nmap[fn[3]], nmap[fn[2]] })
+		end
+		if #fu == 3 then
+			to:SetFaceUVs(nf, { umap[fu[1]], umap[fu[3]], umap[fu[2]] })
+		end
+	end
+	from:Destroy()
+	local part = AssetService:CreateMeshPartAsync(Content.fromObject(to))
+	part.Name = "Left" .. src.Name
+	part.Color = src.Color
+	part.Material = src.Material
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Massless = true
+	local sa = src:FindFirstChildOfClass("SurfaceAppearance")
+	if sa then
+		sa:Clone().Parent = part
+	end
+	return part, CFrame.new((lo + hi) / 2)
+end
+
+local function buildLeftHand()
+	if leftHand ~= nil or leftBuilding then
+		return
+	end
+	local tpl = template()
+	if not tpl then
+		return
+	end
+	leftBuilding = true
+	task.spawn(function()
+		local ok, err = pcall(function()
+			local list = {}
+			for _, name in ipairs({ "ViewHand", "HandGlow" }) do
+				local src = tpl:FindFirstChild(name)
+				if src and src:IsA("MeshPart") then
+					local part, rel = mirroredPart(src, tpl.GripRef.CFrame)
+					if name == "HandGlow" then
+						part.Material = Enum.Material.Neon
+						part.Color = AxeConfig.GLOW_COLOR
+					end
+					table.insert(list, { part = part, rel = rel, glow = name == "HandGlow" })
+				end
+			end
+			leftHand = list
+		end)
+		if not ok then
+			leftHand = false
+			warn("[SpinetinglerAxe] couldn't build the left glove (the guard will be one-handed): " .. tostring(err))
+		end
+		leftBuilding = false
+	end)
+end
+
 local function destroyView()
 	if view then
+		if leftHand then
+			for _, e in ipairs(leftHand) do
+				e.part.Parent = nil -- (kept for the next viewmodel: it can't be rebuilt cheaply)
+			end
+		end
 		view.model:Destroy()
 		view = nil
 	end
@@ -142,6 +267,7 @@ local function buildView()
 	end
 	model.Parent = workspace.CurrentCamera
 	view = { model = model, parts = parts, glows = glows }
+	buildLeftHand()
 end
 
 local function setToolHidden(hidden)
@@ -170,6 +296,48 @@ local function canSwing()
 	local char = myRoot()
 	local cam = workspace.CurrentCamera
 	return char ~= nil and tool ~= nil and tool.Parent == char and UIState.gameplay() and cam.CameraType == Enum.CameraType.Custom
+		and blockK <= 0 and not blockUp
+end
+
+-- may the guard be up right now (on this screen)?
+local function canBlock()
+	local char = myRoot()
+	local cam = workspace.CurrentCamera
+	return char ~= nil and tool ~= nil and tool.Parent == char and UIState.gameplay() and cam.CameraType == Enum.CameraType.Custom
+		and os.clock() >= blockCooldownUntil and player:GetAttribute("Sliding") ~= true
+		and os.clock() - swingStart >= AxeConfig.IMPACT_AT -- (a swing already landing finishes first)
+end
+
+local function setBlock(up)
+	if up == blockUp then
+		return
+	end
+	blockUp = up
+	player:SetAttribute("AxeBlocking", up or nil) -- (SpinetinglerSprint: no sprint or slide, slower walk)
+	if blockRemote then
+		blockRemote:FireServer(up)
+	end
+	if up then
+		local _, _, hrp = myRoot()
+		sfx("axeBlock", hrp and hrp.Position)
+	end
+end
+
+local function onBlockInput(_, state)
+	if state == Enum.UserInputState.Begin then
+		blockWant = true
+	elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+		blockWant = false
+	end
+	return Enum.ContextActionResult.Pass -- (right drag still turns the camera in third person)
+end
+
+-- a blow landed on your guard (the server said so: your character's BlockedAt)
+local function onBlocked()
+	blockImpactAt = os.clock()
+	blockCooldownUntil = blockImpactAt + AxeConfig.BLOCK_COOLDOWN
+	blockWant = false -- (raise it again with a fresh press)
+	glowFlash = 1
 end
 
 -- a spray of sparks (metal on stone) and a flash, only on this screen
@@ -287,6 +455,10 @@ local hooked = setmetatable({}, { __mode = "k" }) -- tools whose Activated is al
 local function onEquipped(t)
 	tool = t
 	equippedAt = os.clock()
+	blockWant, blockK = false, 0
+	ContextActionService:BindAction(BLOCK_ACTION, onBlockInput, true, Enum.UserInputType.MouseButton2, Enum.KeyCode.ButtonL2)
+	ContextActionService:SetTitle(BLOCK_ACTION, "BLOCK")
+	ContextActionService:SetPosition(BLOCK_ACTION, UDim2.new(1, -170, 1, -150))
 	nextSwing = os.clock() + AxeConfig.EQUIP_TIME * 0.7
 	buildView()
 	local _, _, hrp = myRoot()
@@ -312,6 +484,9 @@ local function onUnequipped(t)
 	if tool == t then
 		setToolHidden(false)
 		tool = nil
+		ContextActionService:UnbindAction(BLOCK_ACTION)
+		blockWant, blockK = false, 0
+		setBlock(false)
 		destroyView()
 	end
 end
@@ -334,6 +509,9 @@ local function watchCharacter(char)
 end
 player.CharacterAdded:Connect(function(char)
 	tool = nil
+	ContextActionService:UnbindAction(BLOCK_ACTION)
+	blockWant, blockK, blockCooldownUntil = false, 0, 0
+	setBlock(false)
 	destroyView()
 	watchCharacter(char)
 end)
@@ -478,12 +656,58 @@ local function bodyPose(t)
 	return mix(a, b, e, "shoulder"), mix(a, b, e, "elbow"), mix(a, b, e, "waist")
 end
 
-local function poseBodies()
+local blockAmt = setmetatable({}, { __mode = "k" }) -- char -> 0..1 how far that body's guard is up
+local seenBlocking = setmetatable({}, { __mode = "k" }) -- char -> last Blocking value seen (for the raise sound)
+local seenBlockedAt = setmetatable({}, { __mode = "k" }) -- char -> last BlockedAt seen (for the impact)
+
+local function joint(char, partName, jointName)
+	local part = char:FindFirstChild(partName)
+	return part and part:FindFirstChild(jointName)
+end
+
+local function poseBodies(dt)
 	local serverNow = workspace:GetServerTimeNow()
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local char = plr.Character
 		local axe = char and char:FindFirstChild("Axe")
 		if axe and axe:IsA("Tool") then
+			local hrp = char:FindFirstChild("HumanoidRootPart")
+
+			-- the guard: a blow just landed on it? (once per new BlockedAt; the first value seen is old news)
+			local blockedAt = char:GetAttribute("BlockedAt")
+			if seenBlockedAt[char] == nil then
+				seenBlockedAt[char] = blockedAt or false
+			elseif typeof(blockedAt) == "number" and blockedAt ~= seenBlockedAt[char] then
+				seenBlockedAt[char] = blockedAt
+				if serverNow - blockedAt < 1 then
+					sfx("blockHit", hrp and hrp.Position)
+					if plr == player then
+						onBlocked()
+					end
+				end
+			end
+			local blocking = char:GetAttribute("Blocking") == true
+			if plr ~= player and blocking and seenBlocking[char] == false then
+				sfx("axeBlock", hrp and hrp.Position) -- (your own guard is heard the moment you raise it)
+			end
+			seenBlocking[char] = blocking
+
+			local amt
+			if plr == player then
+				amt = smooth(blockK)
+			else
+				amt = damp(blockAmt[char] or 0, blocking and 1 or 0, blocking and 14 or 9, dt)
+				blockAmt[char] = amt
+			end
+			local shove = 0
+			if typeof(blockedAt) == "number" then
+				local k = (serverNow - blockedAt) / AxeConfig.BLOCK_IMPACT_TIME
+				if k >= 0 and k < 1 then
+					shove = math.sin(math.min(k / 0.15, 1) * math.pi * 0.5) * (1 - k) ^ 2
+				end
+			end
+
+			-- the swing on top of the tool-holding pose
 			local t
 			if plr == player then
 				t = os.clock() - swingStart
@@ -491,29 +715,86 @@ local function poseBodies()
 				local at = axe:GetAttribute("SwingAt")
 				t = typeof(at) == "number" and (serverNow - at) or math.huge
 			end
+			local sh, el, wa
 			if t >= 0 and t < AxeConfig.TOTAL then
-				local sh, el, wa = bodyPose(t)
-				if sh then
-					local upper = char:FindFirstChild("RightUpperArm")
-					local lower = char:FindFirstChild("RightLowerArm")
-					local torso = char:FindFirstChild("UpperTorso")
-					local shoulder = upper and upper:FindFirstChild("RightShoulder")
-					local elbow = lower and lower:FindFirstChild("RightElbow")
-					local waist = torso and torso:FindFirstChild("Waist")
-					if shoulder then
-						offsetJoint(shoulder, angles(sh))
+				sh, el, wa = bodyPose(t)
+			end
+
+			if sh or amt > 0.001 or shove > 0.001 then
+				-- one offset per joint per frame (offsetJoint replaces its own last write)
+				local B = AxeConfig.BLOCK_BODY
+				local sv = AxeConfig.BLOCK_BODY_SHOVE * shove
+				local rs = angles((sh or Vector3.zero) + B.rightShoulder * amt + sv)
+				local re = angles((el or Vector3.zero) + B.rightElbow * amt)
+				local wa2 = angles((wa or Vector3.zero) + B.waist * amt)
+				local j = joint(char, "RightUpperArm", "RightShoulder")
+				if j then
+					offsetJoint(j, rs)
+				end
+				j = joint(char, "RightLowerArm", "RightElbow")
+				if j then
+					offsetJoint(j, re)
+				end
+				j = joint(char, "UpperTorso", "Waist")
+				if j then
+					offsetJoint(j, wa2)
+				end
+				if amt > 0.001 or shove > 0.001 then
+					j = joint(char, "RightHand", "RightWrist")
+					if j then
+						offsetJoint(j, angles(B.rightWrist * amt))
 					end
-					if elbow then
-						offsetJoint(elbow, angles(el))
+					j = joint(char, "LeftUpperArm", "LeftShoulder")
+					if j then
+						offsetJoint(j, angles(B.leftShoulder * amt + sv))
 					end
-					if waist then
-						offsetJoint(waist, angles(wa))
+					j = joint(char, "LeftLowerArm", "LeftElbow")
+					if j then
+						offsetJoint(j, angles(B.leftElbow * amt))
 					end
 				end
 			end
 		end
 	end
 end
+
+--// THE SLIDE: into the brace, chattering over the ground, flicking back out ------
+local slideP, slideR = Vector3.zero, Vector3.zero -- last frame's slide offset
+local slideFromP, slideFromR = Vector3.zero, Vector3.zero -- where the current change (in/out) started from
+
+local function slidePose(now, sliding, speedFrac)
+	local SK = AxeConfig.SLIDE_KEYS
+	if sliding then
+		local k = math.clamp((now - slideT0) / AxeConfig.SLIDE_IN, 0, 1)
+		local e = easeOutBack(k)
+		local p = slideFromP:Lerp(SK.brace.p, e)
+		local r = slideFromR:Lerp(SK.brace.r, e)
+		-- the blade chattering over the ground (fades in with the drop, scales with your speed)
+		local amp = AxeConfig.SLIDE_SHUDDER * speedFrac * k
+		local n1, n2 = math.noise(now * 31, 7.3), math.noise(now * 27, 1.9)
+		return p + Vector3.new(n1, n2, 0) * amp, r + Vector3.new(n2 * 2.5, 0, n1 * 3) * amp
+	end
+	local k = (now - slideT1) / AxeConfig.SLIDE_OUT
+	if k >= 0 and k < 1 then
+		-- back up to the ready pose through a flick (the top of the arc is SLIDE_KEYS.flick)
+		local e = easeOutCubic(k)
+		local arc = math.sin(k * math.pi) * (1 - k * 0.4)
+		return slideFromP:Lerp(Vector3.zero, e) + SK.flick.p * arc, slideFromR:Lerp(Vector3.zero, e) + SK.flick.r * arc
+	end
+	return Vector3.zero, Vector3.zero
+end
+
+-- a blow on your guard: 0..1 how hard it is shoving the axe back right now
+local function blockShove(now)
+	local k = (now - blockImpactAt) / AxeConfig.BLOCK_IMPACT_TIME
+	if k < 0 or k >= 1 then
+		return 0, k
+	end
+	return math.sin(math.min(k / 0.12, 1) * math.pi * 0.5) * (1 - k) ^ 2, k
+end
+
+local BLOCK_MIN_CHANGE = 0.13 -- seconds between raise/lower messages (keeps under the server's limit)
+local blockChangedAt = -math.huge
 
 --// EVERY FRAME (after the camera and the sprint script) ---------------
 RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value + 3, function(dt)
@@ -530,14 +811,30 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 	end
 	glowFlash = math.max(0, glowFlash - dt * 3.5)
 
-	poseBodies()
+	-- the guard: up while the input is held and allowed; a blocked blow holds it up a moment, then drops it
+	local wantUp = blockWant and canBlock()
+	if wantUp ~= blockUp and now - blockChangedAt >= BLOCK_MIN_CHANGE then
+		blockChangedAt = now
+		setBlock(wantUp)
+	end
+	local shove = blockShove(now)
+	local guardHeld = blockUp or (now - blockImpactAt < AxeConfig.BLOCK_IMPACT_HOLD)
+	if guardHeld then
+		blockK = math.min(1, blockK + dt / AxeConfig.BLOCK_RAISE)
+	else
+		blockK = math.max(0, blockK - dt / AxeConfig.BLOCK_LOWER)
+	end
+
+	poseBodies(dt)
 
 	local active = tool ~= nil and char ~= nil and tool.Parent == char and UIState.gameplay() and cam.CameraType == Enum.CameraType.Custom
 	local head = char and char:FindFirstChild("Head")
 	local firstPerson = active and head ~= nil and (cam.CFrame.Position - head.Position).Magnitude < 1.6
 
-	-- camera swing (only for your own swings, only in play)
+	-- camera swing (only for your own swings, only in play), and the jolt of a blow on your guard
 	local sp, sr, camDeg, fovPunch = swingPose(t)
+	camDeg += AxeConfig.CAM_BLOCK_IMPACT * shove
+	fovPunch += 2 * shove
 	if active then
 		camLast = CFrame.Angles(math.rad(camDeg.X), math.rad(camDeg.Y), math.rad(camDeg.Z))
 		cam.CFrame = cam.CFrame * camLast
@@ -581,7 +878,7 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 	swayR = damp(swayR, swayX * 0.6, 8, dt)
 	lastLook = look
 
-	-- bob with your steps; sprint and slide stances
+	-- bob with your steps; the sprint carry and the slide
 	local vel = hrp.AssemblyLinearVelocity
 	local speed = Vector3.new(vel.X, 0, vel.Z).Magnitude
 	local grounded = hum.FloorMaterial ~= Enum.Material.Air
@@ -590,7 +887,16 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 	bobPhase = (bobPhase + dt * (4 + speed * 0.32)) % (math.pi * 2)
 	local bob = Vector3.new(math.cos(bobPhase) * 0.045, -math.abs(math.sin(bobPhase)) * 0.06, 0) * bobAmt * AxeConfig.VIEW_BOB
 	sprintBlend = damp(sprintBlend, (grounded and not sliding and speed > 26 and t > AxeConfig.TOTAL) and 1 or 0, 7, dt)
-	slideBlend = damp(slideBlend, sliding and 1 or 0, 12, dt)
+	if sliding ~= wasSliding then
+		wasSliding = sliding
+		slideFromP, slideFromR = slideP, slideR -- (a slide chained mid-flick starts from wherever the axe is)
+		if sliding then
+			slideT0 = now
+		else
+			slideT1 = now
+		end
+	end
+	slideP, slideR = slidePose(now, sliding, math.clamp(speed / AxeConfig.SLIDE_FULL_SPEED, 0, 1))
 
 	-- raising it in on equip
 	local ek = math.clamp((now - equippedAt) / AxeConfig.EQUIP_TIME, 0, 1)
@@ -598,19 +904,52 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 	local equipCF = CFrame.new(0.35 * raise, -1.4 * raise, 0.5 * raise) * CFrame.Angles(0.9 * raise, 0, 0.5 * raise)
 
 	local breathe = math.sin(now * 1.6) * 0.012
-	local stance = CFrame.new():Lerp(AxeConfig.VIEW_SPRINT, sprintBlend) * CFrame.new():Lerp(AxeConfig.VIEW_SLIDE, slideBlend)
+	local stance = CFrame.new():Lerp(AxeConfig.VIEW_SPRINT, sprintBlend)
 	local root = cam.CFrame
-		* CFrame.new(sp + bob + Vector3.new(swayX * 0.6, swayY * 0.5 + breathe, 0))
+		* CFrame.new(sp + slideP + bob + Vector3.new(swayX * 0.6, swayY * 0.5 + breathe, 0))
 		* equipCF
 		* AxeConfig.VIEW_OFFSET
 		* stance
 		* CFrame.Angles(swayY * 0.4, swayX * 0.5, swayR * 0.5)
-		* angles(sr)
-	for _, e in ipairs(view.parts) do
-		e.part.CFrame = root * e.rel
+		* angles(sr + slideR)
+
+	-- the guard: the axe spins BLOCK_FLIP round its handle on its way up into BLOCK_POSE
+	-- (the spin is its own layer, so the lerp underneath never takes the short way round)
+	local e = smooth(blockK)
+	if e > 0 then
+		local I = AxeConfig.BLOCK_IMPACT
+		local tremble = shove * 0.02
+		local guard = cam.CFrame
+			* CFrame.new(bob * 0.5 + I.p * shove + Vector3.new(swayX * 0.5 + rng:NextNumber(-tremble, tremble), swayY * 0.4 + breathe + rng:NextNumber(-tremble, tremble), 0))
+			* AxeConfig.BLOCK_POSE
+			* CFrame.Angles(swayX * 0.3, swayR * 0.3, swayY * 0.3)
+			* angles(I.r * shove)
+		root = root:Lerp(guard * CFrame.Angles(0, -AxeConfig.BLOCK_FLIP, 0), e) * CFrame.Angles(0, AxeConfig.BLOCK_FLIP * e, 0)
+	end
+	for _, p in ipairs(view.parts) do
+		p.part.CFrame = root * p.rel
 	end
 	for _, g in ipairs(view.glows) do
 		g.Transparency = glowT
+	end
+
+	-- the left hand reaches in from below once the axe is most of the way up
+	if leftHand then
+		local hk = math.clamp((e - 0.45) / 0.55, 0, 1)
+		local show = hk > 0
+		local reach = cam.CFrame * CFrame.new(Vector3.new(-0.7, -1.3, 0.45) * (1 - easeOutCubic(hk))) * cam.CFrame:Inverse()
+		local grip = root * CFrame.new(0, AxeConfig.BLOCK_LEFT_GRIP, 0) * CFrame.Angles(0, AxeConfig.BLOCK_LEFT_TURN, 0)
+		for _, l in ipairs(leftHand) do
+			if show then
+				l.part.CFrame = reach * grip * l.rel
+				l.part.Parent = view.model
+				if l.glow then
+					l.part.Transparency = glowT
+				end
+			elseif l.part.Parent then
+				l.part.Parent = nil
+			end
+		end
 	end
 end)
 
@@ -626,4 +965,15 @@ do
 	hitKind = nil
 	local pEnd = swingPose(AxeConfig.TOTAL - eps)
 	assert(pEnd.Magnitude < 0.08, "axe swing does not return to the ready pose")
+end
+
+-- self-check: the slide flick lands exactly on the ready pose, and a blow's shove starts and ends at rest
+do
+	slideFromP, slideFromR, slideT1 = Vector3.one, Vector3.one, 0
+	local p, r = slidePose(AxeConfig.SLIDE_OUT - 1e-4, false, 0)
+	assert(p.Magnitude < 0.01 and r.Magnitude < 0.01, "the slide flick does not end on the ready pose")
+	slideFromP, slideFromR, slideT1 = Vector3.zero, Vector3.zero, -math.huge
+	blockImpactAt = 0
+	assert(blockShove(0) < 1e-6 and blockShove(AxeConfig.BLOCK_IMPACT_TIME - 1e-4) < 1e-4, "a blow on the guard pops")
+	blockImpactAt = -math.huge
 end

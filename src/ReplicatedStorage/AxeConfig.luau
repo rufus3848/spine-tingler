@@ -5,7 +5,10 @@
 	- SpinetinglerAxe (every player's screen): the first-person viewmodel, the swing animation on
 	  every character holding an axe, the camera, and instant sounds for your own swings;
 	- TombGenerator (server): builds the Tool, receives swings (the AxeSwing remote), decides what
-	  each swing hit and applies it (planks here, ore through OreSystem's ServerStorage.OreAxe).
+	  each swing hit and applies it (planks here, ore through OreSystem's ServerStorage.OreAxe);
+	- AxeBlock (server, ServerScriptService): the guard (BLOCK_*), asked by SpinetinglerRevive whenever
+	  a player's health drops;
+	- SpinetinglerSprint: no sprinting or sliding while blocking (BLOCK_WALK_SPEED).
 
 	The server never trusts the client's timing or target: it rate-limits swings, finds the target
 	itself with findTarget below (the client's hint is only accepted if it is in reach), and only
@@ -43,7 +46,6 @@ AxeConfig.VIEW_LIGHT = 0.7 -- the faint cyan the cuff LED throws on your glove i
 -- (the shaft leans forward so the head sits up and to the right, the flat of the blade turned to you)
 AxeConfig.VIEW_OFFSET = CFrame.new(1.0, -0.95, -1.6) * CFrame.Angles(math.rad(-34), math.rad(22), math.rad(-14))
 AxeConfig.VIEW_SPRINT = CFrame.new(0.15, -0.25, 0.25) * CFrame.Angles(math.rad(-18), math.rad(18), math.rad(16)) -- added while sprinting
-AxeConfig.VIEW_SLIDE = CFrame.new(0.3, -0.1, 0) * CFrame.Angles(0, 0, math.rad(-28)) -- added while sliding
 AxeConfig.VIEW_SWAY = 0.9 -- how much the axe lags behind when you turn
 AxeConfig.VIEW_BOB = 1 -- how much it bounces with your steps
 AxeConfig.EQUIP_TIME = 0.38 -- raising it into view when you equip it
@@ -70,7 +72,67 @@ AxeConfig.BODY_KEYS = {
 	windup = { shoulder = Vector3.new(1.9, 0, 0.35), elbow = Vector3.new(1.1, 0, 0), waist = Vector3.new(-0.12, 0.45, 0) },
 	strike = { shoulder = Vector3.new(-0.95, 0, -0.1), elbow = Vector3.new(0.05, 0, 0), waist = Vector3.new(0.22, -0.3, 0) },
 }
+
+-- Sliding with the axe (first person). When a slide starts the axe whips down out of the sprint
+-- carry into a low brace out in front of you (the blade in view, angled into the ground like a
+-- rudder), chatters over the ground while you skid, and flicks back up when the slide ends.
+-- Offsets from the ready pose, like VIEW_KEYS (studs right/up/back, radians pitch/yaw/roll).
+AxeConfig.SLIDE_KEYS = {
+	brace = { p = Vector3.new(-0.3, 0.05, -0.15), r = Vector3.new(-0.5, 0.45, -0.75) },
+	flick = { p = Vector3.new(0.05, 0.3, 0.1), r = Vector3.new(0.45, 0.05, 0.25) }, -- the top of the flick back up
+}
+AxeConfig.SLIDE_IN = 0.17 -- seconds to drop into the brace (it overshoots a little and settles)
+AxeConfig.SLIDE_OUT = 0.32 -- seconds to swing back up when the slide ends
+AxeConfig.SLIDE_SHUDDER = 0.03 -- studs the axe chatters over the ground at full slide speed
+AxeConfig.SLIDE_FULL_SPEED = 54 -- the speed that counts as "full" for the chatter (SpinetinglerSprint SLIDE_SPEED)
+
+-- Blocking: hold right click (L2 on a controller, the BLOCK button on a touch screen). You flip the
+-- axe round and brace its handle across your body with both hands. A raised guard stops ONE blow
+-- completely; the blow knocks the guard down and you can't raise it again for BLOCK_COOLDOWN.
+-- The server decides (AxeBlock): the guard must have been up for BLOCK_RAISE before the blow lands.
+AxeConfig.BLOCK_RAISE = 0.17 -- seconds to flip the axe up into the guard
+AxeConfig.BLOCK_LOWER = 0.24 -- seconds to drop it back to the ready pose
+AxeConfig.BLOCK_COOLDOWN = 3 -- seconds after a blocked blow before you can raise the guard again
+AxeConfig.BLOCK_GRACE = 0.6 -- seconds after a block when the rest of the same attack can't hurt you
+AxeConfig.BLOCK_MIN_HIT = 10 -- a drop smaller than this soon after another (bleeding, fire...) can't be blocked
+AxeConfig.BLOCK_DOT_GAP = 1.0 -- ...where "soon" is this many seconds
+AxeConfig.BLOCK_IGNORES = { Demon = true, Dig = true, Host = true } -- kill sequences an axe can't stop
+AxeConfig.BLOCK_WALK_SPEED = 8 -- you shuffle while blocking (no sprinting or sliding)
+
+-- The guard in first person. Where your right hand holds the axe (studs from the camera: right, up,
+-- back; negative back = in front of you), which way the handle runs from that hand, and which way
+-- the blade's edge faces. Your left hand closes round the handle BLOCK_LEFT_GRIP studs further up.
+AxeConfig.BLOCK_HAND = Vector3.new(0.75, -0.8, -1.55)
+AxeConfig.BLOCK_SHAFT = Vector3.new(-1, 0.32, -0.12)
+AxeConfig.BLOCK_EDGE = Vector3.new(0.1, 1, 0.45)
+AxeConfig.BLOCK_LEFT_GRIP = 1.65
+AxeConfig.BLOCK_LEFT_TURN = 0 -- radians the left hand is turned round the handle
+AxeConfig.BLOCK_FLIP = math.pi -- how far the axe spins round its handle on the way up (radians)
+-- A blocked blow: the guard is driven back at you and shudders (studs/radians at the peak), the view
+-- jolts (degrees), then the guard drops after BLOCK_IMPACT_HOLD
+AxeConfig.BLOCK_IMPACT = { p = Vector3.new(0.05, -0.2, 0.45), r = Vector3.new(0.3, 0.05, 0.18) }
+AxeConfig.BLOCK_IMPACT_TIME = 0.5
+AxeConfig.BLOCK_IMPACT_HOLD = 0.22
+AxeConfig.CAM_BLOCK_IMPACT = Vector3.new(2.6, 0.8, -2.2)
+-- What everyone else sees: extra joint rotation while blocking (radians), and the shove of a blocked blow
+AxeConfig.BLOCK_BODY = {
+	rightShoulder = Vector3.new(1.05, 0.35, -0.55),
+	rightElbow = Vector3.new(0.85, 0, 0),
+	rightWrist = Vector3.new(0, 0, 1.35),
+	leftShoulder = Vector3.new(1.3, -0.3, 0.6),
+	leftElbow = Vector3.new(1.0, 0, 0),
+	waist = Vector3.new(0.05, 0.25, 0),
+}
+AxeConfig.BLOCK_BODY_SHOVE = Vector3.new(-0.35, 0, 0) -- added to both shoulders when a blow is blocked
 --// END CONFIG --------------------------------------------------
+
+-- the guard's pose in camera space (where GripRef sits), from BLOCK_HAND / BLOCK_SHAFT / BLOCK_EDGE
+do
+	local y = AxeConfig.BLOCK_SHAFT.Unit
+	local back = -AxeConfig.BLOCK_EDGE -- (GripRef's -Z is the edge)
+	local z = (back - y * back:Dot(y)).Unit
+	AxeConfig.BLOCK_POSE = CFrame.fromMatrix(AxeConfig.BLOCK_HAND, y:Cross(z), y, z)
+end
 
 AxeConfig.IMPACT_AT = AxeConfig.WINDUP + AxeConfig.STRIKE
 AxeConfig.TOTAL = AxeConfig.IMPACT_AT + AxeConfig.RECOVER
@@ -145,6 +207,10 @@ do
 	local s3 = AxeConfig.stage(AxeConfig.IMPACT_AT + 0.01)
 	local s4 = AxeConfig.stage(AxeConfig.TOTAL + 0.01)
 	assert(s1 == "windup" and s2 == "strike" and s3 == "recover" and s4 == nil, "swing stages")
+	assert(AxeConfig.BLOCK_IMPACT_HOLD < AxeConfig.BLOCK_IMPACT_TIME, "the guard must drop before the impact is over")
+	assert(AxeConfig.BLOCK_GRACE < AxeConfig.BLOCK_COOLDOWN, "a second guard must not start inside the first one's grace")
+	local bp = AxeConfig.BLOCK_POSE
+	assert(math.abs(bp.UpVector:Dot(AxeConfig.BLOCK_SHAFT.Unit) - 1) < 1e-4, "guard pose: the handle runs along GripRef Y")
 end
 
 return AxeConfig

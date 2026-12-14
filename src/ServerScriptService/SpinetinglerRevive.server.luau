@@ -17,8 +17,10 @@
 	"MEDKIT REQUIRED" and does nothing; a revive that completes uses exactly one of the REVIVER's
 	medkits (nothing is used if the hold is let go early). Two people finishing the same revive at
 	once can't both pay: the first one to finish revives, the second finds nobody down.
-	THE BRAWLER (ClassService.guard): every drop in health is shown to it first; it may take one
-	downing blow per run, in which case the player doesn't go down.
+	THE AXE GUARD (ServerScriptService > AxeBlock): every drop in health is shown to it first; a raised
+	guard puts one blow's health straight back.
+	THE BRAWLER (ClassService.guard): then the Brawler's guard; it may take one downing blow per run,
+	in which case the player doesn't go down.
 
 	If nobody is left standing to revive anyone (the last player standing is killed), nobody
 	goes down: they die, everyone who is down dies with them, and SpinetinglerSession takes
@@ -39,6 +41,7 @@ local CollectionService = game:GetService("CollectionService")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local ClassService = require(ServerScriptService:WaitForChild("ClassService"))
+local AxeBlock = require(ServerScriptService:WaitForChild("AxeBlock"))
 
 --// CONFIG ------------------------------------------------------
 local BLEED_OUT = 60 -- seconds you have, once down
@@ -224,8 +227,9 @@ local function onCharacter(plr, char)
 		if plr.Character ~= char then
 			return
 		end
-		-- (the Brawler's guard sees every hit first: it may take this one)
-		if health < before and not downed[plr] and ClassService.guard(plr, char, hum, before, health) then
+		-- (a raised axe guard, then the Brawler's guard, see every hit first: either may take this one)
+		if health < before and not downed[plr]
+			and (AxeBlock.absorb(plr, char, hum, before, health) or ClassService.guard(plr, char, hum, before, health)) then
 			lastHealth = hum.Health
 			return
 		end

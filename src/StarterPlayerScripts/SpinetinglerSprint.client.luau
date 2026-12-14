@@ -96,6 +96,7 @@ local SYRINGE_FOV = 6 -- extra field of view during the boost
 
 -- Stamina: the numbers live in ReplicatedStorage.StaminaConfig (change them there)
 local StaminaConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("StaminaConfig"))
+local AxeConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("AxeConfig")) -- (blocking slows you: BLOCK_WALK_SPEED)
 local STAMINA_ENABLED = StaminaConfig.ENABLED
 local MAX_STAMINA = StaminaConfig.MAX_STAMINA
 local DRAIN = StaminaConfig.SPRINT_DRAIN -- per second while sprinting
@@ -508,9 +509,10 @@ local function step(dt)
 
 	-- Sprint + stamina
 	local crouchDown = crouchHeld()
-	local crouchPressed = crouchDown and not crouchWasDown
+	local blocking = player:GetAttribute("AxeBlocking") == true -- (the axe guard is up: SpinetinglerAxe)
+	local crouchPressed = crouchDown and not crouchWasDown and not blocking
 	crouchWasDown = crouchDown
-	local wantSprint = sprintHeld() and forwardish and not crouchDown and slideT <= 0 and (not STAMINA_ENABLED or (not exhausted and stamina > 0))
+	local wantSprint = sprintHeld() and forwardish and not crouchDown and not blocking and slideT <= 0 and (not STAMINA_ENABLED or (not exhausted and stamina > 0))
 	if wantSprint and not wasSprinting then
 		kickVel -= 20 * SPRINT_KICK
 	end
@@ -554,7 +556,7 @@ local function step(dt)
 	-- Slide: press crouch while running fast
 	-- Landing from a slide jump / hop with crouch held goes straight into another slide at the kept speed
 	local grounded = hum.FloorMaterial ~= Enum.Material.Air -- (not the forgiving onGround: this must be exact)
-	local chain = carrySpeed > 0 and grounded and crouchDown
+	local chain = carrySpeed > 0 and grounded and crouchDown and not blocking
 	if (crouchPressed or chain) and slideT <= 0 and onGround and flat > SPRINT_SPEED * 0.6
 		and (chain or os.clock() - lastSlide > SLIDE_COOLDOWN) and (not STAMINA_ENABLED or chain or stamina >= SLIDE_STAMINA) then
 		slideT = SLIDE_TIME
@@ -669,6 +671,9 @@ local function step(dt)
 		local target = base + (SPRINT_SPEED - base) * eased + SYRINGE_SPEED_BONUS * boostAlpha
 		if crouchDown then
 			target = CROUCH_SPEED
+		end
+		if blocking then
+			target = math.min(target, AxeConfig.BLOCK_WALK_SPEED)
 		end
 		-- extra speed left over from hopping bleeds away smoothly; anything else follows quickly
 		hum.WalkSpeed = damp(hum.WalkSpeed, target, hum.WalkSpeed > target + 1 and HOP_BLEED or 20, dt)
