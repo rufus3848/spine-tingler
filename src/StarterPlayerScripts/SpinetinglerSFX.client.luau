@@ -48,30 +48,30 @@ local SFX = {
 	chop = { -- axe biting into the planks
 		layers = {
 			{ id = "rbxassetid://124719136373441", volume = 0.7, speed = { 0.92, 1.08 } }, -- your chop_hit (now under the real recordings)
-			{ ids = { 9120950231, 9120950762, 9120948013 }, volume = 1.8, speed = { 0.8, 0.95 }, length = 0.5 }, -- heavy wooden thud (3 takes)
+			{ ids = { 9120950231, 9120950762, 9120948013 }, volume = 1.3, speed = { 0.8, 0.95 }, length = 0.5 }, -- heavy wooden thud (3 takes)
 			{ ids = { 9120965080, 9120965769, 9120965777 }, volume = 1.7, speed = { 1.0, 1.2 }, length = 0.4 }, -- the grain cracking (3 takes)
-			{ id = "rbxassetid://9120808956", volume = 2.4, speed = { 0.95, 1.08 }, length = 0.6 }, -- a real axe biting wood (the lead)
+			{ id = "rbxassetid://9120808956", volume = 1.7, speed = { 0.95, 1.08 }, length = 0.6 }, -- a real axe biting wood (the lead)
 			{ id = "rbxassetid://9126242455", volume = 0.6, speed = { 1.0, 1.15 }, length = 0.4, delay = 0.03 }, -- splinters tearing off
 		},
 		fallback = { { 0.45, 0.6, 3.5, 0 }, { 1.5, 1.9, 1.8, 0.015 } },
 	},
 	snap = { -- one plank splitting off
 		layers = {
-			{ id = "rbxassetid://9120801590", volume = 0.9, speed = { 0.95, 1.12 }, length = 0.9 }, -- wood break, snap, splinter
-			{ id = "rbxassetid://130624669842911", volume = 0.45, speed = { 0.9, 1.15 } }, -- your plank_snap
+			{ id = "rbxassetid://9120801590", volume = 0.5, speed = { 0.95, 1.12 }, length = 0.9 }, -- wood break, snap, splinter
+			{ id = "rbxassetid://130624669842911", volume = 0.25, speed = { 0.9, 1.15 } }, -- your plank_snap
 		},
 		fallback = { { 1.7, 2.3, 1.1, 0 }, { 0.8, 1.1, 0.6, 0.025 } },
 	},
 	land = { -- a broken piece of plank clattering onto the floor
 		layers = {
-			{ id = "rbxassetid://9120946512", volume = 0.4, speed = { 1.1, 1.45 }, length = 0.35 },
+			{ id = "rbxassetid://9120946512", volume = 0.28, speed = { 1.1, 1.45 }, length = 0.35 },
 		},
 	},
 	crash = { -- the whole barricade giving way
 		layers = {
-			{ id = "rbxassetid://9120873989", volume = 1.6, speed = { 0.92, 1.05 } }, -- wooden gate crash, splintering
-			{ id = "rbxassetid://77872133244435", volume = 1.1, speed = { 0.95, 1.05 } }, -- your barricade_collapse
-			{ id = "rbxassetid://9120855655", volume = 1, speed = { 0.95, 1.1 }, delay = 0.3 }, -- boards falling, clattering
+			{ id = "rbxassetid://9120873989", volume = 0.85, speed = { 0.92, 1.05 } }, -- wooden gate crash, splintering
+			{ id = "rbxassetid://77872133244435", volume = 0.55, speed = { 0.95, 1.05 } }, -- your barricade_collapse
+			{ id = "rbxassetid://9120855655", volume = 0.55, speed = { 0.95, 1.1 }, delay = 0.3 }, -- boards falling, clattering
 		},
 		fallback = {
 			{ 0.3, 0.3, 4.5, 0 },
@@ -82,10 +82,10 @@ local SFX = {
 			{ 1.4, 2.4, 1.4, 0.45 },
 		},
 	},
-	swing = { -- the axe cutting the air: your axe_swing + a heavier, airy whoosh under it
+	swing = { -- the axe cutting the air: real recordings of a solid stick swung hard, pitched down for a heavy head
 		layers = {
-			{ id = "rbxassetid://72744394272044", volume = 0.8, speed = { 0.92, 1.08 } }, -- your axe_swing
-			{ id = "rbxassetid://9114374049", volume = 1.2, speed = { 1.05, 1.25 }, startAt = 0.22, length = 0.45 }, -- heavy airy whoosh (the lead: a big head cutting the air)
+			{ ids = { 9119740460, 9119742292, 9119739480, 9119739860, 9119740203, 9119738974 }, volume = 1.3, speed = { 0.72, 0.84 } }, -- the swoosh (6 takes)
+			{ ids = { 9119742292, 9119739480, 9119740203, 9119738974 }, volume = 0.55, speed = { 0.52, 0.6 }, delay = 0.015 }, -- the weight under it: the same air, an octave down
 		},
 	},
 	oreHit = { -- the blade biting rock: crack, a ringing metal note, grit, and the LEDs spitting a spark
