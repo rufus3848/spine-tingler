@@ -9,7 +9,7 @@ catacomb, chopping through plank barricades while a monster hunts them. Owner: R
 
 ## Places
 - Lobby / menu place: 133133689833350 (separate place, same universe). Holds the title screen
-  (PLAY / CLASS / PERKS / ENTITY INDEX / SETTINGS / CREDITS), the lobbies and the perks screen. Its
+  (PLAY / PERKS / ENTITY INDEX / SETTINGS / CREDITS; classes are picked inside a lobby), the lobbies and the perks screen. Its
   scripts live in the place file; `lobby/` in this repo holds reference copies of some of them
   (`StarterPlayerScripts.LobbyMenuClient`, `PerkMenuClient`, `ClassMenuClient`;
   `ServerScriptService.LobbyServer`, `ClassLobbyServer`). Rojo does NOT sync `lobby/`: mirror
@@ -318,14 +318,17 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Five classes, one player per class in a run: Medic, Scout, Brawler, Miner, Carpenter (`Survivor`, no
   ability, only when all five are taken). Every number is in `ReplicatedStorage.ClassConfig` (both places);
   each class's body is `ClassAvatar` (plain R15 description in the class colours + part-built gear welded
-  into a `ClassGear` folder: massless, no collide/query/touch); emblems are `ClassUI` (frames, no images).
-- Lobby: CLASS on the title screen opens `ClassMenuClient` (`ClassMenuGui`, `Open` attribute + `SetOpen`
-  BindableEvent, like the perks screen). `ClassLobbyServer` decides: remotes in `ReplicatedStorage.ClassRemotes`
+  into a `ClassGear` folder: massless, no collide/query/touch; every class also gets `ROBOT_ARM`, the robotic
+  right arm matching the Salvaged Axe's glove, with cyan `ArmLED`/`CuffLED`); emblems are `ClassUI`.
+- Lobby: classes are only picked INSIDE a lobby: the CLASS button in the lobby panel (next to START/LEAVE)
+  opens `ClassMenuClient` (`ClassMenuGui`, `Open` attribute + `SetOpen` BindableEvent); there is no CLASS
+  on the title screen. Out of a lobby `ChooseClass` is refused ("JOIN A LOBBY FIRST") and leaving a lobby
+  clears your class. The lobby panel lists each member's class. `ClassLobbyServer` decides: remotes in `ReplicatedStorage.ClassRemotes`
   (`ChooseClass` validated + rate-limited, `ClassState`, `GetClassState`), statues in `ClassPreviews`, the
   player's `Class` attribute and body (ApplyDescription). One class per lobby group (`ServerStorage.LobbyGroup`,
   made by LobbyServer; no lobby = a group of one); a clash after joining a lobby goes to the earlier pick.
-  START: LobbyServer invokes `ServerStorage.ClassLobby` "lock" (free classes for the rest, MemoryStore write)
-  before TeleportAsync and "unlock" if the teleport fails; lobby changes call "settle".
+  START: LobbyServer invokes `ServerStorage.ClassLobby` "ready" (refused until every member has a class; the
+  host is told who's missing), then "lock" (MemoryStore write) before TeleportAsync and "unlock" if the teleport fails; lobby changes call "settle".
 - Hand-off: MemoryStore hash map `SpinetinglerClasses_v1`, key = UserId, `{ class, at }`, TTL 15 min (teleport
   data can be faked). Game: `ServerScriptService.ClassService` (ModuleScript) reads it, keeps one per class
   (taken or unpicked = first free in ORDER), spawns the first body with `LoadCharacterWithHumanoidDescription`

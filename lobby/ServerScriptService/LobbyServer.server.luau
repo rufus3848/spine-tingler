@@ -78,7 +78,7 @@ lobbyGroup.OnInvoke = function(player)
 	local lobbyId = typeof(player) == "Instance" and playerToLobby[player.UserId]
 	local lobby = lobbyId and lobbies[lobbyId]
 	if not lobby then
-		return { player }
+		return { player }, false
 	end
 	local list = {}
 	for _, userId in ipairs(lobby.players) do
@@ -87,7 +87,7 @@ lobbyGroup.OnInvoke = function(player)
 			table.insert(list, p)
 		end
 	end
-	return list
+	return list, true
 end
 lobbyGroup.Parent = ServerStorage
 
@@ -259,9 +259,14 @@ startGameRemote.OnServerEvent:Connect(function(player)
 		return
 	end
 
-	-- classes lock now: everyone without one gets a free one, and the picks are handed to the game
+	-- everyone needs a class before the lobby can go (ClassLobbyServer tells the host who's missing);
+	-- then the classes lock and are handed to the game
 	local cl = classLobby()
 	if cl then
+		local okReady, isReady = pcall(cl.Invoke, cl, "ready", members, player)
+		if okReady and isReady == false then
+			return
+		end
 		pcall(cl.Invoke, cl, "lock", members)
 	end
 

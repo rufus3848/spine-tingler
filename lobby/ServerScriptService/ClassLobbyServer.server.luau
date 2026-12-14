@@ -8,22 +8,25 @@
 	sync lobby/: paste it into the lobby place by hand).
 
 	WHAT IT DOES
-	- Players pick a class on the title screen's CLASS menu (ClassMenuClient). The SERVER decides:
-	  one player per class inside a lobby group (a player in no lobby is a group of one).
+	- Players pick a class once they're IN A LOBBY: the CLASS button in the lobby panel opens the class
+	  menu (ClassMenuClient). The SERVER decides: one player per class inside a lobby. A player in no
+	  lobby can't pick, and leaving a lobby clears your class.
 	  Picks are checked and stored in one step with no yield in between, so two players clicking
 	  the same class at the same moment can't both get it: the second is told it's taken.
 	- Switching class frees the old one at once; so does leaving the server. Joining a lobby where
 	  your class is already held clears yours (whoever picked it first keeps it) and tells you.
 	- The player wears the class's body (ClassAvatar) as soon as they pick it, and everyone sees it.
 	  Their "Class" attribute is set by this script only.
-	- START (LobbyServer): ServerStorage.ClassLobby:Invoke("lock", members) gives anyone without a
-	  class the first free one, locks every pick (no changes while the teleport is under way), and
+	- START (LobbyServer): ServerStorage.ClassLobby:Invoke("ready", members, host) first: the game
+	  can't start until everyone in the lobby has a class (the host is told who is missing). Then
+	  ClassLobby:Invoke("lock", members) (still gives anyone without one the first free class, in case
+	  someone joined in between), locks every pick (no changes while the teleport is under way), and
 	  writes each player's class into the MemoryStore hash map MEMORY_MAP (key = UserId), where the
 	  game's ClassService reads it. If the teleport fails LobbyServer calls "unlock".
 
 	REMOTES (ReplicatedStorage > ClassRemotes, made here):
 	  ChooseClass  client -> server: (classId)     ask for a class (validated, rate-limited)
-	  ClassState   server -> client: (state)       { locked, notice, group = { { userId, name, class } } }
+	  ClassState   server -> client: (state)       { locked, inLobby, notice, group = { { userId, name, class } } }
 	  GetClassState RemoteFunction: the same state, on request (when the menu opens)
 ]]
 
@@ -72,24 +75,26 @@ local locked = {} -- [player] = true once START locked them in
 local lastPick = {} -- [player] = os.clock()
 local dressToken = {} -- [player] = number (only the newest dressing finishes)
 
--- who is in this player's lobby group (LobbyServer knows; a player in no lobby is alone)
+-- who is in this player's lobby group, and whether they're in a lobby at all (LobbyServer knows;
+-- a player in no lobby is a group of one)
 local function groupOf(plr)
 	local q = ServerStorage:FindFirstChild("LobbyGroup")
 	if q then
-		local ok, list = pcall(q.Invoke, q, plr)
+		local ok, list, inLobby = pcall(q.Invoke, q, plr)
 		if ok and type(list) == "table" and #list > 0 then
-			return list
+			return list, inLobby == true
 		end
 	end
-	return { plr }
+	return { plr }, false
 end
 
 local function stateFor(plr, notice)
 	local group = {}
-	for _, p in ipairs(groupOf(plr)) do
+	local members, inLobby = groupOf(plr)
+	for _, p in ipairs(members) do
 		table.insert(group, { userId = p.UserId, name = p.DisplayName, class = choice[p], you = p == plr })
 	end
-	return { locked = locked[plr] == true, notice = notice, mine = choice[plr], group = group }
+	return { locked = locked[plr] == true, inLobby = inLobby, notice = notice, mine = choice[plr], group = group }
 end
 
 local function sendState(plr, notice)
@@ -175,7 +180,11 @@ chooseRemote.OnServerEvent:Connect(function(plr, id)
 		return
 	end
 	-- (check and take in one step: nothing yields between here and setChoice)
-	local group = groupOf(plr)
+	local group, inLobby = groupOf(plr)
+	if not inLobby then
+		sendState(plr, "JOIN A LOBBY FIRST")
+		return
+	end
 	local other = holderIn(group, id, plr)
 	if other then
 		sendState(plr, ("TAKEN BY %s"):format(string.upper(other.DisplayName)))
@@ -196,9 +205,13 @@ local function settle()
 	local seen = {}
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if not seen[plr] then
-			local group = groupOf(plr)
+			local group, inLobby = groupOf(plr)
 			for _, p in ipairs(group) do
 				seen[p] = true
+			end
+			-- (out of a lobby: no class)
+			if not inLobby and choice[plr] and not locked[plr] then
+				setChoice(plr, nil)
 			end
 			for _, a in ipairs(group) do
 				for _, b in ipairs(group) do
@@ -278,10 +291,29 @@ local function lock(members)
 	return true
 end
 
+-- START asks first: does everyone in the lobby have a class? (false + who is missing; the host is told)
+local function ready(members, host)
+	local missing = {}
+	for _, p in ipairs(members) do
+		if typeof(p) == "Instance" and p:IsA("Player") and p.Parent == Players and not choice[p] then
+			table.insert(missing, string.upper(p.DisplayName))
+		end
+	end
+	if #missing > 0 then
+		if typeof(host) == "Instance" and host:IsA("Player") then
+			sendState(host, "WAITING FOR A CLASS: " .. table.concat(missing, ", "))
+		end
+		return false, missing
+	end
+	return true
+end
+
 local api = Instance.new("BindableFunction")
 api.Name = "ClassLobby"
-api.OnInvoke = function(cmd, members)
-	if cmd == "lock" and type(members) == "table" then
+api.OnInvoke = function(cmd, members, extra)
+	if cmd == "ready" and type(members) == "table" then
+		return ready(members, extra)
+	elseif cmd == "lock" and type(members) == "table" then
 		return lock(members)
 	elseif cmd == "unlock" and type(members) == "table" then
 		for _, p in ipairs(members) do

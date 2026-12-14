@@ -6,7 +6,9 @@
 	every player sees the same body, and a player can never put on another class's look.
 
 	A class body is a plain R15 Roblox body (no player avatar items: description() below) in the
-	class's colours, with its gear built from parts and welded on (addGear). The gear is
+	class's colours, with its gear built from parts and welded on (addGear). Every class has the same
+	robotic right arm (ROBOT_ARM, the arm that holds the Salvaged Axe: gunmetal casing, black glove,
+	cyan LEDs like the axe's), on top of the class's own gear. The gear is
 	massless and has no collision, query or touch, so the body moves, collides, animates, crouches,
 	slides and crawls exactly like any R15 character, and monsters treat it the same.
 
@@ -101,7 +103,6 @@ ClassAvatar.LOOKS = {
 			{ "RightUpperArm", "Block", V3(1.12, 0.34, 1.12), V3(0, 0.52, 0), V3(0, 0, -10), rgb(48, 38, 32), L },
 			-- forearm wraps and knee pads
 			{ "LeftLowerArm", "Cylinder", V3(0.8, 1.08, 1.08), V3(0, -0.1, 0), V3(0, 0, 90), rgb(110, 100, 86), F },
-			{ "RightLowerArm", "Cylinder", V3(0.8, 1.08, 1.08), V3(0, -0.1, 0), V3(0, 0, 90), rgb(110, 100, 86), F },
 			{ "LeftLowerLeg", "Block", V3(0.8, 0.6, 0.3), V3(0, 0.38, -0.5), nil, rgb(46, 46, 48), M },
 			{ "RightLowerLeg", "Block", V3(0.8, 0.6, 0.3), V3(0, 0.38, -0.5), nil, rgb(46, 46, 48), M },
 			-- a padded head guard
@@ -160,6 +161,28 @@ ClassAvatar.LOOKS = {
 		gear = {},
 	},
 }
+
+-- The robotic right arm every class has (the axe arm). The arm itself is coloured ROBOT_ARM_COLOR.
+local GUN, DARK, STEEL = rgb(64, 66, 70), rgb(34, 34, 38), rgb(132, 134, 138)
+local LED = rgb(64, 232, 255) -- (the axe's and the glove's LED colour)
+ClassAvatar.ROBOT_ARM_COLOR = rgb(52, 54, 58)
+ClassAvatar.ROBOT_ARM = {
+	-- shoulder: a joint hub and the upper casing, with a piston down the back
+	{ "RightUpperArm", "Cylinder", V3(0.5, 0.92, 0.92), V3(0.3, 0.42, 0), nil, DARK, M },
+	{ "RightUpperArm", "Block", V3(1.06, 0.86, 1.06), V3(0, 0.02, 0), nil, GUN, M },
+	{ "RightUpperArm", "Cylinder", V3(0.95, 0.16, 0.16), V3(0, -0.05, 0.56), V3(0, 0, 90), STEEL, M },
+	{ "RightUpperArm", "Block", V3(0.06, 0.7, 0.08), V3(0.54, 0, -0.22), nil, LED, P, { neon = true, name = "ArmLED" } },
+	-- elbow joint and the forearm casing with vents
+	{ "RightLowerArm", "Cylinder", V3(1.12, 0.52, 0.52), V3(0, 0.5, 0), nil, DARK, M },
+	{ "RightLowerArm", "Block", V3(1.08, 0.86, 1.08), V3(0, -0.04, 0), nil, GUN, M },
+	{ "RightLowerArm", "Block", V3(0.62, 0.06, 0.04), V3(0, 0.12, -0.55), nil, DARK, M },
+	{ "RightLowerArm", "Block", V3(0.62, 0.06, 0.04), V3(0, -0.06, -0.55), nil, DARK, M },
+	{ "RightLowerArm", "Block", V3(0.06, 0.6, 0.08), V3(0.55, -0.04, -0.22), nil, LED, P, { neon = true, name = "ArmLED" } },
+	{ "RightLowerArm", "Block", V3(0.16, 0.1, 0.16), V3(0.55, -0.42, 0.1), nil, LED, P, { neon = true, name = "CuffLED" } },
+	-- the gloved hand with a hard knuckle plate (like the first-person glove)
+	{ "RightHand", "Block", V3(1.04, 0.34, 1.04), V3(0, 0, 0), nil, rgb(22, 22, 24), L },
+	{ "RightHand", "Block", V3(0.86, 0.16, 0.3), V3(0, -0.04, -0.42), nil, STEEL, M },
+}
 --// END CONFIG --------------------------------------------------
 
 -- the size of each part on a normal R15 body (gear sizes and positions are relative to these)
@@ -175,6 +198,7 @@ local REF = {
 	RightUpperLeg = V3(0.99, 1.36, 0.97),
 	LeftLowerLeg = V3(0.99, 1.3, 0.97),
 	RightLowerLeg = V3(0.99, 1.3, 0.97),
+	RightHand = V3(0.98, 0.3, 0.98),
 	LeftFoot = V3(1.01, 0.31, 1.0),
 	RightFoot = V3(1.01, 0.31, 1.0),
 }
@@ -197,7 +221,7 @@ function ClassAvatar.description(classId, plr)
 	d.HeadColor = skin
 	d.TorsoColor = lk.colors.torso
 	d.LeftArmColor = lk.colors.arms
-	d.RightArmColor = lk.colors.arms
+	d.RightArmColor = ClassAvatar.ROBOT_ARM_COLOR -- (every class: the robotic arm)
 	d.LeftLegColor = lk.colors.legs
 	d.RightLegColor = lk.colors.legs
 	if lk.scale then
@@ -271,6 +295,9 @@ function ClassAvatar.addGear(char, classId)
 	folder.Name = "ClassGear"
 	folder:SetAttribute("Class", classId)
 	for _, spec in ipairs(look(classId).gear) do
+		weldPiece(char, folder, spec)
+	end
+	for _, spec in ipairs(ClassAvatar.ROBOT_ARM) do
 		weldPiece(char, folder, spec)
 	end
 	folder.Parent = char

@@ -10,9 +10,9 @@
 	THE LOOK: the same early-2000s survival horror title screen as the game: dark, grainy,
 	scanlined, low red haze, the title on the left with a red double image, numbered entries.
 	- PLAY      opens the lobbies: create one (optional name), join one, start it (host) or leave.
-	            When the host starts, everyone in the lobby is teleported into the game.
-	- CLASS     opens the class screen (ClassMenuClient): Medic, Scout, Brawler, Miner, Carpenter,
-	            one of each per lobby (ClassLobbyServer decides).
+	            In a lobby, CLASS opens the class screen (ClassMenuClient): Medic, Scout, Brawler,
+	            Miner, Carpenter, one of each per lobby (ClassLobbyServer decides). The host can only
+	            START once everyone in the lobby has a class; then everyone is teleported into the game.
 	- PERKS     opens the perks screen (PerkMenuClient). The P key does too.
 	- ENTITY INDEX  the creature archive (EntityIndexUI): every creature you've met in the game.
 	- SETTINGS  warning overlay, film grain, music volume. These follow the player into the game.
@@ -356,31 +356,15 @@ end
 
 local buttonsBox = make("Frame", {
 	Position = UDim2.fromOffset(0, 250),
-	Size = UDim2.fromOffset(420, 412),
+	Size = UDim2.fromOffset(420, 346),
 	BackgroundTransparency = 1,
 }, column)
 local playBtn, playEntry = makeEntry(buttonsBox, "PLAY", 1, 0)
-local classBtn, classEntry = makeEntry(buttonsBox, "CLASS", 2, 66)
-local perksBtn, perksEntry = makeEntry(buttonsBox, "PERKS", 3, 132)
-local indexBtn, indexEntry = makeEntry(buttonsBox, "ENTITY INDEX", 4, 198)
-local settingsBtn, settingsEntry = makeEntry(buttonsBox, "SETTINGS", 5, 264)
-local creditsBtn, creditsEntry = makeEntry(buttonsBox, "CREDITS", 6, 330)
-local menuEntries = { playEntry, classEntry, perksEntry, indexEntry, settingsEntry, creditsEntry }
-
--- the class you've picked, next to CLASS
-local classTag = HorrorUI.label(classBtn, "", F.techBold, 13, C.muted, {
-	AnchorPoint = Vector2.new(1, 0.5),
-	Position = UDim2.new(1, -8, 0.5, 0),
-	Size = UDim2.fromOffset(120, 16),
-	TextXAlignment = Enum.TextXAlignment.Right,
-	ZIndex = 3,
-})
-local function drawClass()
-	local c = player:GetAttribute("Class")
-	classTag.Text = type(c) == "string" and string.upper(c) or "NONE"
-end
-player:GetAttributeChangedSignal("Class"):Connect(drawClass)
-drawClass()
+local perksBtn, perksEntry = makeEntry(buttonsBox, "PERKS", 2, 66)
+local indexBtn, indexEntry = makeEntry(buttonsBox, "ENTITY INDEX", 3, 132)
+local settingsBtn, settingsEntry = makeEntry(buttonsBox, "SETTINGS", 4, 198)
+local creditsBtn, creditsEntry = makeEntry(buttonsBox, "CREDITS", 5, 264)
+local menuEntries = { playEntry, perksEntry, indexEntry, settingsEntry, creditsEntry }
 for _, e in ipairs(menuEntries) do
 	e.btn.Visible = false
 end
@@ -402,7 +386,7 @@ drawPoints()
 
 -- what lobby you're in, under the entries
 local lobbyHint = HorrorUI.label(column, "", F.tech, 14, C.muted, {
-	Position = UDim2.fromOffset(4, 672),
+	Position = UDim2.fromOffset(4, 606),
 	Size = UDim2.fromOffset(600, 18),
 })
 
@@ -545,7 +529,7 @@ local listCount = HorrorUI.tag(lobbiesPanel, "", {
 })
 local scroll = make("ScrollingFrame", {
 	Position = UDim2.fromOffset(34, 208),
-	Size = UDim2.fromOffset(LOBBY_W - 68, 238),
+	Size = UDim2.fromOffset(LOBBY_W - 68, 208),
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
 	CanvasSize = UDim2.new(),
@@ -557,10 +541,10 @@ local scroll = make("ScrollingFrame", {
 make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, scroll)
 make("UIPadding", { PaddingTop = UDim.new(0, 1), PaddingRight = UDim.new(0, 8) }, scroll)
 
--- your lobby: who's in it, START (host) and LEAVE
+-- your lobby: who's in it and their classes, CLASS, START (host) and LEAVE
 local mine = make("Frame", {
-	Position = UDim2.fromOffset(34, 458),
-	Size = UDim2.fromOffset(LOBBY_W - 68, 92),
+	Position = UDim2.fromOffset(34, 428),
+	Size = UDim2.fromOffset(LOBBY_W - 68, 122),
 	BackgroundColor3 = Color3.fromRGB(26, 10, 10),
 	BackgroundTransparency = 0.2,
 	BorderSizePixel = 0,
@@ -572,29 +556,42 @@ HorrorUI.brackets(mine, C.bloodBright, 8, 1, -4)
 HorrorUI.tag(mine, "// YOUR LOBBY", { Position = UDim2.fromOffset(14, 10), Size = UDim2.fromOffset(200, 12), TextColor3 = C.bloodBright, ZIndex = 22 })
 local mineName = HorrorUI.label(mine, "", F.heading, 22, C.text, {
 	Position = UDim2.fromOffset(14, 24),
-	Size = UDim2.new(1, -270, 0, 28),
+	Size = UDim2.new(1, -390, 0, 28),
 	TextTruncate = Enum.TextTruncate.AtEnd,
 	ZIndex = 22,
 })
 local mineInfo = HorrorUI.label(mine, "", F.body, 14, C.muted, {
 	Position = UDim2.fromOffset(14, 54),
-	Size = UDim2.new(1, -270, 0, 30),
+	Size = UDim2.new(1, -390, 0, 34),
 	TextWrapped = true,
 	TextYAlignment = Enum.TextYAlignment.Top,
 	TextTruncate = Enum.TextTruncate.AtEnd,
 	ZIndex = 22,
 })
+-- the class line: who still has to pick (or a message from the class server)
+local mineClasses = HorrorUI.label(mine, "", F.techBold, 12, C.bloodBright, {
+	Position = UDim2.fromOffset(14, 94),
+	Size = UDim2.new(1, -28, 0, 16),
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	ZIndex = 22,
+})
+local lobbyClassButton = smallButton(mine, "CLASS", {
+	Name = "ClassButton",
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -250, 0, 30),
+	Size = UDim2.fromOffset(110, 42),
+}, "plain")
 local startButton = smallButton(mine, "START", {
 	Name = "StartButton",
-	AnchorPoint = Vector2.new(1, 0.5),
-	Position = UDim2.new(1, -132, 0.5, 0),
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -132, 0, 30),
 	Size = UDim2.fromOffset(110, 42),
 	Visible = false,
 }, "primary")
 local leaveButton = smallButton(mine, "LEAVE", {
 	Name = "LeaveButton",
-	AnchorPoint = Vector2.new(1, 0.5),
-	Position = UDim2.new(1, -14, 0.5, 0),
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -14, 0, 30),
 	Size = UDim2.fromOffset(106, 42),
 }, "plain")
 
@@ -906,6 +903,80 @@ local function fetchList()
 	end)
 end
 
+-- classes in your lobby (from ClassLobbyServer's ClassState): who holds what, who still has to pick
+local classState = nil
+local classNotice, classNoticeAt = nil, 0
+local function classesReady()
+	if not (classState and classState.inLobby and classState.group) then
+		return false
+	end
+	for _, m in ipairs(classState.group) do
+		if not m.class then
+			return false
+		end
+	end
+	return true
+end
+local function drawClasses()
+	if not myLobby then
+		return
+	end
+	local parts, missing = {}, {}
+	local group = classState and classState.inLobby and classState.group or {}
+	for _, m in ipairs(group) do
+		table.insert(parts, ("%s [%s]"):format(m.name, m.class and string.upper(m.class) or "-"))
+		if not m.class then
+			table.insert(missing, string.upper(m.name))
+		end
+	end
+	local names = #parts > 0 and table.concat(parts, ",  ") or table.concat(myLobby.playerNames, ",  ")
+	mineInfo.Text = myLobby.isHost and names or (names .. "   ·   waiting for the host")
+	local ready = classesReady()
+	if classNotice and os.clock() - classNoticeAt < 4 then
+		mineClasses.Text = "> " .. classNotice
+		mineClasses.TextColor3 = C.bloodBright
+	elseif ready then
+		mineClasses.Text = myLobby.isHost and "> EVERYONE HAS A CLASS: READY TO START" or "> EVERYONE HAS A CLASS"
+		mineClasses.TextColor3 = C.muted
+	else
+		mineClasses.Text = "> PICK A CLASS (CLASS BUTTON). WAITING FOR: " .. table.concat(missing, ", ")
+		mineClasses.TextColor3 = C.bloodBright
+	end
+	-- (START looks dead until everyone has a class; the server checks again)
+	startButton.TextColor3 = ready and C.text or C.dim
+	startButton.BackgroundColor3 = ready and C.crimson or C.panel
+end
+local function fetchClasses()
+	task.spawn(function()
+		local remotesFolder = ReplicatedStorage:FindFirstChild("ClassRemotes")
+		local get = remotesFolder and remotesFolder:FindFirstChild("GetClassState")
+		if get then
+			local ok, st = pcall(get.InvokeServer, get)
+			if ok and typeof(st) == "table" then
+				classState = st
+				drawClasses()
+			end
+		end
+	end)
+end
+task.spawn(function()
+	local remotesFolder = ReplicatedStorage:WaitForChild("ClassRemotes", 30)
+	local ev = remotesFolder and remotesFolder:WaitForChild("ClassState", 10)
+	if ev then
+		ev.OnClientEvent:Connect(function(st)
+			if typeof(st) ~= "table" then
+				return
+			end
+			classState = st
+			if type(st.notice) == "string" and st.notice ~= "" then
+				classNotice, classNoticeAt = st.notice, os.clock()
+				task.delay(4.1, drawClasses)
+			end
+			drawClasses()
+		end)
+	end
+end)
+
 local function drawMine()
 	if myLobby then
 		mine.Visible = true
@@ -915,10 +986,13 @@ local function drawMine()
 		startButton.Visible = myLobby.isHost == true
 		startButton.Text = "START"
 		lobbyHint.Text = ("> IN LOBBY: %s   (%d / 4)"):format(string.upper(myLobby.name), #myLobby.playerNames)
+		drawClasses()
+		fetchClasses()
 	else
 		mine.Visible = false
 		startButton.Visible = false
 		lobbyHint.Text = ""
+		setClasses(false)
 	end
 end
 
@@ -956,7 +1030,18 @@ end)
 leaveButton.Activated:Connect(function()
 	leaveLobbyRemote:FireServer()
 end)
+lobbyClassButton.Activated:Connect(function()
+	if myLobby then
+		setClasses(true)
+	end
+end)
 startButton.Activated:Connect(function()
+	if myLobby and myLobby.isHost and startButton.Text == "START" and not classesReady() then
+		classNotice, classNoticeAt = "NOT EVERYONE HAS A CLASS YET", os.clock()
+		drawClasses()
+		task.delay(4.1, drawClasses)
+		return
+	end
 	if myLobby and myLobby.isHost and startButton.Text == "START" then
 		startButton.Text = "STARTING"
 		startGameRemote:FireServer()
@@ -982,20 +1067,6 @@ perksBtn.Activated:Connect(function()
 	end
 	setClasses(false)
 	setPerks(true)
-end)
-classBtn.Activated:Connect(function()
-	HorrorUI.playSound("click")
-	screenGlitch()
-	for _, e in ipairs(entries) do
-		e.reset()
-	end
-	if openFrame then
-		openFrame.Visible = false
-		openFrame = nil
-	end
-	setPerks(false)
-	entityIndex:close()
-	setClasses(true)
 end)
 indexBtn.Activated:Connect(function()
 	for _, e in ipairs(entries) do
@@ -1063,8 +1134,8 @@ task.spawn(function()
 		local was = classOpen
 		classOpen = cg:GetAttribute("Open") == true
 		refreshMenu()
-		if was and not classOpen then
-			selectFirst(classBtn)
+		if was and not classOpen and openFrame == lobbiesFrame then
+			selectFirst(lobbyClassButton)
 		end
 	end
 	cg:GetAttributeChangedSignal("Open"):Connect(onClasses)
@@ -1073,8 +1144,8 @@ end)
 
 -- keys: M opens the lobbies; B / Backspace goes back (not while typing; not Escape: Roblox's menu)
 UserInputService.InputBegan:Connect(function(input, processed)
-	if processed or UserInputService:GetFocusedTextBox() or descending or entityIndex:isOpen() then
-		return -- (the Entity Index handles its own B / Backspace)
+	if processed or UserInputService:GetFocusedTextBox() or descending or entityIndex:isOpen() or classOpen then
+		return -- (the Entity Index and the class screen handle their own B / Backspace)
 	end
 	if input.KeyCode == Enum.KeyCode.ButtonB or input.KeyCode == Enum.KeyCode.Backspace then
 		if openFrame then

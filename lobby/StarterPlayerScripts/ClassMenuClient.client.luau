@@ -7,8 +7,9 @@
 	Reference copy: lobby/StarterPlayerScripts/ClassMenuClient.client.luau (paste it into the lobby
 	place by hand: Rojo doesn't sync lobby/).
 
-	- The title screen's CLASS entry (LobbyMenuClient) opens it by firing ClassMenuGui > SetOpen
-	  (true / false); the gui's "Open" attribute says whether it's showing.
+	- Only inside a lobby: the CLASS button in the lobby panel (LobbyMenuClient) opens it by firing
+	  ClassMenuGui > SetOpen (true / false); the gui's "Open" attribute says whether it's showing. It
+	  closes by itself if you leave the lobby. The host can't START until everyone has a class.
 	- A card per class: a statue of the class body, its emblem, name, role and abilities, and whether
 	  it's free, taken (by whom) or yours. Click a card to take it. Below: who's in your lobby and which
 	  class each of them holds.
@@ -94,7 +95,7 @@ end
 
 HorrorUI.tag(screen, "// FILE 03  -  PERSONNEL", { Position = UDim2.fromOffset(26, 18), Size = UDim2.fromOffset(300, 14), TextColor3 = C.bloodBright })
 HorrorUI.label(screen, "CLASS", F.title, 42, C.text, { Position = UDim2.fromOffset(24, 30), Size = UDim2.fromOffset(200, 48) })
-HorrorUI.label(screen, "One of each per lobby. Pick before the host starts: picks lock on the way down. No pick: you get whatever's left.", F.body, 14, C.muted, {
+HorrorUI.label(screen, "One of each per lobby. Everyone picks one before the host can start; picks lock on the way down.", F.body, 14, C.muted, {
 	Position = UDim2.fromOffset(170, 40),
 	Size = UDim2.new(1, -250, 0, 36),
 	TextWrapped = true,
@@ -336,8 +337,7 @@ local function drawLobby()
 		local def = ClassConfig.get(m.class)
 		table.insert(parts, ("%s%s  %s"):format(m.you and "YOU " or "", string.upper(m.name), def and ("[" .. def.name .. "]") or "[NO CLASS]"))
 	end
-	local head = #parts > 1 and "YOUR LOBBY   " or "SOLO (JOIN A LOBBY TO SEE YOUR TEAM)   "
-	lobbyLine.Text = head .. table.concat(parts, "     ")
+	lobbyLine.Text = "YOUR LOBBY   " .. table.concat(parts, "     ")
 end
 
 local function apply(s)
@@ -351,6 +351,9 @@ local function apply(s)
 	drawLobby()
 	if type(s.notice) == "string" and s.notice ~= "" then
 		showNotice(s.notice)
+	end
+	if s.inLobby == false and gui:GetAttribute("Open") then
+		setOpenEvent:Fire(false) -- (left the lobby: no class screen)
 	end
 end
 stateRemote.OnClientEvent:Connect(apply)
