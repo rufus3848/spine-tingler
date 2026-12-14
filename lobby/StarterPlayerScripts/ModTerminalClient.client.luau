@@ -373,6 +373,11 @@ local function drawTiers()
 		lbl(c, tier.name, F.heading, 18, have and T.ice or T.text, { Position = UDim2.fromOffset(14, 22), Size = UDim2.new(1, -200, 0, 22) })
 		lbl(c, tier.desc, F.tech, 10, T.muted, { Position = UDim2.fromOffset(14, 46), Size = UDim2.new(1, -200, 0, 13), TextTruncate = Enum.TextTruncate.AtEnd })
 		local y = 62
+		if t > 1 and path.tiers[1].kind == "passive" then
+			-- tiers stack: the tier 1 passive stays on under every later tier
+			bullet(c, "+  KEEPS TIER 1: " .. path.tiers[1].name, T.cyan, y)
+			y += 14
+		end
 		for _, p in ipairs(tier.pros) do
 			if y < 112 then
 				bullet(c, "+  " .. p, T.good, y)

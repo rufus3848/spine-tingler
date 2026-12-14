@@ -39,6 +39,8 @@ Rojo syncs the file, and both run: after adding a script, check Studio has exact
 duplicate instead of deleting it). Delete the old one in Studio by hand if you rename. (That is why
 `SpingtinglerFootsteps` keeps its typo.) On 14 Dec 2026 a Rojo connect left two copies each of AxeConfig,
 ClassService, ClassConfig, ClassUI, ClassAvatar, SpinetinglerAxe and ClassHUD (identical; the extras were removed).
+Again later that day: a second (older) ModClient ran beside the new one (double HUD, keys bound twice), plus
+identical extra ModificationConfig and ModService; all removed. After any Rojo connect, scan for duplicate scripts.
 
 ## Not in the repo (lives only in the place file)
 - `ServerStorage.BruteRig`: the skinned mesh monster (R15, AnimationConstraints,

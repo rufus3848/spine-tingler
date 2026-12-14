@@ -1022,13 +1022,13 @@ function EntityIndexUI:isOpen()
 end
 
 function EntityIndexUI:bindKeys()
-	local keys = { Enum.KeyCode.Backspace, Enum.KeyCode.ButtonB }
+	local keys = { Enum.KeyCode.Backspace, Enum.KeyCode.B, Enum.KeyCode.ButtonB }
 	for _, k in ipairs(self.sinkKeys) do
 		table.insert(keys, k)
 	end
 	ContextActionService:BindActionAtPriority(self.actionName, function(_, inputState, input)
 		if inputState == Enum.UserInputState.Begin and not UserInputService:GetFocusedTextBox() then
-			if input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.ButtonB then
+			if input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.B or input.KeyCode == Enum.KeyCode.ButtonB then
 				self:back()
 			end
 		end

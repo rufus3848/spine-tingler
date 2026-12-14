@@ -147,6 +147,10 @@ local function slotDef(i)
 	local active, t = Config.activeTier(id, tier)
 	return path, tier, active, t
 end
+-- the line under a slot's name; an active tier still carries the tier 1 passive, so name it
+local function slotInfo(path, tier, active)
+	return active and ("TIER %d  /  + %s"):format(tier, path.tiers[1].name) or ("TIER %d  /  PASSIVE"):format(tier)
+end
 
 local function canUse()
 	local char = player.Character
@@ -206,7 +210,7 @@ end
 local function drawSlots()
 	for i = 1, 2 do
 		local s = slots[i]
-		local path, tier, active, activeTier = slotDef(i)
+		local path, tier, active = slotDef(i)
 		s.frame.Visible = path ~= nil
 		if path then
 			local tierDef = active or path.tiers[tier]
@@ -216,7 +220,7 @@ local function drawSlots()
 			s.info.Position = UDim2.fromOffset(active and 52 or 12, 27)
 			s.name.Size = UDim2.new(1, active and -58 or -18, 0, 18)
 			s.info.Size = s.name.Size - UDim2.fromOffset(0, 4)
-			s.info.Text = active and ("TIER %d  /  %s"):format(activeTier, path.section) or ("TIER %d  /  PASSIVE"):format(tier)
+			s.info.Text = slotInfo(path, tier, active)
 		end
 	end
 	bind()
@@ -259,8 +263,7 @@ RunService.RenderStepped:Connect(function()
 			end
 			s.sweep.Size = UDim2.fromScale(1, frac)
 			s.key.TextTransparency = frac > 0 and 0.6 or 0
-			local base = active and ("TIER %d  /  %s"):format(select(4, slotDef(i)), path.section) or ("TIER %d  /  PASSIVE"):format(Config.equippedTier(player, path.id))
-			s.info.Text = base .. extra
+			s.info.Text = slotInfo(path, Config.equippedTier(player, path.id), active) .. extra
 			-- a soft flash when it comes back
 			local ready = frac <= 0
 			if ready and not s.readyShown and active then

@@ -40,6 +40,7 @@ local SINK_KEYS = {
 	Enum.KeyCode.F,
 	Enum.KeyCode.ButtonL1,
 	Enum.KeyCode.ButtonR1,
+	Enum.KeyCode.DPadDown, -- (opens the satchel)
 }
 --// END CONFIG --------------------------------------------------
 
