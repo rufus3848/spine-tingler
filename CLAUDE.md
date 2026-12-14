@@ -408,7 +408,10 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   StationFrame, DoorFrame). Import each GLB in the lobby place as a Model under `ReplicatedStorage.ModRoomKit`, named
   after the kit (the builder clones it, pivots it to its placement, and strips the "__<Material>" name tokens). Until a
   kit is imported the builder falls back to the parts build, so the room always works. Door leaf, scan ring, screens,
-  pads and the shell stay parts (animated or lit by the scripts). Kit imports are NOT yet done in Studio.
+  pads and the shell stay parts (animated or lit by the scripts). Kits imported 14 Dec 2026. Import 3D wraps each mesh
+  in a "<name>_Node" Model and drops colours: finishKit lifts parts to the kit root and paints them from KIT_COLOURS
+  (copy kit/report.json "colours" into it after a re-export). The kit radio gets an invisible `Body` (prompts hang off it):
+  without it ModRoomServer crashed before connecting its remote, so leave never cleared `ModRoom` and the room locked.
 - XP: `Progression.XP_SCALE` 125 (level 30 ~ 236k XP, ~50 runs to room 90); `XP_CURVE` 2: saves are re-levelled
   once from totalXP (never lowered). Bump XP_CURVE if the curve changes again.
 

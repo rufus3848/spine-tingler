@@ -161,7 +161,9 @@ class Kit:
         bm.free()
         self._track(verts)
         if named:
-            self.named.append(_finish(f"{name}__{tok}", [tuple(v) for v in verts], faces, material(key)))
+            ob = _finish(f"{name}__{tok}", [tuple(v) for v in verts], faces, material(key))
+            ob["colour"] = col
+            self.named.append(ob)
         else:
             vs, fs = self.acc.setdefault((tok, col), ([], []))
             base = len(vs)
@@ -171,7 +173,9 @@ class Kit:
     def finish(self):
         objs = list(self.named)
         for (tok, col), (vs, fs) in self.acc.items():
-            objs.append(_finish(f"Static__{tok}", vs, fs, material(f"{tok}:{col}")))
+            ob = _finish(f"Static__{tok}", vs, fs, material(f"{tok}:{col}"))
+            ob["colour"] = col
+            objs.append(ob)
         return objs
 
 
@@ -455,6 +459,8 @@ for build in KITS:
     report[K.name] = {
         "meshes": sorted(o.name for o in objs),
         "triangles": tri_count,
+        # Import 3D drops material colours: the builder paints each mesh from this (exported name -> RGB)
+        "colours": {o.name: list(COL[o["colour"]]) for o in objs},
         "min": [round(v, 3) for v in lo],
         "max": [round(v, 3) for v in hi],
     }
