@@ -11,9 +11,10 @@
 	  your side while you sprint. Raising it in when you equip it.
 	- Sliding: the axe whips down into a low brace out in front of you, chatters over the ground
 	  while you skid and flicks back up when the slide ends (AxeConfig.SLIDE_*).
-	- Blocking: hold right click / L2 / the BLOCK button. The axe spins round its handle and comes up
-	  across your body, your left hand closing on the handle (a mirror of the right glove, built once
-	  from ViewHand's mesh with an EditableMesh). It stops one blow (the server decides: AxeBlock);
+	- Blocking: hold right click / L2 / the BLOCK button. The axe tips over to the left and turns in
+	  your fist as the handle slides down through your right hand (the hand only tilts), then your left
+	  hand comes up and catches the head end, which drops into it (a mirror of the right glove, built
+	  once from ViewHand's mesh with an EditableMesh). It stops one blow (the server decides: AxeBlock);
 	  the blow drives the guard back into you, then it drops and can't come up for a few seconds.
 	  No swinging, sprinting or sliding with the guard up.
 	- A swing: wind-up over the shoulder (the view lifts a little), a fast strike (the view nods
@@ -106,6 +107,7 @@ local blockUp = false -- the guard is up on this screen (and the server has been
 local blockK = 0 -- 0 = ready pose, 1 = guard fully raised
 local blockCooldownUntil = 0
 local blockImpactAt = -math.huge -- os.clock() of the last blow on your guard
+local blockCatchAt = -math.huge -- os.clock() your left hand last caught the axe
 local blockRemote = nil
 task.spawn(function()
 	blockRemote = ReplicatedStorage:WaitForChild("AxeBlock", 60)
@@ -268,7 +270,8 @@ local function buildView()
 				table.insert(glows, p)
 			end
 			p.Parent = model
-			table.insert(parts, { part = p, rel = gripRef:ToObjectSpace(src.CFrame) })
+			-- (the glove and its LED follow your hand, which slides along the handle while blocking)
+			table.insert(parts, { part = p, rel = gripRef:ToObjectSpace(src.CFrame), hand = name == "ViewHand" or name == "HandGlow" })
 		end
 	end
 	-- the cuff LED lights your glove and the grip a little, so the hand reads in the dark (diegetic, tiny range)
@@ -704,7 +707,13 @@ local function poseBodies(dt, selfFirstPerson)
 			end
 			local blocking = char:GetAttribute("Blocking") == true
 			if plr ~= player and blocking and seenBlocking[char] == false then
-				sfx("axeBlock", hrp and hrp.Position) -- (your own guard is heard the moment you raise it)
+				-- (your own guard is heard the moment you raise it)
+				sfx("axeBlock", hrp and hrp.Position)
+				task.delay(AxeConfig.BLOCK_RAISE * AxeConfig.BLOCK_CATCH_K, function()
+					if char:GetAttribute("Blocking") then
+						sfx("axeCatch", hrp and hrp.Position)
+					end
+				end)
 			end
 			seenBlocking[char] = blocking
 
@@ -836,10 +845,15 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 	end
 	local shove = blockShove(now)
 	local guardHeld = blockUp or (now - blockImpactAt < AxeConfig.BLOCK_IMPACT_HOLD)
+	local prevK = blockK
 	if guardHeld then
 		blockK = math.min(1, blockK + dt / AxeConfig.BLOCK_RAISE)
 	else
 		blockK = math.max(0, blockK - dt / AxeConfig.BLOCK_LOWER)
+	end
+	if blockUp and prevK < AxeConfig.BLOCK_CATCH_K and blockK >= AxeConfig.BLOCK_CATCH_K then
+		blockCatchAt = now -- your left hand closes on the axe
+		sfx("axeCatch", hrp and hrp.Position)
 	end
 
 	local active = tool ~= nil and char ~= nil and tool.Parent == char and UIState.gameplay() and cam.CameraType == Enum.CameraType.Custom
@@ -930,32 +944,40 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 		* CFrame.Angles(swayY * 0.4, swayX * 0.5, swayR * 0.5)
 		* angles(sr + slideR)
 
-	-- the guard: the axe spins BLOCK_FLIP round its handle on its way up into BLOCK_POSE
-	-- (the spin is its own layer, so the lerp underneath never takes the short way round)
+	-- the guard. Your right hand (handRoot) only tilts, taking the shortest way to the guard, and slides
+	-- BLOCK_HAND_SLIDE down the handle; the axe (root) tips over through it, turning BLOCK_HAND_TWIST in
+	-- your fist. Both meet BLOCK_POSE exactly at the end. Then the head end drops into your left hand.
+	local handRoot = root
 	local e = smooth(blockK)
+	local twist = AxeConfig.BLOCK_HAND_TWIST
 	if e > 0 then
-		local I = AxeConfig.BLOCK_IMPACT
+		local I, C = AxeConfig.BLOCK_IMPACT, AxeConfig.BLOCK_CATCH
+		local ck = (now - blockCatchAt) / AxeConfig.BLOCK_CATCH_TIME
+		local catch = (ck >= 0 and ck < 1) and math.sin(ck * math.pi) * (1 - ck) or 0
 		local tremble = shove * 0.02
 		local guard = cam.CFrame
-			* CFrame.new(bob * 0.5 + I.p * shove + Vector3.new(swayX * 0.5 + rng:NextNumber(-tremble, tremble), swayY * 0.4 + breathe + rng:NextNumber(-tremble, tremble), 0))
+			* CFrame.new(bob * 0.5 + I.p * shove + C.p * catch + Vector3.new(swayX * 0.5 + rng:NextNumber(-tremble, tremble), swayY * 0.4 + breathe + rng:NextNumber(-tremble, tremble), 0))
 			* AxeConfig.BLOCK_POSE
 			* CFrame.Angles(swayX * 0.3, swayR * 0.3, swayY * 0.3)
-			* angles(I.r * shove)
-		root = root:Lerp(guard * CFrame.Angles(0, -AxeConfig.BLOCK_FLIP, 0), e) * CFrame.Angles(0, AxeConfig.BLOCK_FLIP * e, 0)
+			* angles(I.r * shove + C.r * catch)
+		local slide = AxeConfig.BLOCK_HAND_SLIDE * smooth(math.clamp(blockK / 0.7, 0, 1))
+		handRoot = root:Lerp(guard * CFrame.new(0, -AxeConfig.BLOCK_HAND_SLIDE, 0) * CFrame.Angles(0, twist, 0), e)
+		root = handRoot * CFrame.new(0, slide, 0) * CFrame.Angles(0, -twist * e, 0)
 	end
 	for _, p in ipairs(view.parts) do
-		p.part.CFrame = root * p.rel
+		p.part.CFrame = (p.hand and handRoot or root) * p.rel
 	end
 	for _, g in ipairs(view.glows) do
 		g.Transparency = glowT
 	end
 
-	-- the left hand reaches in from below once the axe is most of the way up
+	-- the left hand comes up from below as the axe tips over, closing on the handle at the catch
+	-- (held the same way round as the right hand, so it turns the handle by the same twist)
 	if leftHand then
-		local hk = math.clamp((e - 0.45) / 0.55, 0, 1)
+		local hk = math.clamp((blockK - 0.4) / (AxeConfig.BLOCK_CATCH_K - 0.4), 0, 1)
 		local show = hk > 0
 		local reach = cam.CFrame * CFrame.new(Vector3.new(-0.7, -1.3, 0.45) * (1 - easeOutCubic(hk))) * cam.CFrame:Inverse()
-		local grip = root * CFrame.new(0, AxeConfig.BLOCK_LEFT_GRIP, 0) * CFrame.Angles(0, AxeConfig.BLOCK_LEFT_TURN, 0)
+		local grip = root * CFrame.new(0, AxeConfig.BLOCK_LEFT_GRIP, 0) * CFrame.Angles(0, twist + AxeConfig.BLOCK_LEFT_TURN, 0)
 		for _, l in ipairs(leftHand) do
 			if show then
 				l.part.CFrame = reach * grip * l.rel

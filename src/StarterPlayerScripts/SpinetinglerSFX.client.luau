@@ -102,11 +102,17 @@ local SFX = {
 			{ id = "rbxassetid://9118939725", volume = 0.35, speed = { 1.2, 1.35 }, length = 0.45, delay = 0.06 }, -- servo burst
 		},
 	},
-	axeBlock = { -- flipping the axe up into a guard: the haft slapping into both gloves, the cells whining
+	axeBlock = { -- raising the guard: the taped handle rasping down through your glove as the axe tips over
 		layers = {
-			{ id = "rbxassetid://9113757296", volume = 0.45, speed = { 1.35, 1.5 }, length = 0.22 }, -- chain on metal, short and bright
-			{ id = "rbxassetid://9118624147", volume = 0.35, speed = { 0.8, 0.9 }, length = 0.18 }, -- a dull slap (glove on the tape)
-			{ id = "rbxassetid://9118939725", volume = 0.18, speed = { 1.45, 1.6 }, length = 0.25, delay = 0.04 }, -- servo
+			{ id = "rbxassetid://9113312791", volume = 0.4, speed = { 1.6, 1.8 }, length = 0.2 }, -- a slide on grit, pitched up: tape through the glove
+			{ id = "rbxassetid://9114374049", volume = 0.3, speed = { 1.7, 1.9 }, startAt = 0.25, length = 0.18 }, -- the head swinging over
+		},
+	},
+	axeCatch = { -- your left hand catching the head end: a heavy glove slap, the axe rattling, the cells whining
+		layers = {
+			{ id = "rbxassetid://9118624147", volume = 0.75, speed = { 0.62, 0.7 }, length = 0.2 }, -- a deep slap (glove on the handle)
+			{ id = "rbxassetid://9113757296", volume = 0.28, speed = { 0.9, 1.0 }, length = 0.3, delay = 0.015 }, -- loose metal rattle
+			{ id = "rbxassetid://9118939725", volume = 0.14, speed = { 1.3, 1.45 }, length = 0.2, delay = 0.05 }, -- servo
 		},
 	},
 	blockHit = { -- a blow landing on the guard: a heavy crack, the steel ringing out, the LEDs spitting

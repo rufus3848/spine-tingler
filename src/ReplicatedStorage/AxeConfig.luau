@@ -87,11 +87,12 @@ AxeConfig.SLIDE_OUT = 0.32 -- seconds to swing back up when the slide ends
 AxeConfig.SLIDE_SHUDDER = 0.03 -- studs the axe chatters over the ground at full slide speed
 AxeConfig.SLIDE_FULL_SPEED = 54 -- the speed that counts as "full" for the chatter (SpinetinglerSprint SLIDE_SPEED)
 
--- Blocking: hold right click (L2 on a controller, the BLOCK button on a touch screen). You flip the
--- axe round and brace its handle across your body with both hands. A raised guard stops ONE blow
+-- Blocking: hold right click (L2 on a controller, the BLOCK button on a touch screen). The axe tips
+-- over and turns in your fist as the handle slides down through your right hand, and your left hand
+-- catches the head end: the handle braced across your body in both hands. A raised guard stops ONE blow
 -- completely; the blow knocks the guard down and you can't raise it again for BLOCK_COOLDOWN.
 -- The server decides (AxeBlock): the guard must have been up for BLOCK_RAISE before the blow lands.
-AxeConfig.BLOCK_RAISE = 0.17 -- seconds to flip the axe up into the guard
+AxeConfig.BLOCK_RAISE = 0.26 -- seconds from the ready pose to the guard (the catch is part of it)
 AxeConfig.BLOCK_LOWER = 0.24 -- seconds to drop it back to the ready pose
 AxeConfig.BLOCK_COOLDOWN = 3 -- seconds after a blocked blow before you can raise the guard again
 AxeConfig.BLOCK_GRACE = 0.6 -- seconds after a block when the rest of the same attack can't hurt you
@@ -103,12 +104,17 @@ AxeConfig.BLOCK_WALK_SPEED = 8 -- you shuffle while blocking (no sprinting or sl
 -- The guard in first person. Where your right hand holds the axe (studs from the camera: right, up,
 -- back; negative back = in front of you), which way the handle runs from that hand, and which way
 -- the blade's edge faces. Your left hand closes round the handle BLOCK_LEFT_GRIP studs further up.
-AxeConfig.BLOCK_HAND = Vector3.new(0.7, -0.62, -1.5)
+AxeConfig.BLOCK_HAND = Vector3.new(0.35, -0.62, -1.55)
 AxeConfig.BLOCK_SHAFT = Vector3.new(-1, 0.24, -0.1)
 AxeConfig.BLOCK_EDGE = Vector3.new(0.1, 1, 0.5)
 AxeConfig.BLOCK_LEFT_GRIP = 1.45
 AxeConfig.BLOCK_LEFT_TURN = 0 -- radians the left hand is turned round the handle
-AxeConfig.BLOCK_FLIP = math.pi -- how far the axe spins round its handle on the way up (radians)
+AxeConfig.BLOCK_HAND_SLIDE = 0.45 -- studs your right hand slides down the handle (towards the butt) on the way up
+AxeConfig.BLOCK_FOREARM = Vector3.new(0, -0.5, 0.85) -- which way both forearms run from the handle in the guard (back and down, off the bottom of the screen)
+AxeConfig.BLOCK_CATCH_K = 0.8 -- how far through the raise (0..1) your left hand catches the head end
+-- the axe dropping into your left palm at the catch (studs at the peak, from the camera; radians in the hand)
+AxeConfig.BLOCK_CATCH = { p = Vector3.new(-0.03, -0.08, 0.02), r = Vector3.new(0, 0, 0.1) }
+AxeConfig.BLOCK_CATCH_TIME = 0.22
 -- A blocked blow: the guard is driven back at you and shudders (studs/radians at the peak), the view
 -- jolts (degrees), then the guard drops after BLOCK_IMPACT_HOLD
 AxeConfig.BLOCK_IMPACT = { p = Vector3.new(0.05, -0.2, 0.45), r = Vector3.new(0.3, 0.05, 0.18) }
@@ -133,6 +139,10 @@ do
 	local back = -AxeConfig.BLOCK_EDGE -- (GripRef's -Z is the edge)
 	local z = (back - y * back:Dot(y)).Unit
 	AxeConfig.BLOCK_POSE = CFrame.fromMatrix(AxeConfig.BLOCK_HAND, y:Cross(z), y, z)
+	-- how far the axe turns inside your fists on the way up: the turn round the handle that points your
+	-- forearms (the gloves' +Z) along BLOCK_FOREARM, so the hands tilt into the guard instead of spinning
+	local w = AxeConfig.BLOCK_FOREARM.Unit
+	AxeConfig.BLOCK_HAND_TWIST = math.atan2(AxeConfig.BLOCK_POSE.RightVector:Dot(w), AxeConfig.BLOCK_POSE.ZVector:Dot(w))
 end
 
 AxeConfig.IMPACT_AT = AxeConfig.WINDUP + AxeConfig.STRIKE
@@ -212,6 +222,9 @@ do
 	assert(AxeConfig.BLOCK_GRACE < AxeConfig.BLOCK_COOLDOWN, "a second guard must not start inside the first one's grace")
 	local bp = AxeConfig.BLOCK_POSE
 	assert(math.abs(bp.UpVector:Dot(AxeConfig.BLOCK_SHAFT.Unit) - 1) < 1e-4, "guard pose: the handle runs along GripRef Y")
+	assert(AxeConfig.BLOCK_CATCH_K > 0 and AxeConfig.BLOCK_CATCH_K < 1, "the catch happens during the raise")
+	local _, handTurn = (AxeConfig.VIEW_OFFSET.Rotation:Inverse() * bp.Rotation * CFrame.Angles(0, AxeConfig.BLOCK_HAND_TWIST, 0)):ToAxisAngle()
+	assert(handTurn < math.rad(120), "guard pose: the right hand would have to spin to reach it")
 end
 
 return AxeConfig
