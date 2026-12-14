@@ -912,7 +912,8 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 
 	local active = tool ~= nil and char ~= nil and tool.Parent == char and UIState.gameplay() and cam.CameraType == Enum.CameraType.Custom
 	local head = char and char:FindFirstChild("Head")
-	local firstPerson = active and head ~= nil and (cam.CFrame.Position - head.Position).Magnitude < 1.6
+	-- (crouching/sliding drops the camera by the Humanoid's CameraOffset: that is still first person)
+	local firstPerson = active and head ~= nil and (cam.CFrame.Position - head.Position).Magnitude < 1.6 + hum.CameraOffset.Magnitude
 
 	poseBodies(dt, firstPerson and view ~= nil)
 
