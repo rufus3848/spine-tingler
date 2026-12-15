@@ -183,6 +183,8 @@ if remote then
 	remote.OnClientEvent:Connect(function(kind, a)
 		if kind == "medkit_required" then
 			notice("MEDKIT REQUIRED", "YOU NEED A MEDKIT TO REVIVE", C.bloodBright)
+		elseif kind == "revive_busy" then
+			notice("ALREADY BEING REVIVED", "SOMEONE ELSE IS HOLDING THE REVIVE", C.text)
 		elseif kind == "medkit_used" then
 			notice("MEDKIT USED", ("%d LEFT"):format(tonumber(a) or 0), C.text)
 		elseif kind == "guard_used" then

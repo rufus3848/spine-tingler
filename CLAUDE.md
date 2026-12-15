@@ -159,9 +159,27 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   used to kill their copy of a downed teammate, who then stayed a body on the floor after the revive), so all agree; you crawl (CRAWL_SPEED 4) with BLEED_OUT
   (60 s), a teammate holds R on the `RevivePrompt` to get you up in the same body (no respawn,
   items kept). Character attributes: `Downed`, `BleedOutAt` (server time), `AllowDeath` (set when it
-  really dies: bled out, or nobody left standing; the client then re-enables Dead). Only then does
+  really dies: bled out, or nobody can revive them; the client then re-enables Dead). Only then does
   `Died` fire (death screen, spectating, network ownership taken). Never disable Dead on the client
   alone: that was the old desync (dead on the server, walking on its own screen).
+- Permanent death (15 Dec 2026): you only stay down while another player ON THEIR FEET still has a medkit
+  (`rescuable`; your own never count). Otherwise you die at once. `checkAllDown` (deferred, coalesced, also
+  every 1 s) re-checks everyone down whenever Medkits change, someone goes down/up/dies/leaves, so a
+  downed player whose last rescue is gone dies then. Death sets the player's `PermaDead` (also set on any
+  Died); goDown on a PermaDead player kills at once. The round still only ends when everyone is dead.
+- One reviver at a time: the first PromptButtonHoldBegan (with a medkit) owns the revive (`d.reviver`,
+  `d.holdAt`); others get ClassNotice "revive_busy". Triggered is accepted only from that reviver after
+  REVIVE_TIME - HOLD_SLACK s timed on the server. HoldEnded fires in the SAME frame just before Triggered,
+  so its clear is deferred (don't make it immediate, or every revive fails).
+- Blood: SpinetinglerRevive fires `ReplicatedStorage.BloodFx` (server -> all clients only) once per case:
+  ("hurt", char, seed, damage) at most every HURT_COOLDOWN with DoT summed, ("down", char, seed),
+  ("death", char, seed) from Died; a global BLOOD_PER_SECOND budget drops only hurts.
+  `StarterPlayerScripts.SpinetinglerBlood` draws it from the seed (same splash on every screen): particle
+  bursts (drop/streak/mist), a pool that grows and stays while Downed, splashes raycast onto floor/walls,
+  a smear trail while crawling, a bigger varied death with a pool that stays DEATH_POOL_LIFE and a short
+  shake for nearby viewers. All parts are local, anchored, CanCollide/CanQuery/CanTouch off, in
+  `workspace.BloodFx`, capped (MAX_STAINS, MAX_BURSTS), Debris-cleaned. Textures are uploaded images made
+  by `assets/BloodFx/make_textures.py` (greyscale + alpha, tinted crimson in code); sounds are Pro Sound Effects.
 - Monster kill scripts (DigClient, WallCrawlerClient, HorrorDeathScreen, DemonAI) hand the camera
   back when the victim is only `Downed`.
 - The brute's death scare (HorrorDeathScreen `bruteScare`, tuned in `SCARE`) is staged on a local clone of
@@ -175,7 +193,10 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `SpinetinglerRoundWarning` shows "RUN. DON'T LET IT CATCH YOU." once per value of it.
 - The Brute runs a cycle counted in ROOMS, not seconds (see "Brute cycle" below).
 - Studio solo tests: when everyone is dead the round ends after 8 s, so test revives with 2+ players
-  (Test tab > Clients and Servers).
+  (Test tab > Clients and Servers). Holding a revive from execute_luau needs the prompt ON SCREEN for that
+  client: aim its camera at the body (RenderStepped) before `InputHoldBegin`, or nothing reaches the server.
+  execute_luau calls to different clients run one after another, so schedule simultaneous actions with
+  task.spawn waiting for a shared `GetServerTimeNow()` target.
 - No menu to go back to (Studio, or the lobby teleport fails): SpinetinglerSession never respawns
   (`LoadCharacter` there was a free revive into the same run, barricades already broken). In Studio
   it sets the player's `RunOver` attribute (SpinetinglerSpectate shows "RUN OVER"); live, a failed
@@ -362,6 +383,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   Index button, only while `UIState.gameplay()`; notices; relabels RevivePrompt "Revive (no medkit)").
 - Medkits: everyone 1, Medic 4. SpinetinglerRevive's prompt Triggered takes exactly one (`takeMedkit`, no
   yield between the check and the revive, so two revivers can't both pay); none, no revive + MEDKIT REQUIRED.
+  Only the first reviver holding counts (others: "ALREADY BEING REVIVED"). When no OTHER standing player has a
+  medkit, a player who goes down dies for good at once (see "Death, revive"); the downed screen shows TEAM MEDKITS.
 - Brawler: `ClassService.guard` is called from SpinetinglerRevive's HealthChanged before it downs anyone:
   one blow that would down them (a drop >= guardMinHit, or no other damage in guardDotGap) leaves them at
   guardHealth, then guardGrace seconds of immunity (the rest of the same attack). Not damage over time, not

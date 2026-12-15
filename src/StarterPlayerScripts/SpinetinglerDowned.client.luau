@@ -10,6 +10,8 @@
 	  You can't jump, and whatever you were holding is put away.
 	- Every downed player is posed crawling on everyone's screen (no animation assets: the joints
 	  are set each frame, after Roblox's own animations, and blend in and out).
+	- Under the countdown: how many medkits your teammates on their feet still carry (only theirs can
+	  get you up; when none are left the server lets you die at once).
 	- The revive prompt on your own body is for your teammates: you don't see it.
 ]]
 
@@ -139,6 +141,8 @@ end
 local title = text("YOU'RE DOWN", Enum.Font.GothamBlack, 30, 0.66, Color3.fromRGB(215, 30, 30))
 local count = text("60", Enum.Font.GothamBlack, 76, 0.75, Color3.fromRGB(235, 225, 225))
 local hint = text("Crawl to your team. They can hold R to get you up.", Enum.Font.GothamMedium, 16, 0.84, Color3.fromRGB(200, 185, 185))
+-- how many medkits your teammates still carry (yours can't be used on you; none left = you die)
+local kits = text("", Enum.Font.GothamMedium, 14, 0.885, Color3.fromRGB(170, 150, 150))
 local countScale = Instance.new("UIScale")
 countScale.Parent = count
 
@@ -196,6 +200,16 @@ RunService.RenderStepped:Connect(function(dt)
 		hum.CameraOffset = hum.CameraOffset:Lerp(Vector3.new(0, -CAMERA_DROP, 0), math.min(1, dt * 6))
 	end
 	local u = 1 - left / BLEED_OUT -- 0 when you go down, 1 when the time is up
+	if down then
+		local n = 0
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local c = plr.Character
+			if plr ~= player and c and not c:GetAttribute("Downed") and not c:GetAttribute("AllowDeath") then
+				n += plr:GetAttribute("Medkits") or 0
+			end
+		end
+		kits.Text = ("TEAM MEDKITS: %d"):format(n)
+	end
 	local secs = math.ceil(left)
 	count.Text = tostring(secs)
 	-- each second ticks over with a small punch; harder (and red) in the last few
@@ -210,7 +224,7 @@ RunService.RenderStepped:Connect(function(dt)
 	for _, e in ipairs(edges) do
 		e.BackgroundTransparency = 1 - fade * (0.55 + 0.3 * u + 0.1 * beat)
 	end
-	for _, l in ipairs({ title, count, hint }) do
+	for _, l in ipairs({ title, count, hint, kits }) do
 		l.TextTransparency = 1 - fade
 		l.UIStroke.Transparency = 1 - fade * 0.8
 	end
