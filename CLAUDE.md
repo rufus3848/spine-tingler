@@ -227,7 +227,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   get a well / fallen column / urn, halls a pillared crypt (pillars on the inner grid points) or a cave-in under a
   flickering bulb. Anything solid in a hall stands on grid points, never on a cell centre (the Mimic walks to those).
 - Zones (`mazeZones`, MAZE_ZONES Voronoi patches with noisy borders, way in always "Intact"): look per zone in
-  `MAZE_ZONE_LOOKS` (Intact = old brick, candles; Cracked = heavy cracks, missing bricks, soot patches, sodium bulbs, timber
+  `MAZE_ZONE_LOOKS` (Intact = old brick, candles; Cracked = battered, fallen bricks, soot patches, sodium bulbs, timber
   shoring; Damp = dark green-black, slick floor, puddles, no light, tight; Concrete = paler grimy brick, stains/rust,
   pipes, cables, steel shoring, cold bulbs). Wall runs split where the zone changes (pieces butt end to end).
   Zone floors are non-collide `ZoneFloor` overlays 0.1 thick (Slate, tinted) on top of the Slate Floor; pipes, cables,
@@ -243,7 +243,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   SpinetinglerExitMarker shows nothing there (it also hides itself whenever the room's `Biome` is "Maze").
   Players get `Biome` too. No planks, syringes or flesh walls there. Every wall (inner, shell, seal) is tagged
   `MazeWall`; every zone uses the same MaterialService `MazeStoneBrick` on Brick (only the colour changes: other
-  materials or flat patches of one on the brick looked out of place), and the floor is plain Slate (no cobbles).
+  materials, or flat plates for holes/cracks/patches on the brick, looked pasted on: wall damage is decal stains only), and the floor is plain Slate (no cobbles).
 - `WallCrawlerAI` (server) picks a fresh wall spot per attack (weighted toward walls AHEAD of the
   player), sweeps the hand out and catches the first player it touches, damages exactly 45 once, and
   only fires `WallCrawlerEvent` (all) / `WallCrawlerScare` (victim); it never reads client input.

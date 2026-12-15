@@ -102,7 +102,7 @@ local MAZE_MARKS = 7 -- groups of scratched tally marks on the walls (something 
 local MAZE_CHAINS = 4 -- rusted chains hanging from the ceiling over a corridor
 local MAZE_CANDLES = 2 -- at most this many candles burn per normal-room-sized patch of maze (at dead ends)
 local MAZE_CANDLE_CHANCE = 0.5 -- chance each of those candles is actually there
-local MAZE_DAMAGE = 2 -- chips, missing bricks and cracks per wall (on average; each zone scales it)
+local MAZE_DAMAGE = 2 -- stains, fallen bricks and grime per wall (on average; each zone scales it)
 local MAZE_ZONES = 6 -- patches of maze that have decayed differently (intact stone, cracked, damp, bare concrete)
 local MAZE_LAMPS = 6 -- bare bulbs hanging on cables (cracked and concrete zones only)
 local MAZE_LAMP_FLICKER = 0.7 -- share of those bulbs that stutter on and off
@@ -3834,8 +3834,8 @@ local function mazeShellSide(m, C, s, gaps, zoneAt)
 	piece(from, half, 0, H, fromZone or "Intact")
 end
 
--- age and damage on one face of a wall, in the zone's own way: missing bricks, the concrete
--- showing through, cracks, damp, rust and dark patches, and a little grit at the foot
+-- age and damage on one face of a wall, in the zone's own way: soot and damp stains, rust,
+-- bricks fallen at the foot, and a little grit
 local CHIP = Color3.fromRGB(30, 30, 32)
 local function weatherWall(m, p, C, zone)
 	local look = MAZE_ZONE_LOOKS[zone] or MAZE_ZONE_LOOKS.Intact
@@ -3854,21 +3854,18 @@ local function weatherWall(m, p, C, zone)
 		if zone == "Damp" and kind < 0.55 then
 			kind = 0.9 -- (the damp stretches are mostly wet stains)
 		end
+		-- (no flat plates stuck on the brick for holes or cracks: they never lined up with the brick
+		-- texture and looked pasted on, so the damage is soft stains plus bricks fallen at the foot)
 		if brick and kind < 0.35 then
-			-- a missing brick: a dark hole where it fell out (it lies at the foot of the wall)
+			-- a fallen brick at the foot of the wall, with a smear of grime above it
 			local w, h = R(1.4, 2.4), R(0.6, 0.9)
-			deco(m, "MissingBrick", Vector3.new(w, h, 0.06), cf, CHIP, Enum.Material.Slate)
-			if y < 9 and rng:NextNumber() < 0.6 then
-				local foot = at + n * R(0.8, 2.2) + a * R(-1.5, 1.5)
-				deco(m, "FallenBrick", Vector3.new(w * 0.8, h * 0.9, 0.9), CFrame.new(foot + up(h * 0.4)) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-0.3, 0.3)), look.wall[2], Enum.Material.Brick)
-			end
-		elseif kind < 0.55 then
+			local foot = at + n * R(0.8, 2.2) + a * R(-1.5, 1.5)
+			deco(m, "FallenBrick", Vector3.new(w * 0.8, h * 0.9, 0.9), CFrame.new(foot + up(h * 0.4)) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-0.3, 0.3)), look.wall[2], Enum.Material.Brick)
+			local sy = R(1, 4)
+			stain(m, "DarkPatch", Vector3.new(R(2, 4), R(2, 3.5), 0.05), CFrame.lookAt(at + up(sy) + n * 0.03, at + up(sy) + n), Color3.fromRGB(12, 11, 10), 0.4)
+		elseif kind < 0.78 then
 			-- a soft dark patch soaked into the brick (soot, old water)
 			stain(m, "DarkPatch", Vector3.new(R(3, 7), R(3, 6), 0.05), cf, Color3.fromRGB(12, 11, 10), 0.3)
-		elseif kind < 0.78 then
-			-- a crack running up the wall
-			local l = R(2.5, 7)
-			deco(m, "Crack", Vector3.new(0.16, l, 0.05), cf * CFrame.Angles(0, 0, R(-0.5, 0.5)), CHIP, Enum.Material.Slate)
 		else
 			-- damp (or rust, in the service stretch) running down from a seam
 			local rust = zone == "Concrete" and rng:NextNumber() < 0.5
