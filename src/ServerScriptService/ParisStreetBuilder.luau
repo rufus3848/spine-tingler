@@ -614,8 +614,8 @@ function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
 	local STEEL = Color3.fromRGB(58, 62, 64)
 	local BLOOD = Color3.fromRGB(150, 22, 18)
 
-	-- 7a. CLASS LOCKERS: five old steel kit lockers on the left pavement, one per class, door hanging
-	-- open with that class's jacket inside. Press E at one to take that class (one player per class).
+	-- 7a. CLASS LOCKERS: five old steel kit lockers on the left pavement, one per class, open
+	-- fronted (no doors) with that class's jacket inside. Press E at one to take that class (one player per class).
 	local lockerX = -FACADE_X + 1.2 -- (against the building fronts, doors facing the road)
 	for i, id in ipairs(ClassConfig.ORDER) do
 		local def = ClassConfig.get(id)
@@ -633,9 +633,6 @@ function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
 		part(l, "Inside", Vector3.new(2.5, 5.6, 0.05), cf * CFrame.new(0, 3, 0.48), Color3.fromRGB(20, 21, 22), Enum.Material.Metal, deco())
 		part(l, "Shelf", Vector3.new(2.5, 0.08, 1.2), cf * CFrame.new(0, 5, 0), STEEL, Enum.Material.Metal, deco())
 		part(l, "Stripe", Vector3.new(2.82, 0.3, 0.05), cf * CFrame.new(0, 5.8, -0.82), def.color, Enum.Material.SmoothPlastic, deco())
-		-- the door, swung open on its left hinge
-		local hinge = cf * CFrame.new(-1.4, 3, -0.8)
-		part(l, "Door", Vector3.new(2.7, 5.6, 0.1), hinge * CFrame.Angles(0, math.rad(115), 0) * CFrame.new(1.35, 0, 0), Color3.fromRGB(64, 68, 70), Enum.Material.Metal, deco())
 		-- the class jacket on a hanger, and its helmet and boots
 		part(l, "Rail", Vector3.new(2.4, 0.08, 0.08), cf * CFrame.new(0, 4.6, 0.1), IRON, Enum.Material.Metal, deco())
 		part(l, "Jacket", Vector3.new(1.6, 2.4, 0.5), cf * CFrame.new(0, 3.3, 0.1), def.color, Enum.Material.Fabric, deco())
