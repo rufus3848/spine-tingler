@@ -11,11 +11,12 @@
 
 	When the first player walks in, it bows, tips its hat and sets everyone in the room a puzzle
 	(a riddle, a bit of logic, a sequence, or a checkmate-in-one), with a time limit. Everyone in
-	the room sees the same puzzle and can see what everyone else is pointing at; anyone can hold
-	LOCK IN to give the group's answer.
+	the room sees the same puzzle and can see what everyone else is pointing at. ONE player in
+	the room is picked at random to answer (only they can LOCK IN); if RIGGED_ANSWERER is in the
+	room it's always them. A new answerer is picked each round, or if the answerer leaves / goes down.
 	  RIGHT: it sulks, stamps, gives a slow sarcastic clap, tips its hat and vanishes. The door opens.
-	  WRONG: it does a delighted little dance, vanishes, and appears right behind whoever locked in
-	         the wrong answer, rears up over them and eats them, then spits them out DOWN (a teammate can revive them
+	  WRONG: it does a delighted little dance, vanishes, and appears right behind a RANDOM player
+	         in the room (not necessarily the answerer), rears up over them and eats them, then spits them out DOWN (a teammate can revive them
 	         as usual; the last one standing dies). Then it's
 	         back at the door, laughing, and the game goes on (that answer struck off) for whoever
 	         is left.
@@ -65,6 +66,7 @@ local MAX_ENCOUNTER = 600 -- seconds: it gets bored and leaves (nobody can be st
 local EMPTY_GIVE_UP = 180 -- seconds with nobody in the room after it started: it leaves
 local SUBMIT_COOLDOWN = 1.5 -- seconds between lock-ins from one player
 local STEP_TIMEOUT = 20 -- seconds any one step may take before the failsafe steps in
+local RIGGED_ANSWERER = "Will_plays1942" -- if this player (username) is in the room, they're always the one asked
 
 local STAND_BACK = 5.5 -- studs in front of the doorway it stands
 local CELL_HALF = 45 -- half a room's size (TombGenerator CELL / 2)
@@ -249,6 +251,8 @@ local function snapshot(E)
 		solvedAnswer = E.solvedAnswer,
 		victim = E.victimName,
 		members = E.memberCount,
+		answerer = E.answerer and E.answerer.DisplayName or nil,
+		answererId = E.answerer and tostring(E.answerer.UserId) or nil,
 	}
 end
 
@@ -415,8 +419,49 @@ local function run(E, name, fn)
 	end)
 end
 
+-- THE ANSWERER: one player in the room who has to give the answer
+local function answererOk(E, plr)
+	return plr ~= nil and plr.Parent ~= nil and E.members[plr] == true and standing(plr) ~= nil and inRoom(plr, E)
+end
+local function isRigged(plr)
+	return string.lower(plr.Name) == string.lower(RIGGED_ANSWERER)
+end
+local function chooseAnswerer(E)
+	local list = {}
+	for plr in pairs(E.members) do
+		if answererOk(E, plr) then
+			if isRigged(plr) then
+				E.answerer = plr
+				return plr
+			end
+			table.insert(list, plr)
+		end
+	end
+	E.answerer = #list > 0 and list[rng:NextInteger(1, #list)] or nil
+	if E.answerer then
+		dprint(("Room_%d: %s has to answer"):format(E.idx, E.answerer.Name))
+	end
+	return E.answerer
+end
+-- the answerer left / went down, or the rigged player is here and isn't the answerer yet
+local function needsNewAnswerer(E)
+	if not answererOk(E, E.answerer) then
+		return true
+	end
+	if isRigged(E.answerer) then
+		return false
+	end
+	for plr in pairs(E.members) do
+		if isRigged(plr) and answererOk(E, plr) then
+			return true
+		end
+	end
+	return false
+end
+
 local function startAsking(E)
 	E.running = true
+	chooseAnswerer(E)
 	setAnim(E, "Asking")
 	setHidden(E, false)
 	if not E.sounds.music.IsPlaying then
@@ -613,12 +658,12 @@ local function edible(E)
 	return list
 end
 
--- A wrong answer (or time ran out: `submitter` nil). Exactly ONE player is eaten: the one who
--- locked it in if they're still standing in the room, otherwise someone at random.
+-- A wrong answer (or time ran out: `submitter` nil). Exactly ONE player is eaten: someone at
+-- random from everyone standing in the room.
 local function punish(E, submitter, key)
 	E.running = false
 	if key then
-		E.wrong[key] = submitter and submitter.DisplayName or "?"
+		E.wrong[key] = "?"
 	end
 	run(E, "punish", function(token)
 		local function live()
@@ -636,12 +681,10 @@ local function punish(E, submitter, key)
 		end
 
 		-- 2. who's for dinner
-		local victim
-		if submitter and table.find(edible(E), submitter) then
-			victim = submitter
-		else
-			local list = edible(E)
-			victim = #list > 0 and list[rng:NextInteger(1, #list)] or nil
+		local list = edible(E)
+		local victim = #list > 0 and list[rng:NextInteger(1, #list)] or nil
+		if victim and key then
+			E.wrong[key] = victim.DisplayName
 		end
 		if not victim then
 			backToDoor(E) -- (nobody left on their feet to eat)
@@ -922,7 +965,7 @@ actionRemote.OnServerEvent:Connect(function(plr, kind, id, key)
 			return
 		end
 		E.lastSubmit[plr] = t
-		if not standing(plr) or not inRoom(plr, E) or not Puzzles.validKey(E.puzzle, key) or E.wrong[key] then
+		if plr ~= E.answerer or not standing(plr) or not inRoom(plr, E) or not Puzzles.validKey(E.puzzle, key) or E.wrong[key] then
 			return
 		end
 		E.selections = {}
@@ -986,6 +1029,15 @@ RunService.Heartbeat:Connect(function(dt)
 
 		local changed = updateMembers(E)
 		local t = os.clock()
+
+		-- keep a valid answerer (and switch to the rigged player if they're here)
+		if E.phase == "Asking" and needsNewAnswerer(E) then
+			local before = E.answerer
+			chooseAnswerer(E)
+			if E.answerer ~= before then
+				changed = true
+			end
+		end
 
 		-- the clock only runs while somebody is in the room to play
 		if E.phase == "Asking" then

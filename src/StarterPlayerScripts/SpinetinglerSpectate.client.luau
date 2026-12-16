@@ -54,7 +54,15 @@ local SWITCH_KEYS = {
 	[Enum.KeyCode.Left] = -1,
 	[Enum.KeyCode.A] = -1,
 	[Enum.KeyCode.Q] = -1,
+	-- controller
+	[Enum.KeyCode.DPadRight] = 1,
+	[Enum.KeyCode.ButtonR1] = 1,
+	[Enum.KeyCode.DPadLeft] = -1,
+	[Enum.KeyCode.ButtonL1] = -1,
 }
+local MENU_PAD = Enum.KeyCode.ButtonX -- controller: back to the main menu
+local STICK_SPEED = 2.6 -- controller: how fast the right stick turns the view (radians per second)
+local STICK_DEADZONE = 0.2
 
 local SCARE_WAIT = 8 -- max seconds to wait for the death jumpscare to finish
 --// END CONFIG --------------------------------------------------
@@ -235,6 +243,17 @@ local yaw, pitch, dist = 0, -0.22, CAM_DISTANCE
 local lastFocus = nil
 local lightPart = nil
 local menuClickedAt = 0
+local padLook = Vector2.zero -- the right stick (controller look-around)
+
+local function updateHint()
+	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+		hintLabel.Text = "D-pad / LB RB to switch   -   right stick to look   -   [X] main menu"
+	else
+		hintLabel.Text = "Left / Right to switch   -   hold right mouse to look   -   scroll to zoom"
+	end
+end
+updateHint()
+UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(updateHint)
 
 local function isAlive(plr)
 	local char = plr.Character
@@ -343,6 +362,7 @@ local function stopSpectating()
 		return
 	end
 	spectating = false
+	padLook = Vector2.zero
 	player:SetAttribute("Spectating", nil)
 	gui.Enabled = false
 	target = nil
@@ -397,8 +417,15 @@ RunService:BindToRenderStep("SpinetinglerSpectate", Enum.RenderPriority.Camera.V
 			lastFocus = focus
 		end
 
+		-- the right stick looks around
+		local stickOn = padLook.Magnitude > STICK_DEADZONE
+		if stickOn then
+			yaw -= padLook.X * STICK_SPEED * dt
+			pitch = math.clamp(pitch + padLook.Y * STICK_SPEED * 0.6 * dt, -1.3, 0.7)
+		end
+
 		-- swing in behind them unless the player is looking around
-		if AUTO_ALIGN > 0 and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+		if AUTO_ALIGN > 0 and not stickOn and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
 			local diff = ((behindYaw(target) - yaw + math.pi) % (math.pi * 2)) - math.pi
 			yaw += diff * (1 - math.exp(-AUTO_ALIGN * dt))
 		end
@@ -452,6 +479,8 @@ UserInputService.InputChanged:Connect(function(input, processed)
 			yaw -= input.Delta.X * MOUSE_SENSITIVITY
 			pitch = math.clamp(pitch - input.Delta.Y * MOUSE_SENSITIVITY, -1.3, 0.7)
 		end
+	elseif input.KeyCode == Enum.KeyCode.Thumbstick2 then
+		padLook = Vector2.new(input.Position.X, input.Position.Y)
 	elseif input.UserInputType == Enum.UserInputType.MouseWheel and not processed then
 		dist = math.clamp(dist - input.Position.Z * 1.5, MIN_DISTANCE, MAX_DISTANCE)
 	end
@@ -464,7 +493,7 @@ nextBtn.MouseButton1Click:Connect(function()
 	switchTarget(1)
 end)
 
-menuBtn.MouseButton1Click:Connect(function()
+local function goToMenu()
 	if os.clock() - menuClickedAt < 3 or player:GetAttribute("RunOver") then
 		return
 	end
@@ -481,6 +510,12 @@ menuBtn.MouseButton1Click:Connect(function()
 			menuBtn.Text = MENU_BUTTON_TEXT
 		end
 	end)
+end
+menuBtn.MouseButton1Click:Connect(goToMenu)
+UserInputService.InputBegan:Connect(function(input)
+	if spectating and input.KeyCode == MENU_PAD then
+		goToMenu()
+	end
 end)
 
 --// EVERYONE DEAD MESSAGE ---------------------------------------

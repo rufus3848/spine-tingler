@@ -21,6 +21,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
@@ -29,6 +30,7 @@ local make, label, tween = HorrorUI.make, HorrorUI.label, HorrorUI.tween
 --// CONFIG ------------------------------------------------------
 local TOGGLE_KEY = Enum.KeyCode.G
 local TOGGLE_PAD = Enum.KeyCode.ButtonY
+local LOCK_PAD = Enum.KeyCode.ButtonX -- controller: hold X to lock in (A picks an answer)
 local HOLD_TIME = 1.0 -- seconds to hold LOCK IN
 local OPEN_DELAY = 1.5 -- seconds after it finishes its bow (and starts asking) before the puzzle screen slides up
 local PANEL_SIZE = Vector2.new(860, 600)
@@ -205,7 +207,7 @@ local stampSubStroke = make("UIStroke", { Color = Color3.new(0, 0, 0), Thickness
 local stampShade = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.black, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 35 }, panel)
 
 -- a Modal button frees the mouse from first person while the panel is out
-local modal = make("TextButton", { Size = UDim2.fromOffset(0, 0), BackgroundTransparency = 1, Text = "", Modal = true, Visible = false }, gui)
+local modal = make("TextButton", { Size = UDim2.fromOffset(0, 0), BackgroundTransparency = 1, Text = "", Modal = true, Visible = false, Selectable = false }, gui)
 
 local function showStamp(text, sub, color, hold)
 	stamp.Text = text
@@ -271,6 +273,15 @@ local function canAnswer()
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	return hum ~= nil and hum.Health > 0 and not char:GetAttribute("Downed")
+end
+
+local function usingPad()
+	return UserInputService.PreferredInput == Enum.PreferredInput.Gamepad
+end
+
+-- only the player the Host picked can lock in
+local function isAnswerer()
+	return state ~= nil and state.answererId == myId()
 end
 
 local function sendPick(key)
@@ -638,8 +649,31 @@ local function rebuildIfNeeded()
 	HorrorUI.glitch(title, 0.3)
 end
 
+-- with a controller, the selection box sits on the puzzle while it's out, and comes off when it's put away
+local function updateSelection()
+	local sel = GuiService.SelectedObject
+	local inGui = sel ~= nil and sel:IsDescendantOf(gui)
+	if not (state and open and usingPad()) then
+		if inGui then
+			GuiService.SelectedObject = nil
+		end
+		return
+	end
+	if inGui and sel.Visible then
+		return
+	end
+	for _, d in ipairs(content:GetDescendants()) do
+		if d:IsA("GuiButton") and d.Visible then
+			GuiService.SelectedObject = d
+			return
+		end
+	end
+end
+
 local function refresh()
 	setVisible()
+	updateSelection()
+	hideBtn.Text = usingPad() and "[Y]  LOOK AROUND" or "[G]  LOOK AROUND"
 	if not state then
 		return
 	end
@@ -661,8 +695,22 @@ local function refresh()
 	if built and pz then
 		built.drawer.update(built.data, pz)
 	end
-	local ok = canAnswer() and myPick ~= nil
-	lockText.Text = state.phase == "Asking" and (ok and "HOLD TO LOCK IN" or "PICK AN ANSWER") or "..."
+	local mineToAnswer = isAnswerer()
+	local ok = canAnswer() and mineToAnswer and myPick ~= nil
+	if state.phase ~= "Asking" then
+		lockText.Text = "..."
+	elseif not mineToAnswer then
+		lockText.Text = "NOT YOUR TURN"
+	else
+		lockText.Text = ok and (usingPad() and "HOLD [X] TO LOCK IN" or "HOLD TO LOCK IN") or "PICK AN ANSWER"
+	end
+	if mineToAnswer then
+		warnLabel.Text = "YOU must answer for the group. If it's wrong, someone at random gets eaten."
+		warnLabel.TextColor3 = C.bloodBright
+	else
+		warnLabel.Text = string.upper(state.answerer or "someone") .. " must answer. Point to help. Wrong = someone random is eaten."
+		warnLabel.TextColor3 = C.muted
+	end
 	lockText.TextColor3 = ok and C.text or C.dim
 	lockStroke.Color = ok and C.bloodBright or C.charcoal
 	lockBtn.BackgroundColor3 = ok and C.crimson or C.black
@@ -676,7 +724,7 @@ RunService.RenderStepped:Connect(function()
 	local left = state.deadline and math.max(0, state.deadline - workspace:GetServerTimeNow()) or (state.remaining or 0)
 	local txt = string.format("%02d:%02d", math.floor(left / 60), math.floor(left % 60))
 	timerLabel.Text = txt
-	pillText.Text = "THE HOST IS WAITING  ·  [G] TO ANSWER  ·  " .. txt
+	pillText.Text = "THE HOST IS WAITING  ·  " .. (usingPad() and "[Y]" or "[G]") .. " TO ANSWER  ·  " .. txt
 	timerBar.Size = UDim2.fromScale(math.clamp(left / 150, 0, 1), 1)
 	local hurry = left <= 25 and state.phase == "Asking" and state.deadline ~= nil
 	local pulse = hurry and (0.5 + 0.5 * math.sin(os.clock() * 8)) or 0
@@ -692,8 +740,8 @@ local function cancelHold()
 	holding = false
 	tween(lockFill, 0.15, { Size = UDim2.fromScale(0, 1) })
 end
-lockBtn.MouseButton1Down:Connect(function()
-	if not (canAnswer() and myPick) then
+local function beginHold()
+	if holding or not (canAnswer() and isAnswerer() and myPick) then
 		return
 	end
 	holding = true
@@ -704,7 +752,7 @@ lockBtn.MouseButton1Down:Connect(function()
 	local id = state.id
 	local key = myPick
 	task.delay(HOLD_TIME, function()
-		if holding and os.clock() - holdStart >= HOLD_TIME - 0.05 and state and state.id == id and myPick == key and canAnswer() then
+		if holding and os.clock() - holdStart >= HOLD_TIME - 0.05 and state and state.id == id and myPick == key and canAnswer() and isAnswerer() then
 			holding = false
 			HorrorUI.playSound("click")
 			lockText.Text = "LOCKED IN"
@@ -714,8 +762,20 @@ lockBtn.MouseButton1Down:Connect(function()
 			end)
 		end
 	end)
-end)
+end
+lockBtn.MouseButton1Down:Connect(beginHold)
 lockBtn.MouseButton1Up:Connect(cancelHold)
+-- controller: hold X (while the puzzle is out)
+UserInputService.InputBegan:Connect(function(input)
+	if input.KeyCode == LOCK_PAD and state and open then
+		beginHold()
+	end
+end)
+UserInputService.InputEnded:Connect(function(input)
+	if input.KeyCode == LOCK_PAD and holding then
+		cancelHold()
+	end
+end)
 lockBtn.MouseLeave:Connect(function()
 	if holding then
 		cancelHold()
@@ -831,4 +891,5 @@ player.CharacterAdded:Connect(function()
 	refresh()
 end)
 
+UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(refresh)
 setVisible()

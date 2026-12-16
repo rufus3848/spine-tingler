@@ -57,6 +57,8 @@ end
 
 --// CONFIG ------------------------------------------------------
 local SPRINT_KEY = Enum.KeyCode.LeftShift
+local SPRINT_PAD = Enum.KeyCode.ButtonL3 -- controller: click the left stick to sprint (until you stop running forward)
+local CROUCH_PAD = Enum.KeyCode.ButtonB -- controller: hold B to crouch (press it while sprinting to slide)
 
 local WALK_SPEED = 12
 local SPRINT_SPEED = 38
@@ -415,8 +417,23 @@ end)
 
 --// INPUT -------------------------------------------------------
 -- Read straight from the keyboard, so nothing in Roblox can swallow the key
+local padSprint = false -- controller sprint is a toggle (holding a stick click while steering is awkward)
+UserInputService.InputBegan:Connect(function(input)
+	if input.KeyCode == SPRINT_PAD then
+		padSprint = not padSprint
+	end
+end)
+local function padDown(key)
+	for _, pad in ipairs(UserInputService:GetConnectedGamepads()) do
+		if UserInputService:IsGamepadButtonDown(pad, key) then
+			return true
+		end
+	end
+	return false
+end
+
 local function sprintHeld()
-	return UserInputService:IsKeyDown(SPRINT_KEY) and UserInputService:GetFocusedTextBox() == nil
+	return (UserInputService:IsKeyDown(SPRINT_KEY) or padSprint) and UserInputService:GetFocusedTextBox() == nil
 end
 
 local function crouchHeld()
@@ -428,7 +445,7 @@ local function crouchHeld()
 			return true
 		end
 	end
-	return false
+	return padDown(CROUCH_PAD)
 end
 
 -- one-shot sounds from SpinetinglerSFX ("slideStart", "hopLand")
@@ -546,6 +563,9 @@ local function step(dt)
 	local look = cam.CFrame.LookVector
 	local flatLook = Vector3.new(look.X, 0, look.Z)
 	local forwardish = moving and flatLook.Magnitude > 0.01 and moveDir:Dot(flatLook.Unit) > 0.35
+	if not forwardish then
+		padSprint = false -- (the controller sprint switches off when you stop running forward)
+	end
 
 	-- "On the ground" ignores brief bumps, so the bob doesn't stutter over small steps
 	if hum.FloorMaterial ~= Enum.Material.Air then
