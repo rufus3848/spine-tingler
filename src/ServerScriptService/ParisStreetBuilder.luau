@@ -616,7 +616,87 @@ function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
 
 	-- 7a. CLASS LOCKERS: five old steel kit lockers on the left pavement, one per class, open
 	-- fronted (no doors) with that class's jacket inside. Press E at one to take that class (one player per class).
-	local lockerX = -FACADE_X + 1.2 -- (against the building fronts, doors facing the road)
+	-- What each class's locker holds (locker space: x across, y up from the pavement, -z = out towards
+	-- the road; the open space is about x -1.2..1.2, y 0.3..4.9, z -0.7..0.5).
+	local WOOD = Color3.fromRGB(110, 78, 46)
+	local STEEL_BRIGHT = Color3.fromRGB(150, 152, 150)
+	local function bit(l, name, size, cf, color, material, extra)
+		return part(l, name, size, cf, color, material, deco(extra))
+	end
+	local CYL = { Shape = Enum.PartType.Cylinder }
+	local CLASS_KIT = {
+		Medic = function(l, cf) -- a first-aid case hanging on the rail, bandage rolls and a bottle
+			local case = cf * CFrame.new(0, 3.3, 0)
+			bit(l, "Medkit", Vector3.new(1.7, 1.2, 0.6), case, Color3.fromRGB(214, 208, 194), Enum.Material.SmoothPlastic)
+			bit(l, "Cross", Vector3.new(0.9, 0.26, 0.05), case * CFrame.new(0, 0, -0.32), Color3.fromRGB(170, 24, 20), Enum.Material.SmoothPlastic)
+			bit(l, "Cross", Vector3.new(0.26, 0.9, 0.05), case * CFrame.new(0, 0, -0.32), Color3.fromRGB(170, 24, 20), Enum.Material.SmoothPlastic)
+			bit(l, "Handle", Vector3.new(0.7, 0.12, 0.14), case * CFrame.new(0, 0.75, 0), Color3.fromRGB(40, 40, 40), Enum.Material.SmoothPlastic)
+			bit(l, "Strap", Vector3.new(0.06, 0.6, 0.06), case * CFrame.new(0, 1.05, 0.1), Color3.fromRGB(40, 40, 40), Enum.Material.Fabric)
+			for k, x in ipairs({ -0.6, -0.15 }) do
+				bit(l, "Bandage", Vector3.new(0.45, 0.5, 0.5), cf * CFrame.new(x, 0.55, -0.1 + k * 0.15) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(226, 222, 212), Enum.Material.Fabric, CYL)
+			end
+			bit(l, "Bottle", Vector3.new(0.3, 0.75, 0.3), cf * CFrame.new(0.65, 0.68, 0), Color3.fromRGB(120, 60, 30), Enum.Material.Glass, { Transparency = 0.25 })
+			bit(l, "Cap", Vector3.new(0.18, 0.12, 0.18), cf * CFrame.new(0.65, 1.11, 0), Color3.fromRGB(230, 230, 230), Enum.Material.SmoothPlastic)
+		end,
+		Scout = function(l, cf) -- night goggles hanging by their strap, binoculars below
+			local g = cf * CFrame.new(0, 3.75, -0.05)
+			for _, x in ipairs({ -0.36, 0.36 }) do
+				bit(l, "GoggleTube", Vector3.new(0.5, 0.5, 0.5), g * CFrame.new(x, 0, -0.05) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(34, 36, 34), Enum.Material.Metal, CYL)
+				bit(l, "GoggleLens", Vector3.new(0.05, 0.4, 0.4), g * CFrame.new(x, 0, -0.32) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(90, 220, 120), Enum.Material.Neon, { Shape = Enum.PartType.Cylinder, Transparency = 0.3 })
+			end
+			bit(l, "GoggleBridge", Vector3.new(0.3, 0.2, 0.3), g, Color3.fromRGB(30, 30, 30), Enum.Material.Metal)
+			bit(l, "GoggleStrap", Vector3.new(1.5, 0.14, 0.05), g * CFrame.new(0, 0, 0.25), Color3.fromRGB(30, 30, 28), Enum.Material.Fabric)
+			for _, x in ipairs({ -0.55, 0.55 }) do
+				bit(l, "GoggleStrap", Vector3.new(0.12, 0.75, 0.05), g * CFrame.new(x * 0.5, 0.45, 0.25) * CFrame.Angles(0, 0, math.rad(x > 0 and -35 or 35)), Color3.fromRGB(30, 30, 28), Enum.Material.Fabric)
+			end
+			local bino = cf * CFrame.new(0, 2.1, 0)
+			for _, x in ipairs({ -0.27, 0.27 }) do
+				bit(l, "Barrel", Vector3.new(0.9, 0.42, 0.42), bino * CFrame.new(x, 0, 0) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(46, 50, 40), Enum.Material.Metal, CYL)
+				bit(l, "Glass", Vector3.new(0.04, 0.32, 0.32), bino * CFrame.new(x, 0, -0.47) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(60, 90, 110), Enum.Material.Glass, { Shape = Enum.PartType.Cylinder, Reflectance = 0.3 })
+			end
+			bit(l, "Hinge", Vector3.new(0.2, 0.2, 0.7), bino, Color3.fromRGB(28, 28, 28), Enum.Material.Metal)
+			bit(l, "NeckStrap", Vector3.new(0.06, 1.4, 0.05), bino * CFrame.new(0, 1.0, 0.15), Color3.fromRGB(30, 30, 28), Enum.Material.Fabric)
+		end,
+		Brawler = function(l, cf, color) -- a pair of taped boxing gloves on the rail, an iron pipe leaning in the corner
+			for _, x in ipairs({ -0.45, 0.4 }) do
+				local glove = cf * CFrame.new(x, 3.45, -0.05) * CFrame.Angles(0, 0, math.rad(x * 14))
+				bit(l, "Glove", Vector3.new(0.85, 1.0, 0.8), glove, color:Lerp(Color3.new(0, 0, 0), 0.25), Enum.Material.Leather, { Shape = Enum.PartType.Ball })
+				bit(l, "Cuff", Vector3.new(0.5, 0.55, 0.55), glove * CFrame.new(0, 0.6, 0) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(220, 214, 200), Enum.Material.Fabric, CYL)
+				bit(l, "Lace", Vector3.new(0.05, 0.6, 0.05), glove * CFrame.new(0, 1.05, 0.05), Color3.fromRGB(200, 196, 186), Enum.Material.Fabric)
+			end
+			bit(l, "Pipe", Vector3.new(4.2, 0.26, 0.26), cf * CFrame.new(0.85, 2.15, 0.2) * CFrame.Angles(0, 0, math.rad(84)), Color3.fromRGB(70, 60, 52), Enum.Material.CorrodedMetal, CYL)
+			bit(l, "Tape", Vector3.new(0.6, 0.3, 0.3), cf * CFrame.new(0.95, 1.2, 0.2) * CFrame.Angles(0, 0, math.rad(84)), Color3.fromRGB(30, 30, 30), Enum.Material.Fabric, CYL)
+		end,
+		Miner = function(l, cf) -- a pickaxe leaning against the back, a hard hat with its lamp on the floor
+			local pick = cf * CFrame.new(-0.35, 2.4, 0.15) * CFrame.Angles(0, 0, math.rad(-8))
+			bit(l, "Handle", Vector3.new(0.2, 4.0, 0.2), pick, WOOD, Enum.Material.Wood)
+			local head = pick * CFrame.new(0, 1.95, 0)
+			bit(l, "Collar", Vector3.new(0.34, 0.4, 0.34), head, Color3.fromRGB(60, 60, 58), Enum.Material.Metal)
+			for _, sx in ipairs({ -1, 1 }) do
+				local arm = head * CFrame.new(sx * 0.5, -0.05, 0) * CFrame.Angles(0, 0, math.rad(sx * -10))
+				bit(l, "PickArm", Vector3.new(0.75, 0.22, 0.22), arm, STEEL_BRIGHT, Enum.Material.Metal)
+				bit(l, "PickPoint", Vector3.new(0.4, 0.14, 0.14), arm * CFrame.new(sx * 0.5, -0.08, 0) * CFrame.Angles(0, 0, math.rad(sx * -18)), STEEL_BRIGHT, Enum.Material.Metal)
+			end
+			local hat = cf * CFrame.new(0.55, 0.3, -0.1)
+			bit(l, "HardHat", Vector3.new(1.0, 1.0, 1.0), hat * CFrame.new(0, 0.3, 0), Color3.fromRGB(196, 150, 36), Enum.Material.SmoothPlastic, { Shape = Enum.PartType.Ball })
+			bit(l, "Brim", Vector3.new(0.08, 1.3, 1.3), hat * CFrame.new(0, 0.32, 0) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(180, 138, 30), Enum.Material.SmoothPlastic, CYL)
+			bit(l, "HatLamp", Vector3.new(0.1, 0.28, 0.28), hat * CFrame.new(0, 0.55, -0.48) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(255, 236, 180), Enum.Material.Neon, { Shape = Enum.PartType.Cylinder, CastShadow = false })
+		end,
+		Carpenter = function(l, cf) -- a claw hammer and a handsaw on the rail, offcut planks leaning at the back
+			local hammer = cf * CFrame.new(-0.75, 3.55, -0.1)
+			bit(l, "HammerHandle", Vector3.new(0.16, 1.6, 0.16), hammer, WOOD, Enum.Material.Wood)
+			bit(l, "HammerHead", Vector3.new(0.75, 0.26, 0.26), hammer * CFrame.new(0.08, 0.85, 0), STEEL_BRIGHT, Enum.Material.Metal)
+			bit(l, "HammerClaw", Vector3.new(0.3, 0.12, 0.2), hammer * CFrame.new(-0.42, 0.92, 0) * CFrame.Angles(0, 0, math.rad(-25)), STEEL_BRIGHT, Enum.Material.Metal)
+			local saw = cf * CFrame.new(0.3, 3.3, -0.2)
+			bit(l, "SawBlade", Vector3.new(1.15, 0.55, 0.04), saw * CFrame.new(-0.1, 0, 0), Color3.fromRGB(205, 206, 200), Enum.Material.Metal)
+			bit(l, "SawHandle", Vector3.new(0.4, 0.6, 0.12), saw * CFrame.new(0.66, 0.08, 0), WOOD, Enum.Material.Wood)
+			for k, x in ipairs({ -0.3, 0.25, 0.7 }) do
+				bit(l, "Plank", Vector3.new(0.5, 3.4 - k * 0.3, 0.12), cf * CFrame.new(x, 2.0 - k * 0.15, 0.38) * CFrame.Angles(math.rad(-6), 0, math.rad(4 - k * 3)), Color3.fromRGB(190, 150, 96):Lerp(WOOD, k * 0.15), Enum.Material.WoodPlanks)
+			end
+			bit(l, "NailTin", Vector3.new(0.5, 0.35, 0.5), cf * CFrame.new(-0.6, 0.48, -0.2), Color3.fromRGB(90, 92, 86), Enum.Material.Metal)
+		end,
+	}
+	local lockerX = -FACADE_X + 1.2 -- (against the building fronts, open fronts facing the road)
 	for i, id in ipairs(ClassConfig.ORDER) do
 		local def = ClassConfig.get(id)
 		local z = 19 + (i - 1) * 3.4
@@ -633,18 +713,17 @@ function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
 		part(l, "Inside", Vector3.new(2.5, 5.6, 0.05), cf * CFrame.new(0, 3, 0.48), Color3.fromRGB(20, 21, 22), Enum.Material.Metal, deco())
 		part(l, "Shelf", Vector3.new(2.5, 0.08, 1.2), cf * CFrame.new(0, 5, 0), STEEL, Enum.Material.Metal, deco())
 		part(l, "Stripe", Vector3.new(2.82, 0.3, 0.05), cf * CFrame.new(0, 5.8, -0.82), def.color, Enum.Material.SmoothPlastic, deco())
-		-- the class jacket on a hanger, and its helmet and boots
+		-- the class's kit inside (CLASS_KIT above), hung off the rail or set on the floor
 		part(l, "Rail", Vector3.new(2.4, 0.08, 0.08), cf * CFrame.new(0, 4.6, 0.1), IRON, Enum.Material.Metal, deco())
-		part(l, "Jacket", Vector3.new(1.6, 2.4, 0.5), cf * CFrame.new(0, 3.3, 0.1), def.color, Enum.Material.Fabric, deco())
-		part(l, "JacketSleeve", Vector3.new(0.4, 2, 0.4), cf * CFrame.new(-0.92, 3.4, 0.1) * CFrame.Angles(0, 0, math.rad(-6)), def.color, Enum.Material.Fabric, deco())
-		part(l, "JacketSleeve", Vector3.new(0.4, 2, 0.4), cf * CFrame.new(0.92, 3.4, 0.1) * CFrame.Angles(0, 0, math.rad(6)), def.color, Enum.Material.Fabric, deco())
-		part(l, "Helmet", Vector3.new(0.9, 0.9, 0.9), cf * CFrame.new(0.5, 5.45, 0), def.color:Lerp(Color3.new(0, 0, 0), 0.35), Enum.Material.SmoothPlastic, deco({ Shape = Enum.PartType.Ball }))
-		part(l, "Boots", Vector3.new(1.4, 0.6, 0.7), cf * CFrame.new(0, 0.6, 0), Color3.fromRGB(26, 22, 20), Enum.Material.Leather, deco())
+		local kit = CLASS_KIT[id]
+		if kit then
+			kit(l, cf, def.color)
+		end
 		-- a weak work light inside, so the colours read at night
 		local inner = part(l, "Lamp", Vector3.new(0.3, 0.1, 0.3), cf * CFrame.new(0, 5.88, 0), Color3.fromRGB(240, 228, 200), Enum.Material.Neon, deco({ CastShadow = false }))
 		local light = Instance.new("PointLight")
-		light.Range = 6
-		light.Brightness = 0.9
+		light.Range = 7
+		light.Brightness = 1.8
 		light.Color = Color3.fromRGB(255, 224, 180)
 		light.Shadows = false
 		light.Parent = inner
