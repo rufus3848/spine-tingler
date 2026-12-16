@@ -652,7 +652,7 @@ function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
 		local plate = part(l, "Plate", Vector3.new(2.6, 0.9, 0.06), cf * CFrame.new(0, 6.6, -0.84), Color3.fromRGB(18, 18, 18), Enum.Material.SmoothPlastic, deco())
 		sign(plate, Enum.NormalId.Front, {
 			{ name = "Title", text = def.name, y = 0.04, h = 0.56, color = def.color:Lerp(Color3.new(1, 1, 1), 0.35) },
-			{ name = "Status", text = "FREE", y = 0.62, h = 0.32, font = Enum.Font.SpecialElite },
+			{ name = "Status", text = "", y = 0.62, h = 0.32, font = Enum.Font.SpecialElite },
 		})
 		prompt(body, "class", id, def.name, "Take this class")
 		l:SetAttribute("ClassId", id)

@@ -787,7 +787,7 @@ local function run()
 					setStatus(model, "TAKEN: " .. string.upper(other.DisplayName), C.dim)
 				else
 					setPrompt(pp, not ready, "Take this class")
-					setStatus(model, "FREE", C.text)
+					setStatus(model, "", C.text) -- (a free locker just shows its class)
 				end
 			elseif pathId then
 				local pp, led = promptIn(model), model:FindFirstChild("Led")
