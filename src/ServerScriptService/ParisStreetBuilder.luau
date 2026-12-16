@@ -1,0 +1,612 @@
+--[[
+	SPINETINGLER - The Paris street above the catacombs (server, builds parts only)
+	------------------------------------------------------------
+	ModuleScript in ServerScriptService (the game). IntroCutscene calls
+	ParisStreetBuilder.build(model, hole, holeHalf, helpers) once Room 1 exists; it builds the street
+	at street level around the sewer hole and returns the staging area StagingService uses.
+
+	THE PLACE: a narrow, empty side street far from the centre, 2-3 a.m. Wet cobbles, tall old
+	Haussmann buildings (balconies, shutters, mansard roofs, closed shop shutters), a few street lamps
+	(one failing, one dead), parked cars, rubbish bags and bins, low fog at both ends. One end is
+	closed by building-site hoarding; the other is fenced off ("rue barree") and looks down the street
+	to the Eiffel Tower, lit up on the skyline. The open sewer hole is in the middle of the road,
+	fenced off with police tape until the team is ready.
+
+	Everything is laid out in "street space": x across the street, z along it, y up, with the middle
+	of the hole at (0, 0, 0) on the road surface. The tower is along -z.
+
+	RETURNS (the staging area):
+	  spawns     points on the road where players appear (looking down the street at the hole)
+	  face       which way they face
+	  centre/half the walkable box (anyone outside it is put back)
+	  onAllReady()   the tape comes down and the hole glows (StagingService calls it)
+	  openForJump()  removes the invisible guard round the hole (IntroCutscene, players are anchored then)
+	The street is ModelStreamingMode Persistent (IntroCutscene sets that on the whole model).
+]]
+
+local CollectionService = game:GetService("CollectionService")
+local TweenService = game:GetService("TweenService")
+
+--// CONFIG ------------------------------------------------------
+local ROAD_HALF = 12 -- half the width of the cobbled road
+local FACADE_X = 16.5 -- the building fronts (pavements fill the gap)
+local WALK_Z = 56 -- the street is walkable from -WALK_Z to +WALK_Z
+local VISTA_Z = 230 -- how far the street carries on (unwalkable) towards the tower
+local TOWER_AT = Vector3.new(30, -34, -780) -- the Eiffel Tower's foot, in street space
+local TOWER_HEIGHT = 300
+local GUARD_HALF = 8.8 -- the invisible fence round the hole (half its width)
+local TAPE_HALF = 9.6 -- where the police barriers and tape stand
+local SEED = 1789
+
+local STONE = Color3.fromRGB(46, 43, 40)
+local COBBLE = Color3.fromRGB(44, 42, 40)
+local LIMESTONE = Color3.fromRGB(112, 104, 92) -- Haussmann stone (reads grey-blue at night)
+local SLATE_ROOF = Color3.fromRGB(46, 50, 56)
+local IRON = Color3.fromRGB(24, 26, 26)
+local LAMP_GREEN = Color3.fromRGB(28, 36, 32)
+local WARM = Color3.fromRGB(255, 176, 92)
+local SODIUM = Color3.fromRGB(255, 150, 60)
+local TOWER_GOLD = Color3.fromRGB(214, 128, 52)
+--// END CONFIG --------------------------------------------------
+
+local ParisStreetBuilder = {}
+
+function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
+	local part, slabWithHole, barrier = helpers.part, helpers.slabWithHole, helpers.barrier
+	local rng = Random.new(SEED)
+	local origin = CFrame.new(hole)
+
+	-- street space -> world
+	local function P(x, y, z)
+		return hole + Vector3.new(x, y, z)
+	end
+	local function C(x, y, z, ry)
+		return CFrame.new(P(x, y, z)) * CFrame.Angles(0, ry or 0, 0)
+	end
+	local function deco(props)
+		props = props or {}
+		props.CanCollide = false
+		props.CanQuery = false
+		props.CanTouch = false
+		return props
+	end
+
+	local folders = {}
+	local function folder(name)
+		if not folders[name] then
+			local f = Instance.new("Folder")
+			f.Name = name
+			f.Parent = m
+			folders[name] = f
+		end
+		return folders[name]
+	end
+
+	--// 1. THE ROAD, THE PAVEMENTS AND THE HOLE ---------------------
+	local ground = folder("Ground")
+	local zMin, zMax = -VISTA_Z - 20, WALK_Z + 30
+	local zMid, zLen = (zMin + zMax) / 2, zMax - zMin
+	-- (the road's hole is a little wider than the shaft, so its edges hide inside the brick walls)
+	for _, p in ipairs(slabWithHole(ground, "Street", P(0, -1, zMid), 2 * ROAD_HALF + 0.2, zLen, 2, hole.X, hole.Z, holeHalf + 0.3, COBBLE, Enum.Material.Cobblestone)) do
+		p.Reflectance = 0.04
+	end
+	for _, sx in ipairs({ -1, 1 }) do
+		-- (runs 4 studs under the buildings, so no gap shows at their feet)
+		local pw = FACADE_X - ROAD_HALF + 4
+		part(ground, "Pavement", Vector3.new(pw, 0.5, zLen), CFrame.new(P(sx * (ROAD_HALF + pw / 2), 0.25, zMid)), Color3.fromRGB(58, 56, 53), Enum.Material.Slate)
+		part(ground, "Kerb", Vector3.new(0.7, 0.6, zLen - 0.1), CFrame.new(P(sx * (ROAD_HALF + 0.35), 0.3, zMid)), Color3.fromRGB(72, 70, 66), Enum.Material.Granite)
+		part(ground, "Gutter", Vector3.new(1.2, 0.06, zLen - 0.2), CFrame.new(P(sx * (ROAD_HALF - 0.7), 0.03, zMid)), Color3.fromRGB(26, 26, 28), Enum.Material.Slate, deco({ Reflectance = 0.2 }))
+	end
+	-- the round stone collar around the opening
+	for i = 0, 23 do
+		local a = i / 24 * math.pi * 2
+		local pos = P(math.cos(a) * 7.05, 0.2 + (i % 2) * 0.04, math.sin(a) * 7.05) -- (neighbours overlap: alternate heights)
+		part(ground, "HoleRim", Vector3.new(2.6, 0.5, 2.1), CFrame.lookAt(pos, Vector3.new(hole.X, pos.Y, hole.Z)) * CFrame.Angles(0, 0, math.rad(rng:NextNumber(-3, 3))), STONE, Enum.Material.Granite)
+	end
+	-- corners of the square shaft under the collar, so the opening reads as round
+	for _, c in ipairs({ { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }) do
+		local pos = P(c[1] * (holeHalf - 0.9), -0.65, c[2] * (holeHalf - 0.9))
+		part(ground, "HoleCorner", Vector3.new(2.4, 1.2, 2.4), CFrame.lookAt(pos, Vector3.new(hole.X, pos.Y, hole.Z)) * CFrame.Angles(0, math.rad(45), 0), STONE, Enum.Material.Granite)
+	end
+	-- the road broken up round the hole: lifted cobbles, cracks, a dark stain spreading out
+	for i = 1, 22 do
+		local a = rng:NextNumber(0, math.pi * 2)
+		local r = rng:NextNumber(7.6, 11.5)
+		local s = rng:NextNumber(0.8, 2.2)
+		part(ground, "BrokenCobble", Vector3.new(s, rng:NextNumber(0.25, 0.6), s * rng:NextNumber(0.6, 1.2)), CFrame.new(P(math.cos(a) * r, 0.1, math.sin(a) * r)) * CFrame.Angles(math.rad(rng:NextNumber(-14, 14)), rng:NextNumber(0, 6.28), math.rad(rng:NextNumber(-14, 14))), Color3.fromRGB(40 + i % 3 * 4, 38, 36), Enum.Material.Cobblestone, deco())
+	end
+	for i = 1, 7 do
+		local a = i / 7 * math.pi * 2 + rng:NextNumber(-0.3, 0.3)
+		local len = rng:NextNumber(4, 9)
+		local from = Vector3.new(math.cos(a) * 7.6, 0, math.sin(a) * 7.6)
+		local mid = from + Vector3.new(math.cos(a), 0, math.sin(a)) * len / 2
+		part(ground, "Crack", Vector3.new(0.18, 0.04, len), CFrame.lookAt(P(mid.X, 0.02 + i * 0.002, mid.Z), P(mid.X + math.cos(a), 0.02 + i * 0.002, mid.Z + math.sin(a))) * CFrame.Angles(0, math.rad(rng:NextNumber(-12, 12)), 0), Color3.fromRGB(8, 8, 9), Enum.Material.SmoothPlastic, deco())
+	end
+	part(ground, "HoleStain", Vector3.new(0.04, 26, 26), CFrame.new(P(0, 0.015, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(18, 20, 18), Enum.Material.SmoothPlastic, deco({ Shape = Enum.PartType.Cylinder, Transparency = 0.45 }))
+	-- the iron cover, dragged off and left lying beside the hole
+	part(ground, "ManholeCover", Vector3.new(0.45, 11, 11), CFrame.new(P(10.6, 0.3, -4.5)) * CFrame.Angles(0, math.rad(20), math.rad(90)) * CFrame.Angles(math.rad(4), 0, 0), Color3.fromRGB(34, 33, 32), Enum.Material.DiamondPlate, { Shape = Enum.PartType.Cylinder, CanCollide = false })
+	-- puddles
+	for _ = 1, 12 do
+		local x = rng:NextNumber(-ROAD_HALF + 1, ROAD_HALF - 1)
+		local z = rng:NextNumber(-WALK_Z, WALK_Z)
+		if math.abs(x) > 11 or math.abs(z) > 11 then
+			part(ground, "Puddle", Vector3.new(0.05, rng:NextNumber(3, 9), rng:NextNumber(2, 6)), CFrame.new(P(x, 0.08, z)) * CFrame.Angles(0, rng:NextNumber(0, 6.28), math.rad(90)), Color3.fromRGB(14, 16, 20), Enum.Material.Glass, deco({ Reflectance = 0.3, Shape = Enum.PartType.Cylinder }))
+		end
+	end
+
+	--// 2. THE FENCE ROUND THE HOLE ----------------------------------
+	local guardParts = {}
+	for _, s in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+		local size = s[1] ~= 0 and Vector3.new(1, 12, GUARD_HALF * 2 + 1) or Vector3.new(GUARD_HALF * 2 + 1, 12, 1)
+		local g = part(m, "HoleGuard", size, CFrame.new(P(s[1] * GUARD_HALF, 6, s[2] * GUARD_HALF)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1, CanQuery = false, CanTouch = false, CastShadow = false })
+		table.insert(guardParts, g)
+	end
+	local tape = folder("PoliceTape")
+	for _, s in ipairs({ { 1, 0, math.rad(90) }, { -1, 0, math.rad(-90) }, { 0, 1, 0 }, { 0, -1, math.rad(180) } }) do
+		barrier(tape, C(s[1] * TAPE_HALF, 0, s[2] * TAPE_HALF, s[3] + math.rad(rng:NextNumber(-8, 8))))
+	end
+	-- traffic posts at the corners and the striped tape between them
+	local corners = {}
+	for _, c in ipairs({ { 1, 1 }, { 1, -1 }, { -1, -1 }, { -1, 1 } }) do
+		local pos = P(c[1] * TAPE_HALF, 0, c[2] * TAPE_HALF)
+		table.insert(corners, pos)
+		part(tape, "PostFoot", Vector3.new(1.4, 0.25, 1.4), CFrame.new(pos + Vector3.new(0, 0.125, 0)), Color3.fromRGB(30, 30, 30), Enum.Material.Plastic, deco())
+		part(tape, "Post", Vector3.new(0.6, 2.4, 0.6), CFrame.new(pos + Vector3.new(0, 1.45, 0)), Color3.fromRGB(190, 84, 30), Enum.Material.Plastic, deco())
+		part(tape, "PostBand", Vector3.new(0.66, 0.35, 0.66), CFrame.new(pos + Vector3.new(0, 1.9, 0)), Color3.fromRGB(200, 196, 186), Enum.Material.Plastic, deco())
+	end
+	for i = 1, 4 do
+		local a, b = corners[i] + Vector3.new(0, 2.4, 0), corners[i % 4 + 1] + Vector3.new(0, 2.25, 0)
+		part(tape, "Tape", Vector3.new(0.05, 0.25, (b - a).Magnitude), CFrame.lookAt((a + b) / 2, b), Color3.fromRGB(205, 180, 60), Enum.Material.SmoothPlastic, deco())
+	end
+
+	--// 3. THE BUILDINGS ----------------------------------------------
+	local buildings = folder("Buildings")
+
+	-- a strip of railing between two points (a balcony front)
+	local function railing(parent, a, b, height)
+		local len = (b - a).Magnitude
+		local mid = (a + b) / 2
+		local cf = CFrame.lookAt(mid, b)
+		part(parent, "Rail", Vector3.new(0.18, 0.18, len), cf + Vector3.new(0, height, 0), IRON, Enum.Material.Metal, deco())
+		part(parent, "Rail", Vector3.new(0.12, 0.12, len), cf + Vector3.new(0, 0.35, 0), IRON, Enum.Material.Metal, deco())
+		local n = math.max(2, math.floor(len / 1.6))
+		for i = 0, n do
+			local p = a:Lerp(b, i / n)
+			part(parent, "Baluster", Vector3.new(0.1, height - 0.3, 0.1), CFrame.new(p + Vector3.new(0, (height + 0.3) / 2, 0)), IRON, Enum.Material.Metal, deco())
+		end
+	end
+
+	-- One building: `front` = the middle of its street face at road level, `faceDir` points out into
+	-- the street. `detail`: full windows, balconies and shopfront (false: a lit block in the distance).
+	local function building(front, faceDir, width, floors, detail)
+		local b = Instance.new("Model")
+		b.Name = "Building"
+		local storey = 6.4
+		local groundH = 8
+		local bodyH = groundH + floors * storey
+		local depth = 22
+		local cf = CFrame.lookAt(front, front + faceDir) -- (-Z of cf points out into the street... lookAt's front is -Z)
+		-- (so "out of the facade" is cf.LookVector; the body sits behind the front)
+		local tint = rng:NextNumber(-8, 8)
+		local stone = Color3.fromRGB(LIMESTONE.R * 255 + tint, LIMESTONE.G * 255 + tint, LIMESTONE.B * 255 + tint)
+		part(b, "Body", Vector3.new(width, bodyH, depth), cf * CFrame.new(0, bodyH / 2, depth / 2), stone, Enum.Material.Limestone)
+		-- mansard roof: a sloped slate band and a flat top, with chimney stacks
+		local roofH = 7
+		-- (a wedge's slope faces its -Z: here that is the street, so it rises away from the facade)
+		local mansard = Instance.new("WedgePart")
+		mansard.Name = "Mansard"
+		mansard.Anchored = true
+		mansard.Size = Vector3.new(width - 0.2, roofH, 4)
+		mansard.CFrame = cf * CFrame.new(0, bodyH + roofH / 2, 2)
+		mansard.Color = SLATE_ROOF
+		mansard.Material = Enum.Material.Slate
+		mansard.Parent = b
+		part(b, "Roof", Vector3.new(width - 0.2, roofH, depth - 4), cf * CFrame.new(0, bodyH + roofH / 2, 4 + (depth - 4) / 2), SLATE_ROOF, Enum.Material.Slate)
+		part(b, "Cornice", Vector3.new(width + 0.6, 0.8, 1.2), cf * CFrame.new(0, bodyH + 0.1, -0.2), Color3.fromRGB(96, 90, 80), Enum.Material.Limestone)
+		for _ = 1, rng:NextInteger(1, 3) do
+			part(b, "Chimney", Vector3.new(2.2, rng:NextNumber(3, 5), 1.6), cf * CFrame.new(rng:NextNumber(-width / 2 + 2, width / 2 - 2), bodyH + roofH + 1.5, rng:NextNumber(6, depth - 3)), Color3.fromRGB(70, 52, 44), Enum.Material.Brick)
+		end
+
+		local cols = math.max(2, math.floor(width / 5.2))
+		local spacing = width / cols
+		local out = cf * CFrame.new(0, 0, -0.1) -- (just proud of the facade)
+		for floor = 1, floors do
+			local y = groundH + (floor - 1) * storey + storey * 0.55
+			-- the "noble floor" (2nd) and the 5th get a continuous balcony
+			local continuous = detail and (floor == 1 or floor == 4)
+			for c = 1, cols do
+				local x = -width / 2 + spacing * (c - 0.5)
+				local lit = rng:NextNumber() < (detail and 0.07 or 0.14)
+				local w = part(b, "Window", Vector3.new(2.4, 4, 0.2), out * CFrame.new(x, y, 0), lit and Color3.fromRGB(255, 180, 100) or Color3.fromRGB(8, 9, 12), lit and Enum.Material.Neon or Enum.Material.Glass, deco({ Transparency = lit and 0.45 or 0, Reflectance = lit and 0 or 0.15 }))
+				if lit and detail then
+					local l = Instance.new("PointLight")
+					l.Range = 9
+					l.Brightness = 0.35
+					l.Color = WARM
+					l.Parent = w
+				end
+				if detail then
+					-- tall shutters, many closed for the night
+					local shut = rng:NextNumber()
+					if shut < 0.35 and not lit then
+						part(b, "Shutter", Vector3.new(2.5, 4.1, 0.25), out * CFrame.new(x, y, -0.1), Color3.fromRGB(58, 64, 60), Enum.Material.Wood, deco())
+					elseif shut < 0.7 then
+						for _, sx in ipairs({ -1, 1 }) do
+							part(b, "Shutter", Vector3.new(1.2, 4.1, 0.2), out * CFrame.new(x + sx * 1.95, y, -0.15) * CFrame.Angles(0, math.rad(sx * 18), 0), Color3.fromRGB(58, 64, 60), Enum.Material.Wood, deco())
+						end
+					end
+					part(b, "Sill", Vector3.new(3, 0.3, 0.6), out * CFrame.new(x, y - 2.2, -0.3), Color3.fromRGB(96, 90, 80), Enum.Material.Limestone, deco())
+					if not continuous and rng:NextNumber() < 0.35 then
+						-- a little "Juliet" balcony on this window
+						local a = (out * CFrame.new(x - 1.5, y - 2.1, -0.9)).Position
+						local bb = (out * CFrame.new(x + 1.5, y - 2.1, -0.9)).Position
+						part(b, "BalconyFloor", Vector3.new(3.4, 0.25, 1.1), out * CFrame.new(x, y - 2.2, -0.5), Color3.fromRGB(80, 76, 70), Enum.Material.Limestone, deco())
+						railing(b, a, bb, 1.6)
+					end
+				end
+			end
+			if continuous then
+				local by = groundH + (floor - 1) * storey + storey * 0.55 - 2.2
+				part(b, "BalconyFloor", Vector3.new(width - 0.4, 0.35, 1.6), out * CFrame.new(0, by, -0.8), Color3.fromRGB(84, 80, 74), Enum.Material.Limestone, deco())
+				local a = (out * CFrame.new(-width / 2 + 0.3, by + 0.15, -1.5)).Position
+				local bb = (out * CFrame.new(width / 2 - 0.3, by + 0.15, -1.5)).Position
+				railing(b, a, bb, 2)
+			end
+		end
+		-- string course between the ground floor and the rest
+		part(b, "Course", Vector3.new(width, 0.6, 0.6), out * CFrame.new(0, groundH - 0.3, -0.3), Color3.fromRGB(96, 90, 80), Enum.Material.Limestone, deco())
+
+		if detail then
+			-- the ground floor: a closed shop (steel roller shutter) or a big wooden door
+			if rng:NextNumber() < 0.6 then
+				local sw = math.min(width - 4, 10)
+				part(b, "ShopShutter", Vector3.new(sw, 5.4, 0.2), out * CFrame.new(0, 2.7, -0.05), Color3.fromRGB(62, 62, 60), Enum.Material.CorrodedMetal, deco())
+				part(b, "ShopSign", Vector3.new(sw, 1.4, 0.3), out * CFrame.new(0, 6.3, -0.15), Color3.fromRGB(28, 30, 34), Enum.Material.Wood, deco())
+				for i = 1, 6 do
+					part(b, "ShutterSlat", Vector3.new(sw - 0.1, 0.08, 0.26), out * CFrame.new(0, 0.4 + i * 0.8, -0.08), Color3.fromRGB(40, 40, 40), Enum.Material.Metal, deco())
+				end
+			else
+				part(b, "Door", Vector3.new(3.6, 6.2, 0.25), out * CFrame.new(rng:NextNumber(-width / 4, width / 4), 3.1, -0.05), Color3.fromRGB(34, 28, 24), Enum.Material.Wood, deco())
+			end
+		end
+		b.Parent = buildings
+		return b
+	end
+
+	-- both sides of the street, from the closed end to far down towards the tower
+	for _, sx in ipairs({ -1, 1 }) do
+		local z = WALK_Z + 26
+		while z > -VISTA_Z do
+			local width = rng:NextNumber(16, 22)
+			local zc = z - width / 2
+			local near = zc > -WALK_Z - 20
+			building(P(sx * FACADE_X, 0, zc), Vector3.new(-sx, 0, 0), width, rng:NextInteger(5, 6), near)
+			z -= width + 0.05
+		end
+	end
+	-- the closed end: a building right across the street
+	building(P(0, 0, WALK_Z + 30), Vector3.new(0, 0, -1), 2 * FACADE_X + 8, 6, true)
+	-- the far end: a cross street, then lower roofs, then the city
+	building(P(-FACADE_X - 30, 0, -VISTA_Z - 26), Vector3.new(0, 0, 1), 40, 5, false)
+	building(P(FACADE_X + 30, 0, -VISTA_Z - 26), Vector3.new(0, 0, 1), 40, 5, false)
+
+	-- the distant city: dark blocks with a few lit windows, fading into the haze
+	local city = folder("DistantCity")
+	for i = 1, 34 do
+		local x = rng:NextNumber(-420, 420)
+		local z = rng:NextNumber(-VISTA_Z - 90, -VISTA_Z - 620)
+		if math.abs(x - TOWER_AT.X) > 70 or z > TOWER_AT.Z + 150 then
+			local h = rng:NextNumber(30, 70)
+			local w, d = rng:NextNumber(30, 70), rng:NextNumber(30, 70)
+			local blk = part(city, "Block", Vector3.new(w, h, d), CFrame.new(P(x, -30 + h / 2, z)), Color3.fromRGB(26, 26, 30), Enum.Material.Concrete, deco({ CastShadow = false }))
+			for _ = 1, rng:NextInteger(2, 7) do
+				part(city, "Lit", Vector3.new(rng:NextNumber(1.5, 4), 2, 0.3), blk.CFrame * CFrame.new(rng:NextNumber(-w / 2 + 2, w / 2 - 2), rng:NextNumber(-h / 2 + 4, h / 2 - 3), d / 2 + 0.1), Color3.fromRGB(255, 186, 110), Enum.Material.Neon, deco({ Transparency = 0.3, CastShadow = false }))
+			end
+		end
+		if i % 10 == 0 then
+			task.wait()
+		end
+	end
+
+	--// 4. THE EIFFEL TOWER -------------------------------------------
+	local tower = Instance.new("Model")
+	tower.Name = "EiffelTower"
+	local H = TOWER_HEIGHT
+	local foot = P(TOWER_AT.X, TOWER_AT.Y, TOWER_AT.Z)
+	local function beam(a, b, thick, name)
+		local len = (b - a).Magnitude
+		return part(tower, name or "Girder", Vector3.new(thick, thick, len), CFrame.lookAt((a + b) / 2, b), TOWER_GOLD, Enum.Material.Neon, deco({ Transparency = 0.3, CastShadow = false }))
+	end
+	-- levels: height (share of H) and half-width of the four legs there
+	local levels = { { 0, 0.2 }, { 0.19, 0.115 }, { 0.38, 0.062 }, { 0.62, 0.032 }, { 0.86, 0.012 }, { 0.93, 0.007 } }
+	local function corner(level, sx, sz)
+		local l = levels[level]
+		return foot + Vector3.new(sx * l[2] * H, l[1] * H, sz * l[2] * H)
+	end
+	local cornersXZ = { { 1, 1 }, { 1, -1 }, { -1, -1 }, { -1, 1 } }
+	for li = 1, #levels - 1 do
+		local thick = math.max(1, 0.028 * H * (1 - li / #levels) ^ 1.3)
+		for ci, c in ipairs(cornersXZ) do
+			-- the leg itself, and a second girder beside it so it reads as a lattice
+			local a, b = corner(li, c[1], c[2]), corner(li + 1, c[1], c[2])
+			beam(a, b, thick, "Leg")
+			if li <= 3 then
+				local inset = Vector3.new(-c[1], 0, -c[2]) * thick * 1.6
+				beam(a + inset, b + inset, thick * 0.5, "Leg")
+			end
+			-- cross bracing on each face (an X between this leg and the next)
+			local n = cornersXZ[ci % 4 + 1]
+			local a2, b2 = corner(li, n[1], n[2]), corner(li + 1, n[1], n[2])
+			if li >= 2 then
+				beam(a, b2, thick * 0.35, "Brace")
+				beam(a2, b, thick * 0.35, "Brace")
+			end
+			beam(b, b2, thick * 0.45, "Ring")
+		end
+	end
+	-- the great arches between the legs at the base
+	for ci, c in ipairs(cornersXZ) do
+		local n = cornersXZ[ci % 4 + 1]
+		local pts = {}
+		for k = 0, 8 do
+			local t = k / 8
+			local base = corner(1, c[1], c[2]):Lerp(corner(1, n[1], n[2]), t)
+			local inward = (foot - Vector3.new(base.X, foot.Y, base.Z)) * (0.25 * (1 - (2 * t - 1) ^ 2))
+			local y = 0.04 * H + 0.1 * H * math.sin(t * math.pi)
+			table.insert(pts, Vector3.new(base.X, foot.Y + y, base.Z) + inward)
+		end
+		for k = 1, #pts - 1 do
+			beam(pts[k], pts[k + 1], 1.6, "Arch")
+		end
+	end
+	-- the platforms, the top and the antenna
+	for _, li in ipairs({ 2, 3 }) do
+		local l = levels[li]
+		part(tower, "Platform", Vector3.new(l[2] * H * 2.5, 2.4, l[2] * H * 2.5), CFrame.new(foot + Vector3.new(0, l[1] * H, 0)), TOWER_GOLD, Enum.Material.Neon, deco({ Transparency = 0.3, CastShadow = false }))
+	end
+	part(tower, "Top", Vector3.new(6, 7, 6), CFrame.new(foot + Vector3.new(0, 0.93 * H, 0)), TOWER_GOLD, Enum.Material.Neon, deco({ Transparency = 0.2, CastShadow = false }))
+	beam(foot + Vector3.new(0, 0.93 * H, 0), foot + Vector3.new(0, 1.0 * H, 0), 1.2, "Antenna")
+	-- the searchlight on top (StagingClient turns it slowly)
+	local beacon = part(tower, "Beacon", Vector3.new(1, 1, 1), CFrame.new(foot + Vector3.new(0, 0.94 * H, 0)), Color3.fromRGB(255, 240, 210), Enum.Material.Neon, deco({ Transparency = 1, CastShadow = false }))
+	for _, dir in ipairs({ 1, -1 }) do
+		local ray = part(tower, "BeaconRay", Vector3.new(3, 3, 420), beacon.CFrame * CFrame.new(0, 0, -dir * 212), Color3.fromRGB(255, 236, 200), Enum.Material.Neon, deco({ Transparency = 0.86, CastShadow = false }))
+		ray:SetAttribute("Dir", dir) -- (StagingClient swings it round the beacon)
+	end
+	CollectionService:AddTag(beacon, "ParisBeacon")
+	tower.Parent = m
+
+	--// 5. STREET FURNITURE --------------------------------------------
+	local props = folder("Props")
+
+	-- a Paris street lamp: dark green post, lantern on top
+	local function lamp(x, z, state) -- state: "on" / "broken" / "dead"
+		local base = P(x, 0.5, z)
+		part(props, "LampBase", Vector3.new(1.3, 1.6, 1.3), CFrame.new(base + Vector3.new(0, 0.8, 0)), LAMP_GREEN, Enum.Material.Metal)
+		part(props, "LampPost", Vector3.new(0.5, 11, 0.5), CFrame.new(base + Vector3.new(0, 6.6, 0)), LAMP_GREEN, Enum.Material.Metal)
+		part(props, "LampCollar", Vector3.new(1, 0.4, 1), CFrame.new(base + Vector3.new(0, 12, 0)), LAMP_GREEN, Enum.Material.Metal, deco())
+		local on = state ~= "dead"
+		local head = part(props, "LampHead", Vector3.new(1.5, 2, 1.5), CFrame.new(base + Vector3.new(0, 13.2, 0)), on and Color3.fromRGB(255, 196, 120) or Color3.fromRGB(40, 40, 38), on and Enum.Material.Neon or Enum.Material.Glass, { Transparency = on and 0.2 or 0.3, CastShadow = false, CanCollide = false })
+		part(props, "LampCap", Vector3.new(2, 0.6, 2), CFrame.new(base + Vector3.new(0, 14.5, 0)), LAMP_GREEN, Enum.Material.Metal, deco())
+		if on then
+			local light = Instance.new("SpotLight")
+			light.Face = Enum.NormalId.Bottom
+			light.Angle = 120
+			light.Range = 30
+			light.Brightness = 1.6
+			light.Color = SODIUM
+			light.Shadows = true
+			light.Parent = head
+			local glow = Instance.new("PointLight")
+			glow.Range = 10
+			glow.Brightness = 0.6
+			glow.Color = SODIUM
+			glow.Parent = head
+			if state == "broken" then
+				CollectionService:AddTag(head, "IntroBrokenLamp") -- (IntroCutsceneClient makes it stutter)
+			end
+		end
+	end
+	local px = FACADE_X - 2.2
+	lamp(-px, -40, "on")
+	lamp(px, -14, "on")
+	lamp(-px, 16, "broken")
+	lamp(px, 44, "dead")
+	lamp(-px, -110, "on")
+	lamp(px, -170, "on")
+
+	-- a pharmacy cross over a shop, half its tubes dead
+	local cross = Instance.new("Model")
+	cross.Name = "PharmacyCross"
+	for _, s in ipairs({ Vector3.new(0.4, 2.6, 0.9), Vector3.new(0.4, 0.9, 2.6) }) do
+		part(cross, "Cross", s, CFrame.new(P(FACADE_X - 1.4, 11, 30)), Color3.fromRGB(40, 150, 80), Enum.Material.Neon, deco({ Transparency = 0.35, CastShadow = false }))
+	end
+	local crossLight = Instance.new("PointLight")
+	crossLight.Range = 9
+	crossLight.Brightness = 0.6
+	crossLight.Color = Color3.fromRGB(60, 200, 110)
+	crossLight.Parent = cross:FindFirstChild("Cross")
+	part(cross, "Bracket", Vector3.new(1.4, 0.2, 0.2), CFrame.new(P(FACADE_X - 0.7, 11, 30)), IRON, Enum.Material.Metal, deco())
+	CollectionService:AddTag(cross:FindFirstChild("Cross"), "IntroBrokenLamp")
+	cross.Parent = props
+
+	-- old parked cars, nose to tail along the kerbs
+	local function car(x, z, ry, color)
+		local c = Instance.new("Model")
+		c.Name = "ParkedCar"
+		local cf = C(x, 0, z, ry)
+		part(c, "Body", Vector3.new(5.6, 2.1, 11.6), cf * CFrame.new(0, 2.05, 0), color, Enum.Material.SmoothPlastic, { Reflectance = 0.06 })
+		part(c, "Bonnet", Vector3.new(5.4, 0.5, 3.6), cf * CFrame.new(0, 3.25, -3.8) * CFrame.Angles(math.rad(-4), 0, 0), color, Enum.Material.SmoothPlastic, deco({ Reflectance = 0.06 }))
+		part(c, "Cabin", Vector3.new(5.2, 2, 5.6), cf * CFrame.new(0, 4.05, 0.7), color, Enum.Material.SmoothPlastic, { Reflectance = 0.06 })
+		for _, w in ipairs({ { 0, 4.1, -2.12, 4.6, 1.6, 0.15 }, { 0, 4.1, 3.52, 4.6, 1.5, 0.15 }, { 2.62, 4.1, 0.7, 0.12, 1.5, 5 }, { -2.62, 4.1, 0.7, 0.12, 1.5, 5 } }) do
+			part(c, "Window", Vector3.new(w[4], w[5], w[6]), cf * CFrame.new(w[1], w[2], w[3]), Color3.fromRGB(12, 14, 18), Enum.Material.Glass, deco({ Reflectance = 0.25, Transparency = 0.15 }))
+		end
+		for _, wz in ipairs({ -3.8, 3.8 }) do
+			for _, wx in ipairs({ -2.55, 2.55 }) do
+				part(c, "Wheel", Vector3.new(0.9, 2.3, 2.3), cf * CFrame.new(wx, 1.15, wz), Color3.fromRGB(18, 18, 18), Enum.Material.Rubber, deco({ Shape = Enum.PartType.Cylinder }))
+			end
+		end
+		for _, sx in ipairs({ -1.9, 1.9 }) do
+			part(c, "Headlight", Vector3.new(0.9, 0.6, 0.15), cf * CFrame.new(sx, 2.4, -5.85), Color3.fromRGB(70, 70, 64), Enum.Material.Glass, deco())
+			part(c, "Taillight", Vector3.new(0.9, 0.4, 0.15), cf * CFrame.new(sx, 2.6, 5.85), Color3.fromRGB(70, 10, 10), Enum.Material.Glass, deco())
+		end
+		part(c, "Bumper", Vector3.new(5.8, 0.4, 0.4), cf * CFrame.new(0, 1.3, -5.9), Color3.fromRGB(60, 60, 62), Enum.Material.Metal, deco())
+		part(c, "Bumper", Vector3.new(5.8, 0.4, 0.4), cf * CFrame.new(0, 1.3, 5.9), Color3.fromRGB(60, 60, 62), Enum.Material.Metal, deco())
+		c.Parent = props
+		return c
+	end
+	local carX = ROAD_HALF - 3.4
+	car(-carX, -30, 0, Color3.fromRGB(70, 72, 76))
+	car(carX, -44, math.rad(180), Color3.fromRGB(86, 30, 28))
+	car(carX, 24, math.rad(180), Color3.fromRGB(92, 86, 72))
+	car(-carX, 40, math.rad(2), Color3.fromRGB(34, 40, 58))
+	car(-carX, -78, 0, Color3.fromRGB(60, 60, 60))
+	car(carX, -130, math.rad(180), Color3.fromRGB(40, 50, 44))
+
+	-- rubbish: bin bags, green bins, boxes, loose paper, bottles
+	local function bag(pos, s)
+		local b = part(props, "BinBag", Vector3.new(s, s * 0.85, s), CFrame.new(pos + Vector3.new(0, s * 0.4, 0)) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0), Color3.fromRGB(16, 16, 18), Enum.Material.Plastic, deco({ Reflectance = 0.12 }))
+		local mesh = Instance.new("SpecialMesh")
+		mesh.MeshType = Enum.MeshType.Sphere
+		mesh.Parent = b
+	end
+	local function bin(pos, ry, tipped)
+		local cf = CFrame.new(pos) * CFrame.Angles(0, ry, 0)
+		if tipped then
+			cf = cf * CFrame.new(0, 1.2, 0) * CFrame.Angles(math.rad(90), 0, 0) * CFrame.new(0, -1.2, 0)
+		end
+		part(props, "Bin", Vector3.new(2.4, 3.6, 2.6), cf * CFrame.new(0, 1.8, 0), Color3.fromRGB(34, 62, 40), Enum.Material.Plastic)
+		part(props, "BinLid", Vector3.new(2.6, 0.3, 2.8), cf * CFrame.new(0, 3.7, tipped and -0.6 or 0) * CFrame.Angles(math.rad(tipped and 30 or 0), 0, 0), Color3.fromRGB(28, 50, 32), Enum.Material.Plastic, deco())
+	end
+	local function box(pos, s)
+		part(props, "Box", Vector3.new(s, s * 0.8, s * 1.2), CFrame.new(pos + Vector3.new(0, s * 0.4, 0)) * CFrame.Angles(0, rng:NextNumber(0, 6.28), math.rad(rng:NextNumber(-6, 6))), Color3.fromRGB(110, 86, 58), Enum.Material.Cardboard, deco())
+	end
+	local spots = { { -1, -20 }, { 1, 6 }, { -1, 30 }, { 1, -36 }, { -1, -50 }, { 1, 50 } }
+	for _, s in ipairs(spots) do
+		local x = s[1] * (FACADE_X - 1.6)
+		local z = s[2]
+		bin(P(x, 0.5, z), rng:NextNumber(-0.3, 0.3), rng:NextNumber() < 0.25)
+		for k = 1, rng:NextInteger(2, 4) do
+			bag(P(x - s[1] * rng:NextNumber(0.5, 2.2), 0.5, z + rng:NextNumber(-3, 3) + k * 0.3), rng:NextNumber(1.6, 2.4))
+		end
+		if rng:NextNumber() < 0.6 then
+			box(P(x - s[1] * 1.5, 0.5, z + rng:NextNumber(2.5, 4.5)), rng:NextNumber(1.4, 2.2))
+		end
+	end
+	for _ = 1, 26 do
+		local x = rng:NextNumber(-FACADE_X + 1, FACADE_X - 1)
+		local z = rng:NextNumber(-WALK_Z, WALK_Z)
+		if math.abs(x) > 10.5 or math.abs(z) > 10.5 then
+			part(props, "Paper", Vector3.new(rng:NextNumber(0.7, 1.3), 0.03, rng:NextNumber(0.9, 1.5)), CFrame.new(P(x, (math.abs(x) > ROAD_HALF and 0.53 or 0.04), z)) * CFrame.Angles(math.rad(rng:NextNumber(-5, 5)), rng:NextNumber(0, 6.28), 0), Color3.fromRGB(150, 146, 136), Enum.Material.Fabric, deco())
+		end
+	end
+	for _ = 1, 8 do
+		local x = rng:NextNumber(-FACADE_X + 1, FACADE_X - 1)
+		local z = rng:NextNumber(-WALK_Z, WALK_Z)
+		part(props, "Bottle", Vector3.new(0.9, 0.3, 0.3), CFrame.new(P(x, (math.abs(x) > ROAD_HALF and 0.65 or 0.15), z)) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0), Color3.fromRGB(30, 60, 36), Enum.Material.Glass, deco({ Shape = Enum.PartType.Cylinder, Transparency = 0.25 }))
+	end
+
+	--// 6. THE TWO ENDS ----------------------------------------------
+	local ends = folder("StreetEnds")
+	-- the closed end: building-site hoarding right across the street
+	for i = -4, 4 do
+		local x = i * 4.1
+		part(ends, "Hoarding", Vector3.new(4, 8.5, 0.3), C(x, 4.25, WALK_Z + 3, math.rad(rng:NextNumber(-2, 2))), Color3.fromRGB(70 + rng:NextInteger(-8, 8), 64, 54), Enum.Material.WoodPlanks)
+		part(ends, "HoardingPost", Vector3.new(0.4, 9, 0.4), C(x - 2.05, 4.5, WALK_Z + 2.7), Color3.fromRGB(48, 40, 32), Enum.Material.Wood, deco())
+	end
+	part(ends, "Poster", Vector3.new(3, 4, 0.05), C(-6, 4.5, WALK_Z + 2.82), Color3.fromRGB(150, 140, 120), Enum.Material.Fabric, deco())
+	part(ends, "Poster", Vector3.new(2.6, 3.4, 0.05), C(5.2, 4.2, WALK_Z + 2.8, math.rad(3)), Color3.fromRGB(120, 40, 36), Enum.Material.Fabric, deco())
+	part(ends, "Poster", Vector3.new(2.4, 3.2, 0.05), C(9, 5, WALK_Z + 2.83, math.rad(-4)), Color3.fromRGB(70, 80, 96), Enum.Material.Fabric, deco())
+	-- the tower end: a low crowd fence and "road closed" barriers (you can see over them)
+	for i = -3, 3 do
+		local x = i * 4.2
+		local cf = C(x, 0, -WALK_Z - 2, math.rad(rng:NextNumber(-4, 4)))
+		part(ends, "FenceRail", Vector3.new(4, 0.2, 0.2), cf * CFrame.new(0, 3.4, 0), Color3.fromRGB(120, 120, 118), Enum.Material.Metal, deco())
+		part(ends, "FenceRail", Vector3.new(4, 0.2, 0.2), cf * CFrame.new(0, 0.6, 0), Color3.fromRGB(120, 120, 118), Enum.Material.Metal, deco())
+		for k = -1.6, 1.6, 0.8 do
+			part(ends, "FenceBar", Vector3.new(0.08, 2.8, 0.08), cf * CFrame.new(k, 2, 0), Color3.fromRGB(110, 110, 108), Enum.Material.Metal, deco())
+		end
+		part(ends, "FenceFoot", Vector3.new(0.3, 0.2, 1.6), cf * CFrame.new(-2, 0.1, 0), Color3.fromRGB(90, 90, 88), Enum.Material.Metal, deco())
+	end
+	barrier(ends, C(-7, 0, -WALK_Z + 1.5, math.rad(6)))
+	barrier(ends, C(6, 0, -WALK_Z + 1.2, math.rad(-10)))
+	-- invisible walls: the two ends, and a lid well above head height
+	for _, z in ipairs({ -WALK_Z - 1.5, WALK_Z + 2 }) do
+		part(ends, "Bound", Vector3.new(2 * FACADE_X, 24, 1), CFrame.new(P(0, 12, z)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1, CanQuery = false, CanTouch = false, CastShadow = false })
+	end
+
+	-- low fog rolling at both ends of the street
+	local function fog(z, rate)
+		local emitterPart = part(ends, "FogSource", Vector3.new(2 * FACADE_X, 0.5, 6), CFrame.new(P(0, 0.5, z)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false })
+		local e = Instance.new("ParticleEmitter")
+		e.Name = "GroundFog"
+		e.Rate = rate
+		e.Lifetime = NumberRange.new(10, 16)
+		e.Speed = NumberRange.new(0.6, 1.6)
+		e.SpreadAngle = Vector2.new(80, 10)
+		e.Acceleration = Vector3.new(0, 0.05, 0)
+		e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 8), NumberSequenceKeypoint.new(1, 18) })
+		e.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0.86), NumberSequenceKeypoint.new(1, 1) })
+		e.Color = ColorSequence.new(Color3.fromRGB(110, 116, 128))
+		e.LightInfluence = 1
+		e.Rotation = NumberRange.new(0, 360)
+		e.RotSpeed = NumberRange.new(-6, 6)
+		e.Parent = emitterPart
+	end
+	fog(-WALK_Z + 4, 2.2)
+	fog(WALK_Z - 4, 1.6)
+	fog(-WALK_Z - 40, 2)
+
+	--// 7. THE HOLE OPENING (when the team is ready) ---------------------
+	local mouth = part(m, "HoleGlow", Vector3.new(holeHalf * 2, 0.2, holeHalf * 2), CFrame.new(P(0, -3, 0)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false })
+	local glow = Instance.new("PointLight")
+	glow.Color = Color3.fromRGB(190, 20, 16)
+	glow.Range = 22
+	glow.Brightness = 0
+	glow.Shadows = false
+	glow.Parent = mouth
+
+	local area = {
+		face = Vector3.new(0, 0, -1),
+		centre = origin * CFrame.new(0, 0, 0),
+		half = Vector3.new(FACADE_X + 1, 30, WALK_Z + 3),
+		spawns = {},
+	}
+	-- spawns: two rows across the road, a little way up the street from the hole
+	for row = 0, 1 do
+		for col = -2, 2 do
+			table.insert(area.spawns, P(col * 3.4 + row * 1.7, 0, 30 + row * 4))
+		end
+	end
+
+	function area.onAllReady()
+		-- the tape comes down, the hole breathes red
+		for _, c in ipairs(tape:GetChildren()) do
+			if c:IsA("BasePart") then
+				local t = TweenService:Create(c, TweenInfo.new(0.6), { Transparency = 1 })
+				t:Play()
+				task.delay(0.7, function()
+					c:Destroy()
+				end)
+			end
+		end
+		TweenService:Create(glow, TweenInfo.new(2.2, Enum.EasingStyle.Sine), { Brightness = 3 }):Play()
+		local steam = m:FindFirstChild("HoleMouth") and m.HoleMouth:FindFirstChild("Steam")
+		if steam then
+			steam.Rate = 18
+			steam.Color = ColorSequence.new(Color3.fromRGB(150, 110, 110))
+		end
+	end
+
+	function area.openForJump()
+		for _, g in ipairs(guardParts) do
+			g:Destroy()
+		end
+		for _, c in ipairs(tape:GetChildren()) do
+			c:Destroy()
+		end
+	end
+
+	return area
+end
+
+return ParisStreetBuilder

@@ -205,6 +205,30 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   (e.g. the intro handing it back): Studio's Assistant then forces the camera back to Scriptable,
   which looks like a locked camera and an invisible player. Wait with key/mouse input tools instead.
 
+## The Paris staging area (pre-game, 16 Dec 2026)
+- Flow: loading screen -> GameStarted -> BruteAI startGame -> `ServerStorage.PlayIntro` (IntroCutscene) builds
+  the street above Room 1 (`ServerScriptService.ParisStreetBuilder`: night alley, Haussmann facades, lamps, cars,
+  rubbish, fog, neon Eiffel Tower down the street, the taped-off hole) -> `StagingService.run(area, players)`
+  blocks until EVERY player is READY -> the hole opens (tape down, red glow) -> the short cutscene (about 6 s,
+  everyone auto-jumps: IntroCutscene `AUTO_JUMP`) -> Room 1.
+- `StagingService` (ModuleScript): remote `ReplicatedStorage.StagingAction` (client asks: "class" id, "gear"
+  {pathIds}, "ready" bool; server answers "notice" text). Type-checked, rate-limited (ACTION_GAP), class/gear
+  locked while ready, ready needs a class. Phase Idle -> Open -> AllReady -> Closed (closes once).
+  TIME_LIMIT (300 s) readies anyone AFK; LATE_JOIN_GRACE (45 s) waits for loaders; leavers drop out of the count;
+  anyone off the street (fell, new body) is put back. New preparation feature = a HANDLERS entry here + a TABS
+  entry in StagingClient.
+- Attributes: player `InStaging`, `StagingReady` (and `InIntro` the whole time, so the tomb/monsters ignore them);
+  ReplicatedStorage `StagingState` ("Open"/"AllReady"), `StagingEndsAt`, `StagingTotal`, `StagingReadyCount`;
+  Lighting `StagingAir` (client, while the night air is up).
+- Class = `ClassService.choose` (one player per class; `ClassService.lock()` on AllReady). Gear = the
+  modification loadout (owned paths only, MAX_EQUIPPED), saved with `PlayerProfile` and applied by
+  `ModService.reload`.
+- `StagingClient` (LocalScript): UIState Staging, night air (lifts the tomb's FogEnd 90 and TombGrade/TombFocus,
+  puts them back the moment the street closes; IntroCutsceneClient waits for `StagingAir` to clear before saving
+  the lighting), sounds, PREPARATION menu (TAB / Select: CLASS, GEAR tabs), TEAM bar with READY (Y on a pad).
+  The flashlight is off while UIState is Staging (SpinetinglerFlashlight).
+- Roblox class name gotcha: it's `EqualizerSoundEffect` (not EqualizerEffect); a wrong class name kills the screen.
+
 ## Horror UI
 - `ReplicatedStorage.HorrorUI` (ModuleScript): palette (`Colors`), fonts (Oswald, SpecialElite,
   RobotoMono), uploaded textures (grain 92290643447953, scratches 115715235297516, scanlines
@@ -215,12 +239,13 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `HUI_Grain`, `HUI_Music` (1/0.5/0); read them with `HorrorUI.getSetting`. `setSetting` also
   stores them as teleport settings, so they carry from the lobby into the game.
 - `ReplicatedStorage.UIState` (client): which screen the player is on, in the LocalPlayer's `UIState`
-  attribute: Loading, Cutscene, Transition, InGame, Dead, Reviving. Gameplay HUD (hotbar/health,
+  attribute: Loading, Staging, Cutscene, Transition, InGame, Dead, Reviving. Gameplay HUD (hotbar/health,
   stamina, flash meter, crosshair, prompts, exit/revive markers, round warning, admin button) shows
   only when `UIState.gameplay()` (= InGame); new HUD scripts must check it too, never the
   existence of `SpinetinglerMenu`. Set by `ReplicatedFirst.SpinetinglerJoinCover` (Loading, black
   from the first frame), the loading screen (Loading/Transition/InGame, Dead on Died, Reviving on a
-  revive spawn) and IntroCutsceneClient (Cutscene, then Transition, InGame once the black lifts).
+  revive spawn), StagingClient (Staging, on the Paris street) and IntroCutsceneClient (Cutscene, then
+  Transition, InGame once the black lifts).
 - Bodies spawn on `Workspace.Baseplate` (no SpawnLocation; the tomb is far below) and TombGenerator
   moves them down a frame later: the loading screen only counts a floor inside `TombRooms` as
   ready, and only goes once the intro's `SpinetinglerIntro` black screen exists.

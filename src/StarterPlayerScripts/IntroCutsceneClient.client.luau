@@ -5,18 +5,18 @@
 	IntroCutscene (Script, ServerScriptService), which builds the street and the
 	sewer hole and says when to start. Nothing to set up by hand.
 
-	WHAT YOU SEE:
-	  0.0 s  fade in on a wide shot of the dark street, everyone around the hole
-	  4.0 s  the camera circles slowly round the group
-	  7.5 s  a look straight down the hole into the dark
-	 10.5 s  "PRESS SPACE TO JUMP" (A on a controller, a big TAP TO JUMP button on a
-	         phone). You stay standing at the edge until YOU press it; nothing
-	         makes you jump. Everyone jumps when they like and you watch the others.
-	         Your press goes to the server (IntroJump), which checks it and starts
-	         your jump. Only then does your body hop forward into the hole.
+	It starts when the Paris staging area closes (InIntro set and InStaging gone: the
+	whole team pressed READY in StagingClient). Shot times come from IntroCutscene.
+
+	WHAT YOU SEE (about 6-8 s in all):
+	  0.0 s  fade in on the group round the hole, the camera craning down the street
+	  1.6 s  over the hole, looking straight down into the dark
+	  3.2 s  everyone jumps in, one after another (IntroCutscene's AUTO_JUMP: the
+	         server starts every jump itself, in order). With AUTO_JUMP off it's the
+	         old "PRESS SPACE TO JUMP" (A on a controller, a big button on a phone).
 	         The camera follows you over the edge and down the shaft, the screen goes
 	         black just before the bottom, and comes back up in Room 1 when the
-	         server has everyone down. Then your controls come back.
+	         server has everyone down (all at the same moment). Then your controls come back.
 
 	THE FALL (why it doesn't spin): the server locks your body's facing with an
 	AlignOrientation and moves it with a LinearVelocity, and hands its physics to
@@ -52,10 +52,8 @@ end
 local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
 
 --// CONFIG ------------------------------------------------------
--- Shot times (seconds into the cutscene). JUMP_OPEN must match IntroCutscene.
-local SHOT_ORBIT = 4.0
-local SHOT_DOWN = 7.5
-local JUMP_OPEN = 10.5
+-- (shot times - when the camera looks down the hole, when the jump opens - come from IntroCutscene's CONFIG)
+local REVEAL_TIME = 1.2 -- seconds the black takes to lift in Room 1
 
 -- (the jump's shape - how high, how fast - comes from IntroCutscene's CONFIG)
 local PATH_CORRECTION = 8 -- how firmly the body is kept on the path (higher = tighter)
@@ -67,8 +65,8 @@ local FIELD_OF_VIEW = 70
 local MAX_TIME = 100 -- the screen gives up and hands control back after this long, no matter what
 
 -- The street's night air (the tomb's thick dust comes back once the screen is black)
-local STREET_AMBIENT = Color3.fromRGB(16, 18, 24) -- a little moonlight on everything
-local STREET_FOG = { Density = 0.15, Haze = 0.5, Color = Color3.fromRGB(34, 38, 48), Decay = Color3.fromRGB(12, 14, 20) }
+local STREET_AMBIENT = Color3.fromRGB(30, 34, 46) -- moonlight on everything
+local STREET_FOG = { Density = 0.26, Offset = 0.1, Haze = 1.6, Glare = 0, Color = Color3.fromRGB(44, 54, 80), Decay = Color3.fromRGB(18, 22, 36) } -- (the same air as the staging area: StagingClient's FOG)
 
 local TITLE = "THE CATACOMBS OF PARIS"
 local SUBTITLE = "20 metres under the streets"
@@ -127,8 +125,24 @@ local function streetAir()
 	if savedAir then
 		return
 	end
+	-- (the staging area's night air is still up for a moment: wait until it has put the tomb's back)
+	local t0 = os.clock()
+	while Lighting:GetAttribute("StagingAir") and os.clock() - t0 < 1.5 do
+		task.wait()
+	end
 	local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
-	savedAir = { ambient = Lighting.Ambient, outdoor = Lighting.OutdoorAmbient, atmo = atmo }
+	local made = false
+	if not atmo then
+		-- (the place has none: a temporary one for the street, removed again in tombAir)
+		atmo = Instance.new("Atmosphere")
+		atmo.Name = "IntroAir"
+		atmo.Parent = Lighting
+		made = true
+	end
+	savedAir = { ambient = Lighting.Ambient, outdoor = Lighting.OutdoorAmbient, atmo = atmo, made = made, fogStart = Lighting.FogStart, fogEnd = Lighting.FogEnd }
+	-- (the tomb's black fog ends at 90 studs: lifted so the tower shows behind the group)
+	Lighting.FogStart = 0
+	Lighting.FogEnd = 100000
 	Lighting.Ambient = STREET_AMBIENT
 	Lighting.OutdoorAmbient = STREET_AMBIENT
 	if atmo then
@@ -145,7 +159,11 @@ local function tombAir()
 	end
 	Lighting.Ambient = savedAir.ambient
 	Lighting.OutdoorAmbient = savedAir.outdoor
-	if savedAir.atmo and savedAir.atmo.Parent then
+	Lighting.FogStart = savedAir.fogStart
+	Lighting.FogEnd = savedAir.fogEnd
+	if savedAir.made then
+		savedAir.atmo:Destroy()
+	elseif savedAir.atmo and savedAir.atmo.Parent then
 		for k in pairs(STREET_FOG) do
 			savedAir.atmo[k] = savedAir[k]
 		end
@@ -377,6 +395,8 @@ local function run()
 			jumpUp = ReplicatedStorage:GetAttribute("IntroJumpUp") or 30,
 			jumpTime = ReplicatedStorage:GetAttribute("IntroJumpTime") or 0.55,
 			fallSpeed = ReplicatedStorage:GetAttribute("IntroFallSpeed") or 70,
+			shotDown = ReplicatedStorage:GetAttribute("IntroShotDown") or 1.6,
+			auto = ReplicatedStorage:GetAttribute("IntroAutoJump") == true,
 			spot = player:GetAttribute("IntroSpot"),
 		}
 	end
@@ -393,6 +413,8 @@ local function run()
 		info = read()
 	end
 	local ok = complete(info)
+	local SHOT_DOWN = info.shotDown
+	local JUMP_OPEN = ok and (info.jumpOpen - info.t0) or 3.2
 	local hole = ok and info.hole or Vector3.zero
 	local spot = ok and info.spot or Vector3.zero
 	local lookAt = hole + Vector3.new(0, 2, 0)
@@ -579,7 +601,8 @@ local function run()
 		if jumped and hrp then
 			-- FOLLOW: over the edge with you, then down the shaft above your head
 			local since = os.clock() - jumpAt
-			local behind = myPos + outward * 7 + Vector3.new(0, 4, 0)
+			-- (5 studs out: the street is narrow, further would put the camera in a building)
+			local behind = myPos + outward * 5 + Vector3.new(0, 4.5, 0)
 			local above = Vector3.new(hole.X, math.max(myPos.Y + 9, hole.Y - 60), hole.Z) + outward * 1.2
 			local a = smooth((since - 0.15) / 0.7)
 			pos = behind:Lerp(above, a)
@@ -589,20 +612,12 @@ local function run()
 			look = myPos - Vector3.new(0, 2 + a * 8, 0)
 			fov = FIELD_OF_VIEW + 12 * a
 			shake = 0.12 * a
-		elseif t < SHOT_ORBIT then
-			-- WIDE: a slow crane down the street onto the group round the hole
-			local a = smooth(t / SHOT_ORBIT)
-			local from = hole + Vector3.new(-30, 20, 34)
-			local to = hole + Vector3.new(-21, 11, 23)
-			pos = from:Lerp(to, a)
-			look = lookAt
-			fov = 60
 		elseif t < SHOT_DOWN then
-			-- ORBIT: round the group, low, the hole always in the middle
-			local a = smooth((t - SHOT_ORBIT) / (SHOT_DOWN - SHOT_ORBIT))
-			local ang = math.rad(135 + 110 * a)
-			local radius = 19 - 3 * a
-			pos = hole + Vector3.new(math.cos(ang) * radius, 6.5 - 1.5 * a, math.sin(ang) * radius)
+			-- CRANE: down the street (the tower far behind the group) onto the ring round the hole
+			local a = smooth(t / SHOT_DOWN)
+			local from = hole + Vector3.new(4, 17, 30)
+			local to = hole + Vector3.new(2, 9, 17)
+			pos = from:Lerp(to, a)
 			look = lookAt
 			fov = 62
 		elseif t < JUMP_OPEN then
@@ -613,10 +628,10 @@ local function run()
 			fov = 70 - 14 * a
 		else
 			-- WAITING YOUR TURN: over your shoulder, watching the others go
-			pos = myPos + outward * 7.5 + Vector3.new(0, 4.2, 0) + outward:Cross(Vector3.yAxis) * 2.2
+			pos = myPos + outward * 5 + Vector3.new(0, 4.5, 0) + outward:Cross(Vector3.yAxis) * 1.8
 			look = lookAt - Vector3.new(0, 3, 0)
 			fov = 64
-			local showIt = not requested and not gaveUp
+			local showIt = not requested and not gaveUp and not info.auto
 			if requested and os.clock() - requestedAt > REQUEST_RETRY then
 				requested = false -- (the server didn't take it, e.g. pressed a moment too early: ask again)
 				showIt = true
@@ -728,21 +743,21 @@ local function run()
 			end
 			landSound.Volume = landVol
 			landSound:Play()
-			-- slowly open your eyes in the dark
+			-- open your eyes in the dark (short: everyone is down, the game starts now)
 			for _, b in ipairs(bars) do
-				tween(b, 2.5, { Size = UDim2.fromScale(1, 0) })
+				tween(b, REVEAL_TIME + 0.4, { Size = UDim2.fromScale(1, 0) })
 			end
-			tween(title, 1.2, { TextTransparency = 0.05 })
-			tween(sub, 1.2, { TextTransparency = 0.15 })
-			task.wait(1.4)
-			tween(black, 2.2, { BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
-			tween(cc, 2.5, { Saturation = 0, Contrast = 0, Brightness = 0, TintColor = Color3.new(1, 1, 1) })
-			tween(dof, 2.5, { FarIntensity = 0, NearIntensity = 0 })
-			task.wait(2.2)
+			tween(title, 0.5, { TextTransparency = 0.05 })
+			tween(sub, 0.5, { TextTransparency = 0.15 })
+			task.wait(0.5)
+			tween(black, REVEAL_TIME, { BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
+			tween(cc, REVEAL_TIME + 0.3, { Saturation = 0, Contrast = 0, Brightness = 0, TintColor = Color3.new(1, 1, 1) })
+			tween(dof, REVEAL_TIME + 0.3, { FarIntensity = 0, NearIntensity = 0 })
+			task.wait(REVEAL_TIME)
 			UIState.set(UIState.InGame) -- the black has lifted: the HUD fades in now
-			tween(title, 1.5, { TextTransparency = 1 })
-			tween(sub, 1.5, { TextTransparency = 1 })
-			task.wait(1.6)
+			tween(title, 1.2, { TextTransparency = 1 })
+			tween(sub, 1.2, { TextTransparency = 1 })
+			task.wait(1.3)
 		else
 			-- died, or the character is gone: just get out of the way (spectating takes over)
 			if controls then
@@ -780,7 +795,7 @@ local function run()
 			if t >= 0 and not faded then
 				faded = true
 				startSounds()
-				tween(black, 1.6, { BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
+				tween(black, 0.8, { BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
 				for _, b in ipairs(bars) do
 					tween(b, 1.2, { Size = UDim2.fromScale(1, 0.1) })
 				end
@@ -815,7 +830,8 @@ local function run()
 end
 
 local function onFlag()
-	if player:GetAttribute("InIntro") and not active then
+	-- (InIntro is also on while the player is in the Paris staging area: the cutscene waits for that to end)
+	if player:GetAttribute("InIntro") and not player:GetAttribute("InStaging") and not active then
 		task.spawn(function()
 			local ok, err = pcall(run)
 			if not ok then
@@ -858,4 +874,5 @@ local function onFlag()
 end
 
 player:GetAttributeChangedSignal("InIntro"):Connect(onFlag)
+player:GetAttributeChangedSignal("InStaging"):Connect(onFlag)
 onFlag()

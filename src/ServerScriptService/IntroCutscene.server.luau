@@ -5,18 +5,19 @@
 	(LocalScript, StarterPlayerScripts). Nothing has to be built by hand.
 
 	WHAT IT DOES:
-	- Builds a dark Paris street directly above Room 1, with an open sewer hole in
-	  the middle of the road. The hole is a real shaft: it goes straight down and
-	  comes out through Room 1's ceiling. Players really fall into the real tomb.
-	- When everyone has pressed Play (BruteAI decides that, then calls this script's
-	  "PlayIntro" in ServerStorage), every player who is in the game is put in a
-	  ring around the hole and frozen.
-	- Every player's screen runs the same shots at the same moment (they all use the
-	  server's clock): a wide shot of the street, a slow circle around the group and
-	  a look straight down the hole.
-	- Then "PRESS SPACE TO JUMP" (A on a controller, a big button on a phone). Every
-	  player stands frozen at the edge until THEY press it. Nobody is ever made to
-	  jump. Each player jumps on their own, whenever they like.
+	- Builds a dark Paris street directly above Room 1 (ParisStreetBuilder), with an
+	  open sewer hole in the middle of the road. The hole is a real shaft: it goes
+	  straight down and comes out through Room 1's ceiling. Players really fall into
+	  the real tomb.
+	- When everyone has loaded in (BruteAI decides that, then calls this script's
+	  "PlayIntro" in ServerStorage), the players are first let loose on the street:
+	  the STAGING AREA (StagingService + StagingClient). They pick their class and
+	  gear and press READY. Only once every player is ready does the cutscene start.
+	- Then every player who is in the game is put in a ring around the hole and frozen.
+	- Every player's screen runs the same short shots at the same moment (they all use
+	  the server's clock): a crane onto the group and a look straight down the hole
+	  (about 3 s), then everybody jumps in together (AUTO_JUMP; the old "press space
+	  to jump" is still there with AUTO_JUMP = false). Down in about 6-8 s in all.
 	- The jump: the player's screen asks the server (IntroJump). The server checks
 	  the request and starts that player's jump: it lets go of the character, hands
 	  its physics to that player's computer, turns the body to face the hole and
@@ -50,9 +51,12 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
-local CollectionService = game:GetService("CollectionService")
+local ServerScriptService = game:GetService("ServerScriptService")
 local RunService = game:GetService("RunService")
 local PhysicsService = game:GetService("PhysicsService")
+
+local ParisStreetBuilder = require(ServerScriptService:WaitForChild("ParisStreetBuilder"))
+local StagingService = require(ServerScriptService:WaitForChild("StagingService"))
 
 if not RunService:IsServer() then
 	warn("[Intro] This must be a normal Script in ServerScriptService, not a LocalScript.")
@@ -67,12 +71,15 @@ local HOLE_OFFSET = Vector3.new(0, 0, 8) -- where the shaft comes down in Room 1
 local HOLE_HALF = 6 -- half the width of the shaft (a 12 x 12 stud opening)
 local GATHER_RADIUS = 10.5 -- how far from the middle of the hole the players stand
 
--- Timeline (seconds). The client script uses the same numbers it reads from here.
-local LEAD_TIME = 1.5 -- between the server saying "go" and the first shot, so slow screens catch up
-local JUMP_OPEN = 10.5 -- seconds into the cutscene when players are told to jump
-local JUMP_WAIT_LIMIT = 60 -- seconds after that: anyone who still hasn't pressed jump (AFK) is moved down (not jumped)
+-- Timeline (seconds). The client script reads these from ReplicatedStorage, so change them only here.
+local LEAD_TIME = 1.0 -- between the server saying "go" and the first shot, so slow screens catch up
+local SHOT_DOWN = 1.6 -- seconds into the cutscene: the camera moves over the hole and looks down
+local JUMP_OPEN = 3.2 -- seconds into the cutscene when the group jumps (or is told to jump)
+local AUTO_JUMP = true -- true: everyone jumps together at JUMP_OPEN (the team already pressed READY). false: each presses SPACE
+local JUMP_STAGGER = 0.12 -- (AUTO_JUMP) seconds between one player's jump and the next, so they tumble in one after another
+local JUMP_WAIT_LIMIT = 60 -- (AUTO_JUMP false) seconds after that: anyone who still hasn't pressed jump (AFK) is moved down (not jumped)
 local LAND_TIMEOUT = 7 -- seconds after a player's jump: not landed by then (stuck) = put down in Room 1
-local REVEAL_DELAY = 0.8 -- black pause at the bottom after the last player has landed
+local REVEAL_DELAY = 0.4 -- black pause at the bottom after the last player has landed
 
 -- The jump's shape (the client reads these, so change them only here)
 local JUMP_UP = 30 -- how hard you push off upwards (studs/second): about a 2 stud hop
@@ -104,11 +111,7 @@ end
 -- by the time the cutscene starts.
 local scene = nil -- { hole = Vector3 (street level), ceilingTop, ceilingBottom, floorY, land = Vector3, face = Vector3, room = Model }
 
-local STONE = Color3.fromRGB(46, 43, 40)
-local COBBLE = Color3.fromRGB(44, 42, 40)
 local BRICK = Color3.fromRGB(52, 40, 34)
-local IRON = Color3.fromRGB(30, 30, 32)
-local WARM = Color3.fromRGB(255, 176, 92)
 
 local function part(parent, name, size, cf, color, material, props)
 	local p = Instance.new("Part")
@@ -149,55 +152,6 @@ local function slabWithHole(parent, name, centre, sizeX, sizeZ, thick, hx, hz, h
 		end
 	end
 	return made
-end
-
-local function streetLamp(parent, pos, facing, broken)
-	part(parent, "LampPost", Vector3.new(0.7, 15, 0.7), CFrame.new(pos + up(7.5)), IRON, Enum.Material.Metal)
-	part(parent, "LampBase", Vector3.new(1.4, 1.2, 1.4), CFrame.new(pos + up(0.6)), IRON, Enum.Material.Metal)
-	local armEnd = pos + facing * 2.6 + up(14.6)
-	part(parent, "LampArm", Vector3.new(0.35, 0.35, 2.8), CFrame.lookAt(pos + facing * 1.3 + up(14.6), armEnd), IRON, Enum.Material.Metal)
-	local head = part(parent, "LampHead", Vector3.new(1.3, 1.6, 1.3), CFrame.new(armEnd - up(0.8)), Color3.fromRGB(255, 205, 140), Enum.Material.Neon, { Transparency = 0.15, CastShadow = false })
-	local light = Instance.new("SpotLight")
-	light.Face = Enum.NormalId.Bottom
-	light.Angle = 110
-	light.Range = 34
-	light.Brightness = 2.2
-	light.Color = WARM
-	light.Shadows = true
-	light.Parent = head
-	local glow = Instance.new("PointLight")
-	glow.Range = 12
-	glow.Brightness = 0.8
-	glow.Color = WARM
-	glow.Parent = head
-	if broken then
-		-- this one is failing: the client script makes it stutter and buzz
-		CollectionService:AddTag(head, "IntroBrokenLamp")
-	end
-end
-
-local function facade(parent, centre, width, height, depth, faceDir, rng)
-	local cf = CFrame.lookAt(centre, centre + faceDir)
-	part(parent, "Building", Vector3.new(width, height, depth), cf, Color3.fromRGB(38 + rng:NextInteger(-6, 6), 34, 31), Enum.Material.Brick)
-	-- rows of tall Paris windows, most dark, a few with a dim light behind them
-	local front = cf * CFrame.new(0, 0, -depth / 2 - 0.05)
-	for row = 0, math.floor((height - 10) / 9) do
-		for col = -2, 2 do
-			local x = col * (width / 5.5)
-			local y = -height / 2 + 8 + row * 9
-			if y < height / 2 - 4 then
-				local lit = rng:NextNumber() < 0.12
-				local w = part(parent, "Window", Vector3.new(2.6, 5, 0.2), front * CFrame.new(x, y, 0), lit and Color3.fromRGB(255, 190, 110) or Color3.fromRGB(10, 10, 12), lit and Enum.Material.Neon or Enum.Material.Glass, { Transparency = lit and 0.35 or 0, CastShadow = false })
-				if lit then
-					local l = Instance.new("PointLight")
-					l.Range = 10
-					l.Brightness = 0.5
-					l.Color = WARM
-					l.Parent = w
-				end
-			end
-		end
-	end
 end
 
 local function barrier(parent, cf)
@@ -307,53 +261,8 @@ local function buildScene(room)
 			 hz + rng:NextNumber(-4, 4)), Color3.fromRGB(26, 30, 22), Enum.Material.SmoothPlastic, { CanCollide = false, Transparency = 0.2 })
 	end
 
-	-- 4. the street: wet cobbles with the hole in the road
-	-- (the road's hole is a little wider than the shaft, so its edges hide inside the brick walls)
-	slabWithHole(m, "Street", Vector3.new(hx, streetY - 1, hz), 150, 170, 2, hx, hz, HOLE_HALF + 0.3, COBBLE, Enum.Material.Cobblestone)
-	-- pavements and kerbs along both sides
-	for _, sx in ipairs({ -1, 1 }) do
-		part(m, "Pavement", Vector3.new(14, 0.6, 170), CFrame.new(hx + sx * 30, streetY + 0.3, hz), Color3.fromRGB(58, 56, 53), Enum.Material.Slate)
-		part(m, "Kerb", Vector3.new(0.8, 0.7, 169.8), CFrame.new(hx + sx * 23, streetY + 0.35, hz), Color3.fromRGB(70, 68, 64), Enum.Material.Granite)
-	end
-	-- a round stone collar around the opening
-	for i = 0, 23 do
-		local a = i / 24 * math.pi * 2
-		local r = 7.05
-		local pos = Vector3.new(hx + math.cos(a) * r, streetY + 0.2 + (i % 2) * 0.04, hz + math.sin(a) * r) -- (neighbours overlap: alternate heights)
-		part(m, "HoleRim", Vector3.new(2.6, 0.5, 2.1), CFrame.lookAt(pos, Vector3.new(hx, pos.Y, hz)), STONE, Enum.Material.Granite)
-	end
-	-- corners of the square shaft under the collar, so the opening reads as round
-	for _, c in ipairs({ { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }) do
-		local pos = Vector3.new(hx + c[1] * (HOLE_HALF - 0.9), streetY - 0.65, hz + c[2] * (HOLE_HALF - 0.9)) -- (top just under the road)
-		part(m, "HoleCorner", Vector3.new(2.4, 1.2, 2.4), CFrame.lookAt(pos, Vector3.new(hx, pos.Y, hz)) * CFrame.Angles(0, math.rad(45), 0), STONE, Enum.Material.Granite)
-	end
-	-- the iron cover, dragged off and left lying beside the hole
-	part(m, "ManholeCover", Vector3.new(0.45, 11, 11), CFrame.new(hx + 11.5, streetY + 0.3, hz - 5) * CFrame.Angles(0, math.rad(20), math.rad(90)) * CFrame.Angles(math.rad(4), 0, 0), Color3.fromRGB(34, 33, 32), Enum.Material.DiamondPlate, { Shape = Enum.PartType.Cylinder })
-	-- puddles
-	for _ = 1, 9 do
-		local x = hx + rng:NextNumber(-20, 20)
-		local z = hz + rng:NextNumber(-40, 40)
-		if math.abs(x - hx) > 10 or math.abs(z - hz) > 10 then
-			part(m, "Puddle", Vector3.new(0.05, rng:NextNumber(3, 9), rng:NextNumber(2, 6)), CFrame.new(x, streetY + 0.08, z) * CFrame.Angles(0, rng:NextNumber(0, 6.28), math.rad(90)), Color3.fromRGB(14, 16, 20), Enum.Material.Glass, { Reflectance = 0.25, CanCollide = false, Shape = Enum.PartType.Cylinder })
-		end
-	end
-	-- police barriers somebody put up and nobody listened to
-	barrier(m, CFrame.new(hole + Vector3.new(-6, 0, -12)) * CFrame.Angles(0, math.rad(12), 0))
-	barrier(m, CFrame.new(hole + Vector3.new(7, 0, 13)) * CFrame.Angles(0, math.rad(-20), math.rad(-75)) * CFrame.new(0, -1.5, 0))
-
-	-- street lamps: one of them is failing
-	streetLamp(m, hole + Vector3.new(-21, 0.6, -14), Vector3.new(1, 0, 0), false)
-	streetLamp(m, hole + Vector3.new(21, 0.6, 16), Vector3.new(-1, 0, 0), true)
-	streetLamp(m, hole + Vector3.new(-21, 0.6, 42), Vector3.new(1, 0, 0), false)
-
-	-- tall old buildings on both sides of the street, fading into the fog
-	for _, sx in ipairs({ -1, 1 }) do
-		for k = -3, 3 do
-			local width = rng:NextNumber(20, 26)
-			local height = rng:NextNumber(42, 64)
-			facade(m, Vector3.new(hx + sx * (37 + 10), streetY + height / 2, hz + k * 24), width, height, 20, Vector3.new(-sx, 0, 0), rng)
-		end
-	end
+	-- 4. the street around the hole, the buildings, the tower: the staging area (ParisStreetBuilder)
+	local area = ParisStreetBuilder.build(m, hole, HOLE_HALF, { part = part, slabWithHole = slabWithHole, barrier = barrier })
 
 	-- 5. steam and cold air breathing out of the hole, and the sounds' home
 	local mouth = part(m, "HoleMouth", Vector3.new(HOLE_HALF * 2, 0.2, HOLE_HALF * 2), CFrame.new(hole - up(1)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1, CanCollide = false, CanQuery = false, CanTouch = false })
@@ -394,6 +303,7 @@ local function buildScene(room)
 		land = land,
 		face = face,
 		room = room,
+		area = area,
 	}
 end
 
@@ -561,6 +471,9 @@ end
 -- "I pressed jump", from a player's screen. Never trusted: the server checks it all.
 jumpRemote.OnServerEvent:Connect(function(plr)
 	-- (any arguments are ignored: the only thing a player can ask for is their own jump)
+	if AUTO_JUMP then
+		return -- (the server jumps the whole group itself, in order: nobody goes early)
+	end
 	local t = os.clock()
 	if lastRequest[plr] and t - lastRequest[plr] < JUMP_REQUEST_GAP then
 		return
@@ -612,6 +525,17 @@ local function playIntro(list)
 		return false
 	end
 
+	-- first the staging area: everyone free on the street until the whole team is READY
+	-- (StagingService). Whoever is on the street when it closes is who jumps.
+	local okStaging, staged = pcall(StagingService.run, scene.area, list)
+	if okStaging and type(staged) == "table" then
+		list = staged
+	else
+		warn("[Intro] the staging area broke, going straight to the cutscene: " .. tostring(staged))
+	end
+	-- (the players stand in a ring now: the invisible fence round the hole comes down)
+	pcall(scene.area.openForJump)
+
 	-- who takes part: everyone in the list who is still here and alive
 	local cast = {}
 	for _, plr in ipairs(list) do
@@ -651,7 +575,7 @@ local function playIntro(list)
 	local n = #cast
 	local t0 = now() + LEAD_TIME
 	jumpOpenAt = t0 + JUMP_OPEN
-	local jumpBy = jumpOpenAt + JUMP_WAIT_LIMIT
+	local jumpBy = jumpOpenAt + (AUTO_JUMP and (2 + #cast * JUMP_STAGGER) or JUMP_WAIT_LIMIT)
 	local spin = math.random() * math.pi * 2
 	for i, plr in ipairs(cast) do
 		local char, hum, hrp = aliveCharacter(plr)
@@ -695,7 +619,29 @@ local function playIntro(list)
 	ReplicatedStorage:SetAttribute("IntroJumpUp", JUMP_UP)
 	ReplicatedStorage:SetAttribute("IntroJumpTime", JUMP_TIME)
 	ReplicatedStorage:SetAttribute("IntroFallSpeed", FALL_SPEED)
+	ReplicatedStorage:SetAttribute("IntroShotDown", SHOT_DOWN)
+	ReplicatedStorage:SetAttribute("IntroAutoJump", AUTO_JUMP)
 	ReplicatedStorage:SetAttribute("IntroState", "Playing") -- (last: screens start on this)
+
+	-- AUTO_JUMP: the server jumps everyone at JUMP_OPEN, one after another (same checks as a press)
+	if AUTO_JUMP then
+		task.spawn(function()
+			task.wait(math.max(0, jumpOpenAt - now()))
+			for _, plr in ipairs(cast) do
+				local s = state[plr]
+				if s and not s.done and not s.jumped then
+					local ok, err = pcall(startJump, plr, s)
+					if not ok then
+						warn("[Intro] couldn't start " .. plr.Name .. "'s jump: " .. tostring(err))
+						s.jumped = true
+						s.deadline = now() + 1
+						pcall(releaseBody, plr, s, false)
+					end
+					task.wait(JUMP_STAGGER)
+				end
+			end
+		end)
+	end
 
 	-- watch everyone until they have all landed (or left, or died, or run out of time)
 	local hardStop = jumpBy + LAND_TIMEOUT + 5 -- (a last safety net: nothing can keep the game from starting)

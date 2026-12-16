@@ -25,6 +25,11 @@
 	ClassNotice (RemoteEvent, server -> one client): ("medkit_required") / ("medkit_used", left) /
 	("guard_used") / ("revived_you", byName). ClassHUD shows them.
 	ADMIN / TESTS: ServerStorage.AdminSetClass:Invoke(player, classId) re-dresses and re-equips a player.
+
+	CHANGING CLASS IN THE PARIS STAGING AREA (StagingService):
+	ClassService.choose(plr, id) swaps the player to a FREE class and re-dresses the body at once.
+	Same rule as the lobby: one player per class, checked and taken with no yield in between.
+	ClassService.lock() is called when the staging area closes: no changes after that.
 ]]
 
 local Players = game:GetService("Players")
@@ -280,6 +285,64 @@ Players.PlayerRemoving:Connect(function(plr)
 	release(plr)
 end)
 
+-- puts the player's current body in their class look (ApplyDescription yields: runs on its own)
+local dressToken = {} -- [player] = number (only the newest re-dress finishes)
+local function redress(plr)
+	dressToken[plr] = (dressToken[plr] or 0) + 1
+	local my = dressToken[plr]
+	task.spawn(function()
+		local char = plr.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local id = classOf[plr]
+		if not (hum and id) then
+			return
+		end
+		pcall(function()
+			hum:ApplyDescription(ClassAvatar.description(id, plr))
+		end)
+		if dressToken[plr] == my and plr.Character == char and char.Parent then
+			ClassAvatar.addGear(char, classOf[plr])
+		end
+	end)
+end
+
+--// CHOOSING IN THE STAGING AREA ----------------------------------
+local locked = false
+
+-- Returns true, or false + why ("locked" / "invalid" / "taken", holderPlayer)
+function ClassService.choose(plr, id)
+	if locked then
+		return false, "locked"
+	end
+	if not ClassConfig.pickable(id) then
+		return false, "invalid"
+	end
+	if classOf[plr] == id then
+		return true
+	end
+	-- (check and take in one step: nothing yields between here and give)
+	local other = holder[id]
+	if other and other ~= plr then
+		return false, "taken", other
+	end
+	give(plr, id)
+	redress(plr)
+	dprint(("%s chose the %s"):format(plr.Name, id))
+	return true
+end
+
+function ClassService.lock()
+	locked = true
+end
+
+function ClassService.isLocked()
+	return locked
+end
+
+Players.PlayerRemoving:Connect(function(plr)
+	dressToken[plr] = nil
+end)
+
 -- ADMIN / TESTS (server only): change a player's class now. Re-dresses the body in place.
 local admin = Instance.new("BindableFunction")
 admin.Name = "AdminSetClass"
@@ -292,23 +355,9 @@ admin.OnInvoke = function(plr, id)
 		give(other, ClassConfig.firstFree(taken(other)))
 	end
 	give(plr, id)
-	local char = plr.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if hum then
-		pcall(function()
-			hum:ApplyDescription(ClassAvatar.description(id, plr))
-		end)
-		ClassAvatar.addGear(char, id)
-	end
+	redress(plr)
 	if other and other ~= plr then
-		local oc = other.Character
-		local oh = oc and oc:FindFirstChildOfClass("Humanoid")
-		if oh then
-			pcall(function()
-				oh:ApplyDescription(ClassAvatar.description(classOf[other], other))
-			end)
-			ClassAvatar.addGear(oc, classOf[other])
-		end
+		redress(other)
 	end
 	return true
 end

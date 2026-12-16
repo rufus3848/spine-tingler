@@ -1,0 +1,379 @@
+--[[
+	SPINETINGLER - The Paris staging area (server)
+	------------------------------------------------------------
+	ModuleScript in ServerScriptService (the game). Required by IntroCutscene, which calls
+	StagingService.run(area, players) once the street is built and everyone has loaded in, and plays
+	the (short) intro cutscene when it returns. Needs ClassService, ModService, PlayerProfile.
+
+	WHAT HAPPENS
+	1. Everyone who has loaded is put on the Paris street (the alley above Room 1, built by
+	   ParisStreetBuilder), free to walk around. The hole is fenced off: nobody can fall in early.
+	2. Each player picks a CLASS (one player per class, ClassService.choose) and their GEAR (which
+	   two owned modifications they take down, saved to their profile), then presses READY.
+	3. Once EVERY player in the server is ready, the staging area closes ("AllReady"): classes and gear
+	   lock, the hole opens (red glow, the tape comes down), and after ALL_READY_PAUSE the cutscene.
+	   It can only close once (phase goes Open -> AllReady -> Closed, never back).
+	Players who leave are dropped from the count. Players still loading hold the start for up to
+	LATE_JOIN_GRACE seconds, then join the staging area as soon as they arrive. Anyone who walks out
+	of the area, falls, or gets a new body is put back on the street.
+
+	THE CLIENT NEVER DECIDES ANYTHING. It can only ask (remote StagingAction, client -> server):
+	  ("class", classId)            take a free class
+	  ("gear", { pathId, pathId })  the modifications to take (owned ones only, MAX_EQUIPPED at most)
+	  ("ready", true | false)       ready / not ready (class and gear can't change while ready)
+	Every request is type-checked and rate-limited; anything wrong is ignored (the client gets a
+	notice through the same remote: ("notice", text)).
+	To add a new preparation feature later: put a handler in HANDLERS below and a tab in StagingClient.
+
+	WHAT THE SCREENS READ
+	  Player attributes: InStaging (on the street), StagingReady (pressed READY), Class (ClassService),
+	                     ModLoadout / ModOwned (PlayerProfile)
+	  ReplicatedStorage: StagingState ("Open" / "AllReady" / nil), StagingEndsAt (server time the
+	                     time limit runs out, or nil), StagingReadyCount, StagingTotal
+	  Also InIntro is set while on the street, so TombGenerator and the monsters leave them alone.
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
+
+local ClassService = require(ServerScriptService:WaitForChild("ClassService"))
+local ModService = require(ServerScriptService:WaitForChild("ModService"))
+local Profile = require(ServerScriptService:WaitForChild("PlayerProfile"))
+local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
+
+--// CONFIG ------------------------------------------------------
+local TIME_LIMIT = 300 -- seconds: after this anyone not ready is made ready (an AFK player can't hold the team forever). 0 = no limit
+local ALL_READY_PAUSE = 3 -- seconds between "the team is ready" (the hole opens) and the cutscene
+local LATE_JOIN_GRACE = 45 -- seconds a player who is still loading holds the start
+local ACTION_GAP = 0.2 -- the fastest one player may send requests
+local KEEP_IN_CHECK = 0.5 -- seconds between checks that everyone is still on the street
+local DEBUG = true
+--// END CONFIG --------------------------------------------------
+
+local StagingService = {}
+
+local function dprint(...)
+	if DEBUG then
+		print("[Staging]", ...)
+	end
+end
+
+local function now()
+	return workspace:GetServerTimeNow()
+end
+
+local remote = ReplicatedStorage:FindFirstChild("StagingAction") or Instance.new("RemoteEvent")
+remote.Name = "StagingAction"
+remote.Parent = ReplicatedStorage
+
+local phase = "Idle" -- Idle -> Open -> AllReady -> Closed
+local area = nil -- { spawns = { Vector3 }, centre = CFrame, half = Vector3, face = Vector3 } from ParisStreetBuilder
+local members = {} -- [player] = { char = Model?, ready = bool }
+local lastAction = {} -- [player] = os.clock()
+local dirtyGear = {} -- [player] = true: their loadout changed, save it when the area closes
+local spawnIndex = 0
+local joinedAt = {} -- [player] = os.clock() they joined the server
+
+local function notice(plr, text)
+	if plr.Parent == Players then
+		remote:FireClient(plr, "notice", text)
+	end
+end
+
+local function aliveCharacter(plr)
+	local char = plr.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if plr.Parent == Players and hum and hrp and hum.Health > 0 then
+		return char, hum, hrp
+	end
+	return nil
+end
+
+-- is this point inside the staging area's box?
+local function inside(pos)
+	local p = area.centre:PointToObjectSpace(pos)
+	return math.abs(p.X) <= area.half.X and math.abs(p.Z) <= area.half.Z and p.Y > -6 and p.Y < area.half.Y
+end
+
+local function placeOnStreet(plr)
+	local char, _, hrp = aliveCharacter(plr)
+	if not char then
+		return
+	end
+	spawnIndex = spawnIndex % #area.spawns + 1
+	local spot = area.spawns[spawnIndex] + Vector3.new(0, 3, 0)
+	hrp.Anchored = false
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	char:PivotTo(CFrame.lookAt(spot, spot + area.face))
+end
+
+local function publishCounts()
+	local total, ready = 0, 0
+	for plr, m in pairs(members) do
+		if plr.Parent == Players then
+			total += 1
+			if m.ready then
+				ready += 1
+			end
+		end
+	end
+	ReplicatedStorage:SetAttribute("StagingTotal", total)
+	ReplicatedStorage:SetAttribute("StagingReadyCount", ready)
+	return total, ready
+end
+
+local function setReady(plr, on)
+	local m = members[plr]
+	if not m then
+		return
+	end
+	m.ready = on
+	plr:SetAttribute("StagingReady", on or nil)
+	publishCounts()
+end
+
+local function add(plr)
+	if phase ~= "Open" or members[plr] or plr.Parent ~= Players then
+		return
+	end
+	members[plr] = { char = plr.Character, ready = false }
+	plr:SetAttribute("StagingReady", nil)
+	-- (InStaging BEFORE InIntro: a screen that saw InIntro alone would start the cutscene)
+	plr:SetAttribute("InStaging", true)
+	plr:SetAttribute("InIntro", true) -- (TombGenerator and the monsters leave InIntro players alone)
+	placeOnStreet(plr)
+	publishCounts()
+	dprint(plr.Name, "is on the street")
+end
+
+local function remove(plr)
+	if not members[plr] then
+		return
+	end
+	members[plr] = nil
+	if plr.Parent then
+		plr:SetAttribute("InStaging", nil)
+		plr:SetAttribute("StagingReady", nil)
+	end
+	publishCounts()
+end
+
+--// WHAT A PLAYER CAN ASK FOR -----------------------------------
+local HANDLERS = {}
+
+HANDLERS.class = function(plr, m, id)
+	if type(id) ~= "string" then
+		return
+	end
+	if m.ready then
+		notice(plr, "CANCEL READY TO CHANGE CLASS")
+		return
+	end
+	local ok, why, other = ClassService.choose(plr, id)
+	if not ok then
+		if why == "taken" and other then
+			notice(plr, ("TAKEN BY %s"):format(string.upper(other.DisplayName)))
+		elseif why == "locked" then
+			notice(plr, "CLASSES ARE LOCKED")
+		end
+	end
+end
+
+HANDLERS.gear = function(plr, m, list)
+	if type(list) ~= "table" or #list > ModificationConfig.MAX_EQUIPPED then
+		return
+	end
+	if m.ready then
+		notice(plr, "CANCEL READY TO CHANGE GEAR")
+		return
+	end
+	local d = Profile.get(plr) -- (normally loaded long ago; may yield)
+	if not d or members[plr] ~= m or m.ready or phase ~= "Open" then
+		return
+	end
+	local clean, seen = {}, {}
+	for i = 1, #list do
+		local id = list[i]
+		if type(id) ~= "string" or not ModificationConfig.byId[id] or seen[id] then
+			return
+		end
+		if (d.mods[id] or 0) < 1 then
+			notice(plr, "YOU DON'T OWN THAT MODIFICATION")
+			return
+		end
+		seen[id] = true
+		table.insert(clean, id)
+	end
+	d.loadout = clean
+	dirtyGear[plr] = true
+	Profile.publish(plr)
+	ModService.reload(plr)
+end
+
+HANDLERS.ready = function(plr, m, on)
+	if type(on) ~= "boolean" then
+		return
+	end
+	if on and not ClassService.get(plr) then
+		notice(plr, "PICK A CLASS FIRST")
+		return
+	end
+	setReady(plr, on)
+	dprint(plr.Name, on and "is READY" or "is not ready")
+end
+
+remote.OnServerEvent:Connect(function(plr, action, value)
+	local t = os.clock()
+	if lastAction[plr] and t - lastAction[plr] < ACTION_GAP then
+		return
+	end
+	lastAction[plr] = t
+	local m = members[plr]
+	local handler = type(action) == "string" and HANDLERS[action]
+	if not (m and handler) or phase ~= "Open" then
+		return -- (not on the street, or it's closing: nothing can change any more)
+	end
+	local ok, err = pcall(handler, plr, m, value)
+	if not ok then
+		warn("[Staging] " .. tostring(action) .. " from " .. plr.Name .. " failed: " .. tostring(err))
+	end
+end)
+
+--// LATE JOINERS AND LEAVERS -------------------------------------
+-- (a player who finishes loading while the street is open joins it: their loading screen fires GameStarted)
+task.spawn(function()
+	local started = ReplicatedStorage:WaitForChild("GameStarted", 60)
+	if started then
+		started.OnServerEvent:Connect(function(plr)
+			if phase == "Open" then
+				task.defer(add, plr)
+			end
+		end)
+	end
+end)
+
+Players.PlayerAdded:Connect(function(plr)
+	joinedAt[plr] = os.clock()
+end)
+for _, plr in ipairs(Players:GetPlayers()) do
+	joinedAt[plr] = joinedAt[plr] or os.clock()
+end
+
+Players.PlayerRemoving:Connect(function(plr)
+	remove(plr)
+	lastAction[plr] = nil
+	joinedAt[plr] = nil
+	if dirtyGear[plr] then
+		dirtyGear[plr] = nil
+		task.spawn(Profile.save, plr)
+	end
+end)
+
+--// THE STAGING AREA ---------------------------------------------
+-- Blocks until every player is ready (or the time limit). Returns the players to put in the cutscene.
+-- Safe: an error inside never keeps the game from starting (IntroCutscene pcalls it).
+function StagingService.run(stagingArea, list)
+	if phase ~= "Idle" then
+		return {}
+	end
+	area = stagingArea
+	phase = "Open"
+	local endsAt = TIME_LIMIT > 0 and now() + TIME_LIMIT or nil
+	ReplicatedStorage:SetAttribute("StagingEndsAt", endsAt)
+	ReplicatedStorage:SetAttribute("StagingState", "Open")
+	for _, plr in ipairs(list) do
+		if typeof(plr) == "Instance" and plr:IsA("Player") then
+			add(plr)
+		end
+	end
+	dprint("the street is open:", publishCounts(), "player(s)")
+
+	local lastKeep = 0
+	while true do
+		task.wait(0.2)
+		-- drop anyone who left or lost their body for good; put strays back on the street
+		local keepCheck = os.clock() - lastKeep >= KEEP_IN_CHECK
+		if keepCheck then
+			lastKeep = os.clock()
+		end
+		for plr, m in pairs(members) do
+			if plr.Parent ~= Players then
+				remove(plr)
+			elseif keepCheck then
+				local char, _, hrp = aliveCharacter(plr)
+				if char and (char ~= m.char or not inside(hrp.Position)) then
+					m.char = char
+					plr:SetAttribute("InIntro", true)
+					placeOnStreet(plr) -- (new body, fell, walked off, or the tomb grabbed them)
+				end
+			end
+		end
+
+		-- anyone still loading who has been here a while is waited for no longer
+		local loading = 0
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if not members[plr] and os.clock() - (joinedAt[plr] or 0) < LATE_JOIN_GRACE then
+				loading += 1
+			end
+		end
+
+		local total, ready = publishCounts()
+		if total == 0 and loading == 0 then
+			break -- (everyone left)
+		end
+		if endsAt and now() >= endsAt then
+			dprint("time limit: readying everyone who isn't")
+			for plr in pairs(members) do
+				setReady(plr, true)
+			end
+			break
+		end
+		if total > 0 and ready == total and loading == 0 then
+			break
+		end
+	end
+
+	-- the team is ready: lock everything, open the hole, then the cutscene
+	phase = "AllReady"
+	ClassService.lock()
+	ReplicatedStorage:SetAttribute("StagingEndsAt", nil)
+	ReplicatedStorage:SetAttribute("StagingState", "AllReady")
+	dprint("everyone is ready")
+	for plr in pairs(dirtyGear) do
+		dirtyGear[plr] = nil
+		task.spawn(Profile.save, plr)
+	end
+	if area.onAllReady then
+		pcall(area.onAllReady)
+	end
+	task.wait(ALL_READY_PAUSE)
+
+	phase = "Closed"
+	local cast = {}
+	for plr in pairs(members) do
+		if aliveCharacter(plr) then
+			table.insert(cast, plr)
+		end
+	end
+	-- (InIntro stays on: the cutscene uses it too and clears it when everyone is in Room 1)
+	for plr in pairs(members) do
+		if plr.Parent then
+			plr:SetAttribute("InStaging", nil)
+			plr:SetAttribute("StagingReady", nil)
+		end
+	end
+	members = {}
+	ReplicatedStorage:SetAttribute("StagingState", nil)
+	ReplicatedStorage:SetAttribute("StagingTotal", nil)
+	ReplicatedStorage:SetAttribute("StagingReadyCount", nil)
+	return cast
+end
+
+-- is a player on the street right now? (for other scripts)
+function StagingService.isStaging(plr)
+	return members[plr] ~= nil
+end
+
+return StagingService

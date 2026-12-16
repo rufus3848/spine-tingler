@@ -16,6 +16,7 @@
 
 --// CONFIG ------------------------------------------------------
 local FLASH_KEY = Enum.KeyCode.F
+local FLASH_PAD = Enum.KeyCode.ButtonY -- controller (Xbox Y)
 local START_ON = true -- the light is always on while alive
 
 -- The flash (F)
@@ -330,7 +331,10 @@ local function fit()
 end
 fitScale:GetPropertyChangedSignal("Scale"):Connect(fit)
 
-local label = HorrorUI.label(holder, "FLASH  [F]", HorrorUI.Fonts.tech, 10, UIC.text, {
+local function flashText()
+	return UserInputService.PreferredInput == Enum.PreferredInput.Gamepad and "FLASH  [Y]" or "FLASH  [F]"
+end
+local label = HorrorUI.label(holder, flashText(), HorrorUI.Fonts.tech, 10, UIC.text, {
 	Size = UDim2.new(1, 0, 0.4, 0),
 	TextScaled = true,
 })
@@ -402,7 +406,7 @@ updateMeter = function(dt)
 		TweenService:Create(pop, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 		glow.Transparency = 0
 		task.delay(1.2, function()
-			label.Text = "FLASH  [F]"
+			label.Text = flashText()
 		end)
 	elseif not ready and wasReady then
 		label.Text = "RECHARGING"
@@ -433,7 +437,11 @@ local function flash()
 end
 
 UserInputService.InputBegan:Connect(function(input, processed)
-	if processed or input.KeyCode ~= FLASH_KEY then
+	if processed or (input.KeyCode ~= FLASH_KEY and input.KeyCode ~= FLASH_PAD) then
+		return
+	end
+	-- (Y also puts the Host's puzzle away, so it doesn't flash while you're in its game)
+	if input.KeyCode == FLASH_PAD and player:GetAttribute("InPuzzle") then
 		return
 	end
 	-- Ignore the key unless playing (loading screen, intro cutscene, fade-in, dead)
@@ -443,9 +451,15 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	flash()
 end)
 
+UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+	if wasReady then
+		label.Text = flashText()
+	end
+end)
+
 -- Switch off on death and start fresh after respawning
 local function onCharacter(char)
-	spot.Enabled = START_ON
+	spot.Enabled = START_ON and UIState.get() ~= UIState.Staging
 	lastFlash = -99
 	lastPress = -99
 	local humanoid = char:WaitForChild("Humanoid", 10)
@@ -459,6 +473,18 @@ end
 if player.Character then
 	task.spawn(onCharacter, player.Character)
 end
+
+-- off on the Paris street (the staging area has its own lamps), back on when it's left
+local wasStaging = false
+UIState.changed(function(state)
+	local staging = state == UIState.Staging
+	if staging then
+		spot.Enabled = false
+	elseif wasStaging then
+		spot.Enabled = START_ON and isAlive()
+	end
+	wasStaging = staging
+end)
 player.CharacterAdded:Connect(onCharacter)
 
 -- First person lock. The mouse cursor is released while the main menu is open

@@ -351,20 +351,26 @@ task.spawn(function()
 	end
 	loadStatus.Text = ""
 
-	-- The intro cutscene is starting (IntroCutsceneClient): it puts up its own black screen, takes
-	-- over the camera and controls, and hands them back in Room 1. This screen only goes once that
-	-- black screen is really there, so nothing shows in between.
+	-- The Paris staging area (StagingClient) or the intro cutscene (IntroCutsceneClient) is starting:
+	-- each puts up its own screen and takes over the camera and controls. This screen only goes once
+	-- that screen is really there, so nothing shows in between.
 	if player:GetAttribute("InIntro") then
 		local started = os.clock()
-		while not playerGui:FindFirstChild("SpinetinglerIntro") and os.clock() - started < INTRO_HANDOVER_MAX do
+		local function handover()
+			return playerGui:FindFirstChild("SpinetinglerStaging") or playerGui:FindFirstChild("SpinetinglerIntro")
+		end
+		while not handover() and os.clock() - started < INTRO_HANDOVER_MAX do
 			task.wait()
 		end
-		if playerGui:FindFirstChild("SpinetinglerIntro") then
-			UIState.set(UIState.Cutscene)
+		local screen = handover()
+		if screen then
+			if screen.Name == "SpinetinglerIntro" then
+				UIState.set(UIState.Cutscene)
+			end -- (the staging screen sets its own state)
 			gui:Destroy()
 			return
 		end
-		warn("[Loading] the intro cutscene never put its screen up: going straight into the game")
+		warn("[Loading] the staging area / intro never put its screen up: going straight into the game")
 	end
 
 	-- No cutscene (joined after it, or it is switched off): make sure the body is down in the

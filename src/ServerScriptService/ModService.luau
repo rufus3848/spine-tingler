@@ -126,6 +126,11 @@ for _, plr in ipairs(Players:GetPlayers()) do
 	task.spawn(loadMods, plr)
 end
 
+-- re-equips the player's loadout from their profile (StagingService calls it after a GEAR change)
+function ModService.reload(plr)
+	loadMods(plr)
+end
+
 --// NOISE AND FIRE (what the creatures react to) ----------------------
 local function makeNoise(plr, pos, radius)
 	noise:Fire(plr, pos, radius)

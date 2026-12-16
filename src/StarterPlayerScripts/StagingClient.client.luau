@@ -1,0 +1,911 @@
+--[[
+	SPINETINGLER - The Paris staging area (each player's screen)
+	------------------------------------------------------------
+	LocalScript in StarterPlayer > StarterPlayerScripts. Works with StagingService (server) and the
+	street ParisStreetBuilder builds. Nothing to set up by hand.
+
+	While the player's InStaging attribute is set (the server puts them on the street):
+	- the night air: dark blue sky, fog, a little moonlight, quiet city sounds (distant traffic, wind,
+	  now and then footsteps somewhere down the street or a far-off siren), the tower's searchlight
+	  turning;
+	- the PREPARATION menu (TAB, or the button; Select on a controller) with one tab per feature:
+	    CLASS  the five classes, who holds which (one player per class), yours marked
+	    GEAR   which two of your owned modifications you take down (saved to your profile)
+	  New features later = a new entry in TABS below (and a handler in StagingService);
+	- the TEAM bar at the bottom: everyone on the street, their class and READY / PREPARING, and the
+	  READY button (Y on a controller). Class and gear can't change while you're ready.
+	When the whole team is ready (ReplicatedStorage StagingState = "AllReady"): THE TEAM IS READY,
+	a deep boom, the hole glows red, the screen goes black, and IntroCutsceneClient takes over (this
+	screen waits for the cutscene's own black screen before it removes itself, so nothing shows in
+	between). Every request goes to the server (StagingAction), which checks it; this screen only
+	draws what the server says (player attributes Class, StagingReady, ModLoadout, ModOwned).
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
+local StarterGui = game:GetService("StarterGui")
+local CollectionService = game:GetService("CollectionService")
+
+local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
+local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
+local ClassConfig = require(ReplicatedStorage:WaitForChild("ClassConfig"))
+local ClassUI = require(ReplicatedStorage:WaitForChild("ClassUI"))
+local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
+local C, F = HorrorUI.Colors, HorrorUI.Fonts
+local make, tween, label = HorrorUI.make, HorrorUI.tween, HorrorUI.label
+
+--// CONFIG ------------------------------------------------------
+local LOCATION = "// RUE SANS NOM, 15e ARRONDISSEMENT  -  02:47"
+local TITLE = "THE STREET ABOVE"
+local SUBTITLE = "Nobody goes down until everyone is ready."
+local TOGGLE_KEYS = { [Enum.KeyCode.Tab] = true, [Enum.KeyCode.ButtonSelect] = true }
+local READY_KEYS = { [Enum.KeyCode.ButtonY] = true }
+local FADE_AFTER_ALL_READY = 2.2 -- seconds after THE TEAM IS READY before the screen goes black (server waits 3)
+
+-- the menu's tabs, in order (add new preparation features here)
+local TABS = {
+	{ id = "class", label = "CLASS" },
+	{ id = "gear", label = "GEAR" },
+}
+
+-- the night air on this screen only (put back when the street is left)
+local AIR = {
+	Ambient = Color3.fromRGB(30, 34, 46),
+	OutdoorAmbient = Color3.fromRGB(58, 66, 90),
+	Brightness = 1, -- moonlight (shadows from the moon)
+	ClockTime = 0.2,
+	FogStart = 0, -- (the tomb's black fog ends at 90 studs: it would hide the tower)
+	FogEnd = 100000,
+}
+local FOG = { Density = 0.26, Offset = 0.1, Color = Color3.fromRGB(44, 54, 80), Decay = Color3.fromRGB(18, 22, 36), Glare = 0, Haze = 1.6 }
+-- the tomb's own screen effects, switched off up here and back on when the street is left
+local HIDE_EFFECTS = { "TombGrade", "TombFocus" }
+
+-- sounds (free, Creator Store: ProSoundEffects unless noted)
+local SOUNDS = {
+	city = { id = "rbxassetid://9112757705", volume = 0.16 }, -- city ambience, traffic far away (muffled below)
+	wind = { id = "rbxassetid://9125742262", volume = 0.12 }, -- airy wind
+	hole = { id = "rbxassetid://9125742111", volume = 0.5 }, -- cold air breathing out of the hole (at the hole)
+	siren = { id = "rbxassetid://9112871933", volume = 0.05 }, -- police sirens, very far off, now and then
+	steps = { id = "rbxassetid://74849259058998", volume = 0.5 }, -- footsteps somewhere down the street (Zeroolen83)
+	boom = { id = "rbxassetid://9113551995", volume = 0.9 }, -- the team is ready
+}
+--// END CONFIG --------------------------------------------------
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local remote = ReplicatedStorage:WaitForChild("StagingAction")
+
+local function serverNow()
+	return workspace:GetServerTimeNow()
+end
+
+local function getControls()
+	local ok, controls = pcall(function()
+		local ps = player:FindFirstChildOfClass("PlayerScripts")
+		local module = ps and ps:FindFirstChild("PlayerModule")
+		return module and require(module):GetControls()
+	end)
+	return ok and controls or nil
+end
+
+local function setResetButton(on)
+	task.spawn(function()
+		for _ = 1, 10 do
+			if pcall(StarterGui.SetCore, StarterGui, "ResetButtonCallback", on) then
+				return
+			end
+			task.wait(0.5)
+		end
+	end)
+end
+
+-- "chest=1,legs=3" -> { chest = 1, legs = 3 }
+local function parseOwned(s)
+	local t = {}
+	for id, tier in string.gmatch(s or "", "(%w+)=(%d)") do
+		t[id] = tonumber(tier)
+	end
+	return t
+end
+local function parseList(s)
+	local t = {}
+	for id in string.gmatch(s or "", "[^,]+") do
+		table.insert(t, id)
+	end
+	return t
+end
+
+--// THE SCREEN ----------------------------------------------------
+local active = false
+
+local function run()
+	if active then
+		return
+	end
+	active = true
+	UIState.set(UIState.Staging)
+	local cleanup = {} -- functions run when the street is left
+	local conns = {}
+	local function conn(c)
+		table.insert(conns, c)
+		return c
+	end
+
+	local gui = make("ScreenGui", {
+		Name = "SpinetinglerStaging",
+		IgnoreGuiInset = true,
+		ResetOnSpawn = false,
+		DisplayOrder = 60,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	}, playerGui)
+	local black = make("Frame", {
+		Name = "Black",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BorderSizePixel = 0,
+		ZIndex = 100,
+	}, gui)
+
+	--// camera, controls, core UI
+	local cam = workspace.CurrentCamera
+	local function hookCamera()
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			cam.CameraType = Enum.CameraType.Custom
+			cam.CameraSubject = hum
+			hum.AutoRotate = true
+		end
+	end
+	hookCamera()
+	conn(player.CharacterAdded:Connect(function(char)
+		char:WaitForChild("Humanoid", 5)
+		hookCamera()
+	end))
+	local controls = getControls()
+	if controls then
+		controls:Enable()
+	end
+	pcall(function()
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true)
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
+	end)
+	setResetButton(false) -- (a reset up here would down you: Health 0 means DOWN in this game)
+
+	--// the night air
+	local saved = {}
+	for k, v in pairs(AIR) do
+		saved[k] = Lighting[k]
+		Lighting[k] = v
+	end
+	local atmo = make("Atmosphere", { Name = "StagingAir" })
+	for k, v in pairs(FOG) do
+		atmo[k] = v
+	end
+	local oldAtmos = {}
+	for _, a in ipairs(Lighting:GetChildren()) do
+		if a:IsA("Atmosphere") then
+			table.insert(oldAtmos, a)
+			a.Parent = nil
+		end
+	end
+	atmo.Parent = Lighting
+	local grade = make("ColorCorrectionEffect", { Name = "StagingGrade", Saturation = -0.3, Contrast = 0.06, TintColor = Color3.fromRGB(212, 222, 240) }, Lighting)
+	local hidden = {}
+	for _, name in ipairs(HIDE_EFFECTS) do
+		local e = Lighting:FindFirstChild(name)
+		if e and e:IsA("PostEffect") and e.Enabled then
+			e.Enabled = false
+			table.insert(hidden, e)
+		end
+	end
+	local baseplate = workspace:FindFirstChild("Baseplate")
+	local baseplateWas = baseplate and baseplate.Transparency
+	if baseplate then
+		baseplate.Transparency = 1 -- (on this screen only: it hangs in the sky somewhere)
+	end
+	-- (IntroCutsceneClient waits for this to go before it saves the lighting it puts back in the tomb)
+	Lighting:SetAttribute("StagingAir", true)
+	local airRestored = false
+	local function restoreAir()
+		if airRestored then
+			return
+		end
+		airRestored = true
+		for k, v in pairs(saved) do
+			Lighting[k] = v
+		end
+		atmo:Destroy()
+		grade:Destroy()
+		for _, e in ipairs(hidden) do
+			e.Enabled = true
+		end
+		for _, a in ipairs(oldAtmos) do
+			a.Parent = Lighting
+		end
+		if baseplate and baseplate.Parent then
+			baseplate.Transparency = baseplateWas
+		end
+		Lighting:SetAttribute("StagingAir", nil)
+	end
+	table.insert(cleanup, restoreAir)
+
+	--// sounds
+	local soundFolder = make("Folder", { Name = "StagingSounds" }, SoundService)
+	local function loop(def, parent, rolloff)
+		local s = make("Sound", { SoundId = def.id, Looped = true, Volume = 0 }, parent or soundFolder)
+		if rolloff then
+			s.RollOffMode = Enum.RollOffMode.InverseTapered
+			s.RollOffMinDistance = rolloff[1]
+			s.RollOffMaxDistance = rolloff[2]
+		end
+		s:Play()
+		tween(s, 3, { Volume = def.volume })
+		return s
+	end
+	local city = loop(SOUNDS.city)
+	make("EqualizerSoundEffect", { HighGain = -22, MidGain = -6, LowGain = 2 }, city) -- (far away, behind buildings)
+	loop(SOUNDS.wind)
+	local hole = ReplicatedStorage:GetAttribute("IntroHole")
+	local street = workspace:FindFirstChild("IntroStreet")
+	local holePart = street and street:FindFirstChild("HoleMouth")
+	if holePart then
+		loop(SOUNDS.hole, holePart, { 6, 60 })
+	end
+	local stepPart = make("Part", { Name = "StagingSteps", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, Transparency = 1, Size = Vector3.one }, workspace)
+	local steps = make("Sound", { SoundId = SOUNDS.steps.id, Looped = true, Volume = 0, RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = 10, RollOffMaxDistance = 120 }, stepPart)
+	make("ReverbSoundEffect", { DecayTime = 2.2, WetLevel = -4 }, steps)
+	local siren = make("Sound", { SoundId = SOUNDS.siren.id, Looped = true, Volume = 0 }, soundFolder)
+	make("EqualizerSoundEffect", { HighGain = -18, MidGain = -8 }, siren)
+	local alive = true
+	task.spawn(function()
+		local rng = Random.new()
+		local holePos = holePart and holePart.Position or (hole or Vector3.zero)
+		while alive do
+			task.wait(rng:NextNumber(14, 30))
+			if not alive then
+				break
+			end
+			if rng:NextNumber() < 0.7 then
+				-- someone walking, somewhere just out of sight (behind the hoarding, past the fence)
+				local z = rng:NextNumber() < 0.5 and 70 or -75
+				stepPart.Position = holePos + Vector3.new(rng:NextNumber(-12, 12), 2, z)
+				steps.TimePosition = rng:NextNumber(0, 3)
+				steps:Play()
+				tween(steps, 0.8, { Volume = SOUNDS.steps.volume })
+				task.wait(rng:NextNumber(3, 6))
+				tween(steps, 1.2, { Volume = 0 })
+				task.wait(1.3)
+				steps:Stop()
+			else
+				siren:Play()
+				tween(siren, 4, { Volume = SOUNDS.siren.volume })
+				task.wait(rng:NextNumber(8, 14))
+				tween(siren, 5, { Volume = 0 })
+				task.wait(5)
+				siren:Stop()
+			end
+		end
+	end)
+	table.insert(cleanup, function()
+		alive = false
+		for _, s in ipairs(soundFolder:GetDescendants()) do
+			if s:IsA("Sound") then
+				tween(s, 0.6, { Volume = 0 })
+			end
+		end
+		for _, s in ipairs(holePart and holePart:GetChildren() or {}) do
+			if s:IsA("Sound") then
+				s:Destroy()
+			end
+		end
+		task.delay(0.7, function()
+			soundFolder:Destroy()
+			stepPart:Destroy()
+		end)
+	end)
+
+	--// the tower's searchlight
+	local beaconAngle = 0
+	conn(RunService.RenderStepped:Connect(function(dt)
+		beaconAngle += dt * 0.35
+		for _, beacon in ipairs(CollectionService:GetTagged("ParisBeacon")) do
+			if beacon:IsA("BasePart") and beacon.Parent then
+				local base = CFrame.new(beacon.Position) * CFrame.Angles(0, beaconAngle, 0) * CFrame.Angles(math.rad(-3), 0, 0)
+				for _, ray in ipairs(beacon.Parent:GetChildren()) do
+					local dir = ray:GetAttribute("Dir")
+					if ray:IsA("BasePart") and dir then
+						ray.CFrame = base * CFrame.new(0, 0, -dir * 212)
+					end
+				end
+			end
+		end
+	end))
+
+	--// LAYOUT ------------------------------------------------------
+	local root = make("Frame", { Name = "Root", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, gui)
+
+	-- top left: where you are
+	local header = make("Frame", { Position = UDim2.fromOffset(34, 30), Size = UDim2.fromOffset(560, 110), BackgroundTransparency = 1 }, root)
+	HorrorUI.autoScale(header, 1080, 0.6, 1.3)
+	HorrorUI.tag(header, LOCATION, { Size = UDim2.new(1, 0, 0, 14), TextColor3 = C.bloodBright, TextSize = 12 })
+	label(header, TITLE, F.title, 44, C.text, { Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, 0, 0, 50) })
+	label(header, SUBTITLE, F.body, 16, C.muted, { Position = UDim2.fromOffset(0, 66), Size = UDim2.new(1, 0, 0, 20) })
+	HorrorUI.rule(header, { Position = UDim2.fromOffset(0, 92), Size = UDim2.fromOffset(300, 1) })
+
+	-- the notice line (top middle)
+	local toast = make("TextLabel", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 34),
+		Size = UDim2.fromOffset(460, 34),
+		BackgroundColor3 = C.panel,
+		BackgroundTransparency = 1,
+		FontFace = F.techBold,
+		TextSize = 14,
+		TextColor3 = C.text,
+		TextTransparency = 1,
+		Text = "",
+		ZIndex = 40,
+	}, root)
+	local toastStroke = HorrorUI.stroke(toast, C.blood, 1, 1)
+	HorrorUI.autoScale(toast, 1080, 0.6, 1.3)
+	local toastToken = 0
+	local function notify(text)
+		toastToken += 1
+		local my = toastToken
+		toast.Text = text
+		tween(toast, 0.15, { TextTransparency = 0, BackgroundTransparency = 0.15 })
+		tween(toastStroke, 0.15, { Transparency = 0 })
+		HorrorUI.glitch(toast, 0.12)
+		task.delay(2.6, function()
+			if toastToken == my and toast.Parent then
+				tween(toast, 0.4, { TextTransparency = 1, BackgroundTransparency = 1 })
+				tween(toastStroke, 0.4, { Transparency = 1 })
+			end
+		end)
+	end
+	conn(remote.OnClientEvent:Connect(function(kind, text)
+		if kind == "notice" and type(text) == "string" then
+			notify(text)
+		end
+	end))
+
+	local function send(action, value)
+		HorrorUI.playSound("click")
+		remote:FireServer(action, value)
+	end
+
+	--// THE PREPARATION MENU (right) ---------------------------------
+	local menu = HorrorUI.panel(root, {
+		Name = "Menu",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -30, 0.46, 0),
+		Size = UDim2.fromOffset(450, 640),
+		ZIndex = 10,
+	})
+	HorrorUI.autoScale(menu, 1080, 0.6, 1.3)
+	HorrorUI.tag(menu, "// PREPARATION", { Position = UDim2.fromOffset(16, 10), Size = UDim2.new(1, -32, 0, 14), TextColor3 = C.bloodBright, ZIndex = 11 })
+	HorrorUI.tag(menu, "[TAB] CLOSE", { Position = UDim2.fromOffset(16, 10), Size = UDim2.new(1, -32, 0, 14), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 11 })
+	local tabBar = make("Frame", { Position = UDim2.fromOffset(16, 30), Size = UDim2.new(1, -32, 0, 34), BackgroundTransparency = 1, ZIndex = 11 }, menu)
+	make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, tabBar)
+	local pages = make("Frame", { Position = UDim2.fromOffset(16, 74), Size = UDim2.new(1, -32, 1, -90), BackgroundTransparency = 1, ZIndex = 11, ClipsDescendants = true }, menu)
+
+	local tabButtons, tabPages, tabRefresh = {}, {}, {}
+	local currentTab = nil
+	local function showTab(id)
+		currentTab = id
+		for tid, b in pairs(tabButtons) do
+			local on = tid == id
+			b.TextColor3 = on and C.text or C.muted
+			b.BackgroundColor3 = on and C.crimson or C.black
+			tabPages[tid].Visible = on
+		end
+		tabPages[id].CanvasPosition = Vector2.zero -- (each tab opens at the top)
+	end
+
+	-- a clickable card (sharp, thin border). Returns the button and its stroke.
+	local function card(parent, height, order)
+		local b = make("TextButton", {
+			Size = UDim2.new(1, -8, 0, height),
+			BackgroundColor3 = C.black,
+			BackgroundTransparency = 0.25,
+			AutoButtonColor = false,
+			Text = "",
+			LayoutOrder = order,
+			ZIndex = 12,
+		}, parent)
+		local s = HorrorUI.stroke(b, C.charcoal, 1)
+		b.MouseEnter:Connect(function()
+			if b.Active then
+				HorrorUI.playSound("hover")
+				b.BackgroundTransparency = 0.05
+			end
+		end)
+		b.MouseLeave:Connect(function()
+			b.BackgroundTransparency = 0.25
+		end)
+		return b, s
+	end
+
+	local function scrollPage(id)
+		local page = make("ScrollingFrame", {
+			Name = id,
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ScrollBarThickness = 3,
+			ScrollBarImageColor3 = C.blood,
+			AutomaticCanvasSize = Enum.AutomaticSize.Y,
+			CanvasSize = UDim2.new(),
+			Visible = false,
+			ZIndex = 11,
+		}, pages)
+		make("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, page)
+		return page
+	end
+
+	local function myReady()
+		return player:GetAttribute("StagingReady") == true
+	end
+
+	--// CLASS tab
+	local builders = {}
+	builders.class = function(page)
+		local head = label(page, "", F.heading, 18, C.text, { Size = UDim2.new(1, -8, 0, 24), LayoutOrder = 0, ZIndex = 12 })
+		local cards = {}
+		for i, id in ipairs(ClassConfig.ORDER) do
+			local def = ClassConfig.get(id)
+			local b, stroke = card(page, 112, i)
+			local stripe = make("Frame", { Size = UDim2.new(0, 3, 1, 0), BackgroundColor3 = def.color, BorderSizePixel = 0, ZIndex = 13 }, b)
+			local iconBox = make("Frame", { Position = UDim2.fromOffset(14, 14), Size = UDim2.fromOffset(40, 40), BackgroundTransparency = 1, ZIndex = 13 }, b)
+			ClassUI.icon(iconBox, id, def.color, 13)
+			label(b, def.name, F.title, 22, C.text, { Position = UDim2.fromOffset(66, 8), Size = UDim2.new(1, -180, 0, 26), ZIndex = 13 })
+			label(b, def.role, F.tech, 11, C.muted, { Position = UDim2.fromOffset(66, 34), Size = UDim2.new(1, -180, 0, 14), ZIndex = 13 })
+			label(b, def.blurb, F.body, 13, C.muted, { Position = UDim2.fromOffset(66, 50), Size = UDim2.new(1, -78, 0, 18), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 13 })
+			label(b, "+ " .. table.concat(def.abilities, "\n+ "), F.tech, 11, C.text, { Position = UDim2.fromOffset(66, 70), Size = UDim2.new(1, -78, 0, 36), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, TextTransparency = 0.15, ZIndex = 13 })
+			local status = label(b, "", F.techBold, 11, C.muted, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 12), Size = UDim2.fromOffset(150, 14), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
+			b.Activated:Connect(function()
+				if b.Active then
+					send("class", id)
+				end
+			end)
+			cards[id] = { b = b, stroke = stroke, status = status, stripe = stripe }
+		end
+		return function()
+			local holders = {}
+			for _, p in ipairs(Players:GetPlayers()) do
+				local c = p:GetAttribute("Class")
+				if c and p ~= player then
+					holders[c] = p
+				end
+			end
+			local mine = player:GetAttribute("Class")
+			local def = ClassConfig.get(mine)
+			head.Text = "CURRENT CLASS:  " .. (def and def.name or "NONE")
+			for id, c in pairs(cards) do
+				local other = holders[id]
+				if id == mine then
+					c.status.Text = "■ SELECTED"
+					c.status.TextColor3 = C.bloodBright
+					c.stroke.Color = C.bloodBright
+					c.b.Active = false
+				elseif other then
+					c.status.Text = "TAKEN: " .. string.upper(other.DisplayName)
+					c.status.TextColor3 = C.dim
+					c.stroke.Color = C.charcoal
+					c.b.Active = false
+				else
+					c.status.Text = myReady() and "LOCKED (READY)" or "AVAILABLE"
+					c.status.TextColor3 = C.muted
+					c.stroke.Color = C.charcoal
+					c.b.Active = not myReady()
+				end
+				local dimmed = other ~= nil and id ~= mine
+				for _, d in ipairs(c.b:GetDescendants()) do
+					if d:IsA("TextLabel") and d ~= c.status then
+						d.TextTransparency = dimmed and 0.6 or 0
+					end
+				end
+				c.stripe.BackgroundTransparency = dimmed and 0.7 or 0
+			end
+		end
+	end
+
+	--// GEAR tab
+	builders.gear = function(page)
+		local head = label(page, "", F.heading, 18, C.text, { Size = UDim2.new(1, -8, 0, 24), LayoutOrder = 0, ZIndex = 12 })
+		local kit = label(page, "", F.tech, 11, C.muted, { Size = UDim2.new(1, -8, 0, 30), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, LayoutOrder = 1, ZIndex = 12 })
+		HorrorUI.tag(page, "// MODIFICATIONS  (BOUGHT IN THE LOBBY TERMINAL)", { Size = UDim2.new(1, -8, 0, 14), LayoutOrder = 2, TextColor3 = C.bloodBright, ZIndex = 12 })
+		local cards = {}
+		for i, path in ipairs(ModificationConfig.PATHS) do
+			local b, stroke = card(page, 78, 10 + i)
+			label(b, path.section, F.tech, 10, C.bloodBright, { Position = UDim2.fromOffset(14, 8), Size = UDim2.fromOffset(200, 12), ZIndex = 13 })
+			label(b, path.name, F.title, 20, C.text, { Position = UDim2.fromOffset(14, 20), Size = UDim2.new(1, -150, 0, 24), ZIndex = 13 })
+			local detail = label(b, "", F.tech, 11, C.muted, { Position = UDim2.fromOffset(14, 46), Size = UDim2.new(1, -28, 0, 26), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 13 })
+			local status = label(b, "", F.techBold, 11, C.muted, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 10), Size = UDim2.fromOffset(140, 14), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
+			b.Activated:Connect(function()
+				if not b.Active then
+					return
+				end
+				local list = parseList(player:GetAttribute("ModLoadout"))
+				local at = table.find(list, path.id)
+				if at then
+					table.remove(list, at)
+				elseif #list >= ModificationConfig.MAX_EQUIPPED then
+					notify("BOTH SLOTS ARE FULL: TAKE ONE OFF FIRST")
+					return
+				else
+					table.insert(list, path.id)
+				end
+				send("gear", list)
+			end)
+			cards[path.id] = { b = b, stroke = stroke, status = status, detail = detail, path = path }
+		end
+		return function()
+			local owned = parseOwned(player:GetAttribute("ModOwned"))
+			local loadout = parseList(player:GetAttribute("ModLoadout"))
+			local keys = { player:GetAttribute("ModKey1") or "Q", player:GetAttribute("ModKey2") or "R" }
+			head.Text = ("LOADOUT:  %d / %d SLOTS"):format(#loadout, ModificationConfig.MAX_EQUIPPED)
+			kit.Text = ("STANDARD ISSUE (EVERYONE): SALVAGED AXE  -  FLASHLIGHT  -  MEDKITS x%d"):format(player:GetAttribute("Medkits") or ClassConfig.medkits(player:GetAttribute("Class")))
+			local ready = myReady()
+			for id, c in pairs(cards) do
+				local tier = owned[id] or 0
+				local slot = table.find(loadout, id)
+				if tier < 1 then
+					c.status.Text = "NOT OWNED"
+					c.status.TextColor3 = C.dim
+					c.detail.Text = "Buy tier 1 at the modification terminal in the lobby."
+					c.stroke.Color = C.charcoal
+					c.b.Active = false
+				else
+					local t = c.path.tiers[tier]
+					c.detail.Text = ("TIER %d / %d OWNED: %s"):format(tier, #c.path.tiers, t and t.name or "")
+					if slot then
+						c.status.Text = ("■ SLOT %d  [%s]"):format(slot, tostring(keys[slot]))
+						c.status.TextColor3 = C.bloodBright
+						c.stroke.Color = C.bloodBright
+					else
+						c.status.Text = ready and "LOCKED (READY)" or "EQUIP"
+						c.status.TextColor3 = C.muted
+						c.stroke.Color = C.charcoal
+					end
+					c.b.Active = not ready
+				end
+				for _, d in ipairs(c.b:GetDescendants()) do
+					if d:IsA("TextLabel") and d ~= c.status then
+						d.TextTransparency = tier < 1 and 0.55 or 0
+					end
+				end
+			end
+		end
+	end
+
+	for i, tab in ipairs(TABS) do
+		local b = make("TextButton", {
+			Size = UDim2.fromOffset(120, 34),
+			BackgroundColor3 = C.black,
+			BorderSizePixel = 0,
+			AutoButtonColor = false,
+			FontFace = F.button,
+			TextSize = 18,
+			TextColor3 = C.muted,
+			Text = tab.label,
+			LayoutOrder = i,
+			ZIndex = 12,
+		}, tabBar)
+		HorrorUI.stroke(b, C.charcoal, 1)
+		b.Activated:Connect(function()
+			HorrorUI.playSound("click")
+			showTab(tab.id)
+		end)
+		tabButtons[tab.id] = b
+		local page = scrollPage(tab.id)
+		tabPages[tab.id] = page
+		tabRefresh[tab.id] = builders[tab.id] and builders[tab.id](page) or function() end
+	end
+	showTab(TABS[1].id)
+
+	local menuOpen = true
+	local function setMenu(open)
+		menuOpen = open
+		menu.Visible = open
+	end
+	-- (a free mouse while the menu is open, even zoomed into first person)
+	RunService:BindToRenderStep("SpinetinglerStagingMouse", Enum.RenderPriority.Camera.Value + 7, function()
+		if menuOpen then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+			UserInputService.MouseIconEnabled = true
+		end
+	end)
+	table.insert(cleanup, function()
+		pcall(function()
+			RunService:UnbindFromRenderStep("SpinetinglerStagingMouse")
+		end)
+	end)
+
+	--// THE TEAM BAR (bottom) ------------------------------------------
+	local bar = HorrorUI.panel(root, {
+		Name = "Team",
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -26),
+		Size = UDim2.fromOffset(860, 104),
+		ZIndex = 10,
+	})
+	HorrorUI.autoScale(bar, 1080, 0.6, 1.3)
+	HorrorUI.tag(bar, "// TEAM", { Position = UDim2.fromOffset(14, 8), Size = UDim2.fromOffset(200, 12), TextColor3 = C.bloodBright, ZIndex = 11 })
+	local statusLine = HorrorUI.tag(bar, "", { Position = UDim2.fromOffset(14, 8), Size = UDim2.new(1, -230, 0, 12), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 11 })
+	local roster = make("Frame", { Position = UDim2.fromOffset(14, 28), Size = UDim2.new(1, -230, 0, 62), BackgroundTransparency = 1, ZIndex = 11 }, bar)
+	make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, roster)
+	local readyBtn = make("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -16, 0.5, 4),
+		Size = UDim2.fromOffset(190, 66),
+		BackgroundColor3 = C.crimson,
+		AutoButtonColor = false,
+		FontFace = F.title,
+		TextSize = 30,
+		TextColor3 = C.text,
+		Text = "READY",
+		ZIndex = 12,
+	}, bar)
+	local readyStroke = HorrorUI.stroke(readyBtn, C.bloodBright, 1)
+	local readyHint = HorrorUI.tag(bar, "", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 1, 2), Size = UDim2.fromOffset(300, 12), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 11 })
+	local menuBtn = make("TextButton", {
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 0, 0, -8),
+		Size = UDim2.fromOffset(200, 28),
+		BackgroundColor3 = C.black,
+		BackgroundTransparency = 0.2,
+		AutoButtonColor = false,
+		FontFace = F.button,
+		TextSize = 15,
+		TextColor3 = C.text,
+		Text = "PREPARATION  [TAB]",
+		ZIndex = 12,
+	}, bar)
+	HorrorUI.stroke(menuBtn, C.charcoal, 1)
+	menuBtn.Activated:Connect(function()
+		HorrorUI.playSound("click")
+		setMenu(not menuOpen)
+	end)
+
+	local allReady = false
+	local function toggleReady()
+		if allReady then
+			return
+		end
+		send("ready", not myReady())
+	end
+	readyBtn.Activated:Connect(toggleReady)
+	readyBtn.MouseEnter:Connect(function()
+		HorrorUI.playSound("hover")
+	end)
+
+	local chips = {}
+	local function chip(p)
+		local f = make("Frame", { Size = UDim2.fromOffset(148, 62), BackgroundColor3 = C.black, BackgroundTransparency = 0.25, ZIndex = 12 }, roster)
+		local stroke = HorrorUI.stroke(f, C.charcoal, 1)
+		local stripe = make("Frame", { Size = UDim2.new(0, 3, 1, 0), BackgroundColor3 = C.charcoal, BorderSizePixel = 0, ZIndex = 13 }, f)
+		local iconBox = make("Frame", { Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(22, 22), BackgroundTransparency = 1, ZIndex = 13 }, f)
+		local name = label(f, string.upper(p.DisplayName), F.heading, 15, C.text, { Position = UDim2.fromOffset(38, 6), Size = UDim2.new(1, -44, 0, 18), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 13 })
+		local cls = label(f, "", F.tech, 10, C.muted, { Position = UDim2.fromOffset(38, 24), Size = UDim2.new(1, -44, 0, 12), ZIndex = 13 })
+		local st = label(f, "", F.techBold, 12, C.muted, { Position = UDim2.fromOffset(10, 40), Size = UDim2.new(1, -16, 0, 14), ZIndex = 13 })
+		return { f = f, stroke = stroke, stripe = stripe, iconBox = iconBox, name = name, cls = cls, st = st, icon = nil, iconId = nil }
+	end
+
+	local function refresh()
+		-- the team: everyone on the street, sorted
+		local list = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p:GetAttribute("InStaging") then
+				table.insert(list, p)
+			end
+		end
+		table.sort(list, function(a, b)
+			return a.UserId < b.UserId
+		end)
+		local seen = {}
+		for i, p in ipairs(list) do
+			seen[p] = true
+			local c = chips[p] or chip(p)
+			chips[p] = c
+			c.f.LayoutOrder = i
+			local id = p:GetAttribute("Class")
+			local def = ClassConfig.get(id)
+			if c.iconId ~= id then
+				if c.icon then
+					c.icon:Destroy()
+				end
+				c.icon = def and ClassUI.icon(c.iconBox, id, def.color, 13) or nil
+				c.iconId = id
+			end
+			c.cls.Text = (def and def.name or "NO CLASS") .. (p == player and "  (YOU)" or "")
+			local ready = p:GetAttribute("StagingReady") == true
+			c.st.Text = ready and "■ READY" or "PREPARING..."
+			c.st.TextColor3 = ready and C.text or C.dim
+			c.name.TextColor3 = ready and C.text or C.muted
+			c.stripe.BackgroundColor3 = ready and C.bloodBright or C.charcoal
+			c.stroke.Color = ready and C.blood or C.charcoal
+		end
+		for p, c in pairs(chips) do
+			if not seen[p] then
+				c.f:Destroy()
+				chips[p] = nil
+			end
+		end
+
+		-- the count and the clock
+		local total = ReplicatedStorage:GetAttribute("StagingTotal") or #list
+		local readyCount = ReplicatedStorage:GetAttribute("StagingReadyCount") or 0
+		local text = ("%d / %d READY"):format(readyCount, total)
+		local endsAt = ReplicatedStorage:GetAttribute("StagingEndsAt")
+		if typeof(endsAt) == "number" then
+			local left = math.max(0, math.floor(endsAt - serverNow()))
+			text ..= ("   -   THE DESCENT STARTS ANYWAY IN %d:%02d"):format(left // 60, left % 60)
+			statusLine.TextColor3 = left <= 30 and C.bloodBright or C.muted
+		end
+		statusLine.Text = text
+
+		-- my button
+		local mine = myReady()
+		if allReady then
+			readyBtn.Text = "DESCENDING"
+			readyBtn.BackgroundColor3 = C.black
+			readyHint.Text = ""
+		elseif mine then
+			readyBtn.Text = "CANCEL"
+			readyBtn.BackgroundColor3 = C.black
+			readyStroke.Color = C.charcoalLight
+			readyHint.Text = readyCount < total and "WAITING FOR THE OTHERS..." or ""
+		else
+			readyBtn.Text = "READY"
+			readyBtn.BackgroundColor3 = C.crimson
+			readyStroke.Color = C.bloodBright
+			readyHint.Text = UserInputService.GamepadEnabled and "[Y] READY" or "PICK YOUR CLASS AND GEAR, THEN READY UP"
+		end
+		for _, fn in pairs(tabRefresh) do
+			fn()
+		end
+	end
+
+	-- redraw on anything that matters (and a slow tick for the clock)
+	local dirty = true
+	local function mark()
+		dirty = true
+	end
+	local function watch(p)
+		conn(p.AttributeChanged:Connect(mark))
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		watch(p)
+	end
+	conn(Players.PlayerAdded:Connect(function(p)
+		watch(p)
+		mark()
+	end))
+	conn(Players.PlayerRemoving:Connect(function()
+		task.defer(mark)
+	end))
+	conn(ReplicatedStorage.AttributeChanged:Connect(mark))
+	task.spawn(function()
+		local lastTick = 0
+		while active and gui.Parent do
+			if dirty or os.clock() - lastTick > 0.5 then
+				dirty = false
+				lastTick = os.clock()
+				local ok, err = pcall(refresh)
+				if not ok then
+					warn("[Staging] screen refresh failed: " .. tostring(err))
+				end
+			end
+			task.wait(0.05)
+		end
+	end)
+
+	conn(UserInputService.InputBegan:Connect(function(input, processed)
+		if UserInputService:GetFocusedTextBox() then
+			return
+		end
+		if TOGGLE_KEYS[input.KeyCode] then
+			setMenu(not menuOpen)
+		elseif READY_KEYS[input.KeyCode] and not processed then
+			toggleReady()
+		end
+	end))
+
+	--// THE TEAM IS READY -------------------------------------------
+	local banner = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.4), Size = UDim2.fromOffset(700, 120), BackgroundTransparency = 1, Visible = false, ZIndex = 50 }, root)
+	HorrorUI.autoScale(banner, 1080, 0.6, 1.3)
+	local bTitle = label(banner, "THE TEAM IS READY", F.title, 64, C.text, { Size = UDim2.new(1, 0, 0, 72), TextXAlignment = Enum.TextXAlignment.Center, TextTransparency = 1, ZIndex = 51 })
+	local bSub = label(banner, "THE WAY DOWN IS OPEN", F.techBold, 16, C.bloodBright, { Position = UDim2.fromOffset(0, 78), Size = UDim2.new(1, 0, 0, 20), TextXAlignment = Enum.TextXAlignment.Center, TextTransparency = 1, ZIndex = 51 })
+	local function onAllReady()
+		if allReady then
+			return
+		end
+		allReady = true
+		mark()
+		setMenu(false)
+		banner.Visible = true
+		tween(bTitle, 0.4, { TextTransparency = 0 })
+		tween(bSub, 0.6, { TextTransparency = 0 })
+		HorrorUI.glitch(bTitle, 0.2)
+		local boom = make("Sound", { SoundId = SOUNDS.boom.id, Volume = SOUNDS.boom.volume }, soundFolder)
+		boom:Play()
+		tween(grade, 2, { TintColor = Color3.fromRGB(240, 205, 200), Contrast = 0.2 })
+		task.delay(FADE_AFTER_ALL_READY, function()
+			if gui.Parent then
+				tween(black, 0.6, { BackgroundTransparency = 0 })
+			end
+		end)
+	end
+	conn(ReplicatedStorage:GetAttributeChangedSignal("StagingState"):Connect(function()
+		if ReplicatedStorage:GetAttribute("StagingState") == "AllReady" then
+			onAllReady()
+		end
+	end))
+	if ReplicatedStorage:GetAttribute("StagingState") == "AllReady" then
+		onAllReady()
+	end
+
+	--// fade in (once the loading screen has gone)
+	task.spawn(function()
+		local t0 = os.clock()
+		while playerGui:FindFirstChild("SpinetinglerMenu") and os.clock() - t0 < 4 do
+			task.wait(0.05)
+		end
+		if not allReady then
+			tween(black, 1.2, { BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
+		end
+	end)
+
+	--// leave the street (the cutscene starts, or something went wrong)
+	while player:GetAttribute("InStaging") do
+		task.wait(0.1)
+	end
+	black.BackgroundTransparency = 0
+	-- the tomb's lighting back at once, under the black (the cutscene saves it as it starts)
+	pcall(restoreAir)
+	-- wait for the cutscene's own black screen, so nothing shows in between
+	local t0 = os.clock()
+	while player:GetAttribute("InIntro") and not playerGui:FindFirstChild("SpinetinglerIntro") and os.clock() - t0 < 3 do
+		task.wait()
+	end
+	active = false
+	for _, c in ipairs(conns) do
+		c:Disconnect()
+	end
+	for _, fn in ipairs(cleanup) do
+		pcall(fn)
+	end
+	setResetButton(true)
+	gui:Destroy()
+	if not playerGui:FindFirstChild("SpinetinglerIntro") then
+		-- no cutscene came (it's off, or broke): straight into the game
+		hookCamera()
+		UIState.set(UIState.InGame)
+	end
+end
+
+local function onFlag()
+	if player:GetAttribute("InStaging") and not active then
+		task.spawn(function()
+			local ok, err = pcall(run)
+			if not ok then
+				warn("[Staging] the staging screen broke: " .. tostring(err))
+				active = false
+				local g = playerGui:FindFirstChild("SpinetinglerStaging")
+				if g then
+					g:Destroy()
+				end
+				setResetButton(true)
+			end
+		end)
+	end
+end
+player:GetAttributeChangedSignal("InStaging"):Connect(onFlag)
+onFlag()
