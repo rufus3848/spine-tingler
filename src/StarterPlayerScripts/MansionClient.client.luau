@@ -287,6 +287,12 @@ local leaveButton = HorrorUI.make("TextButton", {
 	ZIndex = 9,
 }, hideGui)
 HorrorUI.stroke(leaveButton, C.charcoalLight)
+local function leaveText()
+	local pref = UserInputService.PreferredInput
+	leaveButton.Text = pref == Enum.PreferredInput.Gamepad and "LEAVE  [A]" or pref == Enum.PreferredInput.Touch and "LEAVE" or "LEAVE  [SPACE]"
+end
+leaveText()
+UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(leaveText)
 local holdBreath = HorrorUI.label(hideGui, "DON'T MOVE.", HorrorUI.Fonts.title, 28, C.bloodBright, {
 	AnchorPoint = Vector2.new(0.5, 1),
 	Position = UDim2.new(0.5, 0, 1, -40),
@@ -444,10 +450,28 @@ if player.Character then
 end
 player.CharacterAdded:Connect(watchCharacter)
 
-UserInputService.InputChanged:Connect(function(input)
-	if hidingIn and input.UserInputType == Enum.UserInputType.MouseMovement then
-		hideYaw = math.clamp(hideYaw - input.Delta.X * 0.25, -HIDE_LOOK, HIDE_LOOK)
-		hidePitch = math.clamp(hidePitch - input.Delta.Y * 0.25, -25, 20)
+-- looking around inside a hiding place: the mouse, a finger dragged on the screen, or the right stick
+local hideStick = Vector2.zero
+UserInputService.InputChanged:Connect(function(input, processed)
+	if not hidingIn then
+		return
+	end
+	if input.UserInputType == Enum.UserInputType.MouseMovement or (input.UserInputType == Enum.UserInputType.Touch and not processed) then
+		local k = input.UserInputType == Enum.UserInputType.Touch and 0.35 or 0.25
+		hideYaw = math.clamp(hideYaw - input.Delta.X * k, -HIDE_LOOK, HIDE_LOOK)
+		hidePitch = math.clamp(hidePitch - input.Delta.Y * k, -25, 20)
+	elseif input.KeyCode == Enum.KeyCode.Thumbstick2 then
+		hideStick = Vector2.new(input.Position.X, input.Position.Y)
+	end
+end)
+RunService.RenderStepped:Connect(function(dt)
+	if not hidingIn then
+		hideStick = Vector2.zero
+		return
+	end
+	if hideStick.Magnitude > 0.15 then
+		hideYaw = math.clamp(hideYaw - hideStick.X * 90 * dt, -HIDE_LOOK, HIDE_LOOK)
+		hidePitch = math.clamp(hidePitch + hideStick.Y * 60 * dt, -25, 20)
 	end
 end)
 

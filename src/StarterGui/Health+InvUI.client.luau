@@ -398,20 +398,36 @@ for i, slot in ipairs(slots) do
 	end)
 end
 
--- Drop the held item with Backspace (the server script handles the actual drop)
+-- Drop the held item with Backspace, R3 (click the right stick) on a controller, or the DROP button
+-- on a phone (the server script handles the actual drop)
 local dropRemote
 task.spawn(function()
 	dropRemote = ReplicatedStorage:WaitForChild("DropItem", 15)
 end)
+local function dropHeld()
+	if dropRemote and currentCharacter and currentCharacter:FindFirstChildOfClass("Tool") then
+		dropRemote:FireServer()
+	end
+end
+require(ReplicatedStorage:WaitForChild("TouchControls")).add("Drop", {
+	label = "DROP",
+	slot = "drop",
+	visible = function()
+		return currentCharacter ~= nil and currentCharacter.Parent ~= nil and currentCharacter:FindFirstChildOfClass("Tool") ~= nil
+	end,
+	onDown = function()
+		if UIState.gameplay() then
+			dropHeld()
+		end
+	end,
+})
 
 UserInputService.InputBegan:Connect(function(input, processed)
 	if processed or not UIState.gameplay() then
 		return -- (no equipping or dropping during the loading screen, the intro or while dead)
 	end
-	if input.KeyCode == Enum.KeyCode.Backspace then
-		if dropRemote and currentCharacter and currentCharacter:FindFirstChildOfClass("Tool") then
-			dropRemote:FireServer()
-		end
+	if input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.ButtonR3 then
+		dropHeld()
 		return
 	end
 	if input.KeyCode == Enum.KeyCode.ButtonR1 then

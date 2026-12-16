@@ -264,7 +264,18 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - `SpinetinglerPrompts` draws every ProximityPrompt (Style set to Custom on the client), touch included.
 - The menu and HUD (StarterGui) destroy any old copy of their ScreenGui first, since they re-run on
   every spawn. Menu panels close with B / Backspace (Escape also opens Roblox's menu).
-- HUD controls: 1-4 / click / tap equip, Backspace drops, L1/R1 (LB/RB) cycle items on a controller.
+- HUD controls: 1-4 / click / tap equip, Backspace (R3 on a controller, DROP on a phone) drops, L1/R1 (LB/RB) cycle items.
+- Phones and controllers (16 Dec 2026): every action has all three. Phone buttons come from
+  `ReplicatedStorage.TouchControls` (a 3x3 grid at the top right, above the HUD; `SLOTS` there; shown only
+  while `UserInputService.PreferredInput` is Touch and UIState is InGame): FLASH, SPRINT (toggle), CROUCH
+  (hold), MOD 1/2, BLOCK (axe out), DROP (holding something). New phone actions: `TouchControls.add(...)`
+  from the feature's own script. Controller map: A jump, B crouch / back, X prompts, Y flash (READY on the
+  street), L1/R1 cycle, L2 block, R2 swing, L3 sprint, R3 drop, D-pad up Entity Index, down satchel,
+  left/right modification abilities (ignored while a menu has GuiService.SelectedObject), Select the street's
+  PREPARATION menu (selection goes onto its tabs; B closes and clears it). Labels follow PreferredInput.
+  Hiding (mansion) and spectating also look around with the right stick / a finger drag.
+  Studio testing: the Device Simulator sets PreferredInput to Touch on a phone; its mouse clicks land at
+  scaled x positions (and can't reach the far right), and an Xbox preset doesn't switch PreferredInput.
 - Studio screenshots ignore CanvasGroup GroupTransparency (faded HUD/stamina still show in them).
 
 ## Stone Maze (room 200) and the Wall Crawler

@@ -486,13 +486,29 @@ local function swing(hint)
 end
 
 local hooked = setmetatable({}, { __mode = "k" }) -- tools whose Activated is already connected
+-- Phones: tap the screen to swing (Roblox's tool tap), hold the BLOCK button to guard
+-- (ReplicatedStorage.TouchControls; only shown while the axe is out)
+require(game:GetService("ReplicatedStorage"):WaitForChild("TouchControls")).add("Block", {
+	label = "BLOCK",
+	slot = "block",
+	hold = true,
+	visible = function()
+		return tool ~= nil
+	end,
+	onDown = function()
+		if tool then
+			blockWant = true
+		end
+	end,
+	onUp = function()
+		blockWant = false
+	end,
+})
 local function onEquipped(t)
 	tool = t
 	equippedAt = os.clock()
 	blockWant, blockK = false, 0
-	ContextActionService:BindAction(BLOCK_ACTION, onBlockInput, true, Enum.UserInputType.MouseButton2, Enum.KeyCode.ButtonL2)
-	ContextActionService:SetTitle(BLOCK_ACTION, "BLOCK")
-	ContextActionService:SetPosition(BLOCK_ACTION, UDim2.new(1, -170, 1, -150))
+	ContextActionService:BindAction(BLOCK_ACTION, onBlockInput, false, Enum.UserInputType.MouseButton2, Enum.KeyCode.ButtonL2)
 	nextSwing = os.clock() + AxeConfig.EQUIP_TIME * 0.7
 	buildView()
 	local _, _, hrp = myRoot()

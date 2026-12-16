@@ -244,10 +244,13 @@ local lastFocus = nil
 local lightPart = nil
 local menuClickedAt = 0
 local padLook = Vector2.zero -- the right stick (controller look-around)
+local touchLookAt = -99 -- when a finger last dragged the view (phones)
 
 local function updateHint()
 	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
 		hintLabel.Text = "D-pad / LB RB to switch   -   right stick to look   -   [X] main menu"
+	elseif UserInputService.PreferredInput == Enum.PreferredInput.Touch then
+		hintLabel.Text = "Tap the arrows to switch   -   drag to look"
 	else
 		hintLabel.Text = "Left / Right to switch   -   hold right mouse to look   -   scroll to zoom"
 	end
@@ -425,7 +428,7 @@ RunService:BindToRenderStep("SpinetinglerSpectate", Enum.RenderPriority.Camera.V
 		end
 
 		-- swing in behind them unless the player is looking around
-		if AUTO_ALIGN > 0 and not stickOn and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+		if AUTO_ALIGN > 0 and not stickOn and os.clock() - touchLookAt > 1.5 and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
 			local diff = ((behindYaw(target) - yaw + math.pi) % (math.pi * 2)) - math.pi
 			yaw += diff * (1 - math.exp(-AUTO_ALIGN * dt))
 		end
@@ -479,6 +482,11 @@ UserInputService.InputChanged:Connect(function(input, processed)
 			yaw -= input.Delta.X * MOUSE_SENSITIVITY
 			pitch = math.clamp(pitch - input.Delta.Y * MOUSE_SENSITIVITY, -1.3, 0.7)
 		end
+	elseif input.UserInputType == Enum.UserInputType.Touch and not processed then
+		-- (phones: drag a finger anywhere off the buttons to look around)
+		touchLookAt = os.clock()
+		yaw -= input.Delta.X * MOUSE_SENSITIVITY * 1.4
+		pitch = math.clamp(pitch - input.Delta.Y * MOUSE_SENSITIVITY * 1.4, -1.3, 0.7)
 	elseif input.KeyCode == Enum.KeyCode.Thumbstick2 then
 		padLook = Vector2.new(input.Position.X, input.Position.Y)
 	elseif input.UserInputType == Enum.UserInputType.MouseWheel and not processed then

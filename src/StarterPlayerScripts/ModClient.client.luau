@@ -18,6 +18,8 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ContextActionService = game:GetService("ContextActionService")
+local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 local CollectionService = game:GetService("CollectionService")
 local Debris = game:GetService("Debris")
 local TweenService = game:GetService("TweenService")
@@ -186,7 +188,36 @@ local function ask(i)
 	tween(s.keyStroke, 0.5, { Transparency = 0.3 })
 end
 
--- (re)binds both keys: only slots with an ability, with the keys from the profile
+-- Controller: D-pad left / right use slot 1 / 2. Phones: the two ability buttons (TouchControls).
+local PAD_KEYS = { Enum.KeyCode.DPadLeft, Enum.KeyCode.DPadRight }
+local TouchControls = require(ReplicatedStorage:WaitForChild("TouchControls"))
+local touchButtons = {}
+for i = 1, 2 do
+	touchButtons[i] = TouchControls.add("Mod" .. i, {
+		label = "MOD " .. i,
+		slot = "mod" .. i,
+		visible = function()
+			local _, _, active = slotDef(i)
+			return active ~= nil
+		end,
+		onDown = function()
+			ask(i)
+		end,
+	})
+end
+
+-- what the key chip on a slot shows (the key, the D-pad arrow, or the MOD 1 / MOD 2 button's number)
+local function keyLabel(i, keyName)
+	local pref = UserInputService.PreferredInput
+	if pref == Enum.PreferredInput.Gamepad then
+		return i == 1 and "D-L" or "D-R"
+	elseif pref == Enum.PreferredInput.Touch then
+		return "M" .. i
+	end
+	return keyName
+end
+
+-- (re)binds both keys: only slots with an ability, with the keys from the profile (plus the D-pad)
 local function bind()
 	for i = 1, 2 do
 		ContextActionService:UnbindAction("ModAbility" .. i)
@@ -195,14 +226,16 @@ local function bind()
 		if not Config.validKey(keyName) then
 			keyName = Config.DEFAULT_KEYS[i]
 		end
-		slots[i].key.Text = keyName
+		slots[i].key.Text = keyLabel(i, keyName)
 		if active then
-			ContextActionService:BindAction("ModAbility" .. i, function(_, state)
-				if state == Enum.UserInputState.Begin then
+			ContextActionService:BindAction("ModAbility" .. i, function(_, state, input)
+				-- (the D-pad also moves around open menus: the satchel, the Entity Index)
+				local menuFocus = input.KeyCode == PAD_KEYS[i] and GuiService.SelectedObject ~= nil
+				if state == Enum.UserInputState.Begin and not menuFocus then
 					ask(i)
 				end
 				return Enum.ContextActionResult.Pass
-			end, false, Enum.KeyCode[keyName])
+			end, false, Enum.KeyCode[keyName], PAD_KEYS[i])
 		end
 	end
 end
@@ -230,6 +263,7 @@ for _, a in ipairs({ "ModSlot1", "ModSlot2", "ModKey1", "ModKey2", "Mod_chest", 
 	player:GetAttributeChangedSignal(a):Connect(drawSlots)
 end
 drawSlots()
+UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(drawSlots)
 
 -- every frame: recharge sweeps, charges, blocks, visibility, the tracker strip
 RunService.RenderStepped:Connect(function()

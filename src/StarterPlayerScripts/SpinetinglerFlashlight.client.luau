@@ -332,7 +332,8 @@ end
 fitScale:GetPropertyChangedSignal("Scale"):Connect(fit)
 
 local function flashText()
-	return UserInputService.PreferredInput == Enum.PreferredInput.Gamepad and "FLASH  [Y]" or "FLASH  [F]"
+	local pref = UserInputService.PreferredInput
+	return pref == Enum.PreferredInput.Gamepad and "FLASH  [Y]" or pref == Enum.PreferredInput.Touch and "FLASH" or "FLASH  [F]"
 end
 local label = HorrorUI.label(holder, flashText(), HorrorUI.Fonts.tech, 10, UIC.text, {
 	Size = UDim2.new(1, 0, 0.4, 0),
@@ -450,6 +451,16 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	end
 	flash()
 end)
+-- Phones: a FLASH button (ReplicatedStorage.TouchControls), same rules as the key
+require(game:GetService("ReplicatedStorage"):WaitForChild("TouchControls")).add("Flash", {
+	label = "FLASH",
+	slot = "flash",
+	onDown = function()
+		if UIState.gameplay() and isAlive() then
+			flash()
+		end
+	end,
+})
 
 UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
 	if wasReady then

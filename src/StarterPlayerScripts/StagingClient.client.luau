@@ -30,6 +30,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 local Lighting = game:GetService("Lighting")
 local SoundService = game:GetService("SoundService")
 local StarterGui = game:GetService("StarterGui")
@@ -627,7 +628,7 @@ local function run()
 	-- The menu starts closed: you walk and look around normally. While it's open the mouse is free
 	-- for the buttons, and the camera and your legs are held still (a free cursor in first person
 	-- used to drag the view around with it).
-	local function setMenu(open)
+	local function setMenu(open, fromPad)
 		menuOpen = open
 		menu.Visible = open
 		local ctl = getControls()
@@ -636,7 +637,20 @@ local function run()
 			if ctl then
 				ctl:Disable()
 			end
+			-- controller: the selection box starts on the open tab (the D-pad / stick moves it, A presses).
+			-- (deferred: Select also starts Roblox's own selection mode, which picks a button of its own)
+			if fromPad or UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+				task.defer(function()
+					if menuOpen then
+						GuiService.SelectedObject = tabButtons[currentTab] or tabButtons[TABS[1].id]
+					end
+				end)
+			end
 		else
+			-- (drop any controller selection on this screen, or the stick would keep moving it, not you)
+			if GuiService.SelectedObject and GuiService.SelectedObject:IsDescendantOf(gui) then
+				GuiService.SelectedObject = nil
+			end
 			if cam.CameraType == Enum.CameraType.Scriptable then
 				cam.CameraType = Enum.CameraType.Custom
 			end
@@ -701,7 +715,9 @@ local function run()
 		FontFace = F.button,
 		TextSize = 15,
 		TextColor3 = C.text,
-		Text = "PREPARATION  [TAB]",
+		Text = UserInputService.PreferredInput == Enum.PreferredInput.Gamepad and "PREPARATION  [SELECT]"
+			or UserInputService.PreferredInput == Enum.PreferredInput.Touch and "PREPARATION"
+			or "PREPARATION  [TAB]",
 		ZIndex = 12,
 	}, bar)
 	HorrorUI.stroke(menuBtn, C.charcoal, 1)
@@ -956,7 +972,9 @@ local function run()
 			return
 		end
 		if TOGGLE_KEYS[input.KeyCode] then
-			setMenu(not menuOpen)
+			setMenu(not menuOpen, input.KeyCode == Enum.KeyCode.ButtonSelect)
+		elseif menuOpen and input.KeyCode == Enum.KeyCode.ButtonB then
+			setMenu(false) -- (B backs out of the menu on a controller)
 		elseif READY_KEYS[input.KeyCode] and not processed then
 			toggleReady()
 		end

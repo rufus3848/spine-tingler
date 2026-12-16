@@ -423,6 +423,28 @@ UserInputService.InputBegan:Connect(function(input)
 		padSprint = not padSprint
 	end
 end)
+-- Phones: a SPRINT button (a toggle, like the controller: off again when you stop running forward)
+-- and a CROUCH button (hold; tap it while sprinting to slide), from ReplicatedStorage.TouchControls
+local TouchControls = require(game:GetService("ReplicatedStorage"):WaitForChild("TouchControls"))
+local touchCrouch = false
+local sprintButton = TouchControls.add("Sprint", {
+	label = "SPRINT",
+	slot = "sprint",
+	onDown = function()
+		padSprint = not padSprint
+	end,
+})
+TouchControls.add("Crouch", {
+	label = "CROUCH",
+	slot = "crouch",
+	hold = true,
+	onDown = function()
+		touchCrouch = true
+	end,
+	onUp = function()
+		touchCrouch = false
+	end,
+})
 local function padDown(key)
 	for _, pad in ipairs(UserInputService:GetConnectedGamepads()) do
 		if UserInputService:IsGamepadButtonDown(pad, key) then
@@ -445,7 +467,7 @@ local function crouchHeld()
 			return true
 		end
 	end
-	return padDown(CROUCH_PAD)
+	return touchCrouch or padDown(CROUCH_PAD)
 end
 
 -- one-shot sounds from SpinetinglerSFX ("slideStart", "hopLand")
@@ -564,7 +586,10 @@ local function step(dt)
 	local flatLook = Vector3.new(look.X, 0, look.Z)
 	local forwardish = moving and flatLook.Magnitude > 0.01 and moveDir:Dot(flatLook.Unit) > 0.35
 	if not forwardish then
-		padSprint = false -- (the controller sprint switches off when you stop running forward)
+		padSprint = false -- (the controller / touch sprint switches off when you stop running forward)
+	end
+	if sprintButton.active ~= padSprint then
+		sprintButton:setActive(padSprint)
 	end
 
 	-- "On the ground" ignores brief bumps, so the bob doesn't stutter over small steps
