@@ -560,11 +560,13 @@ local mineClasses = HorrorUI.label(mine, "", F.techBold, 12, C.bloodBright, {
 	TextTruncate = Enum.TextTruncate.AtEnd,
 	ZIndex = 22,
 })
+-- (classes are picked on the Paris street in the game now, not here: the CLASS button stays hidden)
 local lobbyClassButton = smallButton(mine, "CLASS", {
 	Name = "ClassButton",
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, -250, 0, 30),
 	Size = UDim2.fromOffset(110, 42),
+	Visible = false,
 }, "plain")
 local startButton = smallButton(mine, "START", {
 	Name = "StartButton",
@@ -1018,20 +1020,12 @@ local function drawClasses()
 	end
 	local names = #parts > 0 and table.concat(parts, ",  ") or table.concat(myLobby.playerNames, ",  ")
 	mineInfo.Text = myLobby.isHost and names or (names .. "   ·   waiting for the host")
-	local ready = classesReady()
-	if classNotice and os.clock() - classNoticeAt < 4 then
-		mineClasses.Text = "> " .. classNotice
-		mineClasses.TextColor3 = C.bloodBright
-	elseif ready then
-		mineClasses.Text = myLobby.isHost and "> EVERYONE HAS A CLASS: READY TO START" or "> EVERYONE HAS A CLASS"
-		mineClasses.TextColor3 = C.muted
-	else
-		mineClasses.Text = "> PICK A CLASS (CLASS BUTTON). WAITING FOR: " .. table.concat(missing, ", ")
-		mineClasses.TextColor3 = C.bloodBright
-	end
-	-- (START looks dead until everyone has a class; the server checks again)
-	startButton.TextColor3 = ready and C.text or C.dim
-	startButton.BackgroundColor3 = ready and C.crimson or C.panel
+	-- (classes are picked on the street before the descent, in the game)
+	local _ = missing
+	mineClasses.Text = myLobby.isHost and "> CLASSES AND GEAR ARE PICKED ON THE STREET. START WHEN READY" or "> CLASSES AND GEAR ARE PICKED ON THE STREET"
+	mineClasses.TextColor3 = C.muted
+	startButton.TextColor3 = C.text
+	startButton.BackgroundColor3 = C.crimson
 end
 local function fetchClasses()
 	task.spawn(function()
@@ -1123,12 +1117,6 @@ lobbyClassButton.Activated:Connect(function()
 	end
 end)
 startButton.Activated:Connect(function()
-	if myLobby and myLobby.isHost and startButton.Text == "START" and not classesReady() then
-		classNotice, classNoticeAt = "NOT EVERYONE HAS A CLASS YET", os.clock()
-		drawClasses()
-		task.delay(4.1, drawClasses)
-		return
-	end
 	if myLobby and myLobby.isHost and startButton.Text == "START" then
 		startButton.Text = "STARTING"
 		startGameRemote:FireServer()

@@ -8,8 +8,10 @@
 	WHAT HAPPENS
 	1. Everyone who has loaded is put on the Paris street (the alley above Room 1, built by
 	   ParisStreetBuilder), free to walk around. The hole is fenced off: nobody can fall in early.
-	2. Each player picks a CLASS (one player per class, ClassService.choose) and their GEAR (which
-	   two owned modifications they take down, saved to their profile), then presses READY.
+	2. Each player walks up to the EXPEDITION KIT on the street (ParisStreetBuilder builds it) or uses
+	   the PREPARATION menu: a CLASS locker (one player per class, ClassService.choose; everyone has to
+	   pick one here, even to keep the class they were given), the GEAR bench (which two owned
+	   modifications they take down, saved to their profile), then the FIELD RADIO to report READY.
 	3. Once EVERY player in the server is ready, the staging area closes ("AllReady"): classes and gear
 	   lock, the hole opens (red glow, the tape comes down), and after ALL_READY_PAUSE the cutscene.
 	   It can only close once (phase goes Open -> AllReady -> Closed, never back).
@@ -21,12 +23,16 @@
 	  ("class", classId)            take a free class
 	  ("gear", { pathId, pathId })  the modifications to take (owned ones only, MAX_EQUIPPED at most)
 	  ("ready", true | false)       ready / not ready (class and gear can't change while ready)
+	  ("toggleGear", pathId)        take that modification, or put it back
+	  ("toggleReady")               ready <-> not ready
+	The street's prompts (area.prompts) ask the same things: each carries StagingAction / StagingValue.
 	Every request is type-checked and rate-limited; anything wrong is ignored (the client gets a
 	notice through the same remote: ("notice", text)).
 	To add a new preparation feature later: put a handler in HANDLERS below and a tab in StagingClient.
 
 	WHAT THE SCREENS READ
-	  Player attributes: InStaging (on the street), StagingReady (pressed READY), Class (ClassService),
+	  Player attributes: InStaging (on the street), StagingReady (pressed READY), StagingPicked (picked a
+	                     class on the street), Class (ClassService),
 	                     ModLoadout / ModOwned (PlayerProfile)
 	  ReplicatedStorage: StagingState ("Open" / "AllReady" / nil), StagingEndsAt (server time the
 	                     time limit runs out, or nil), StagingReadyCount, StagingTotal
@@ -69,7 +75,7 @@ remote.Parent = ReplicatedStorage
 
 local phase = "Idle" -- Idle -> Open -> AllReady -> Closed
 local area = nil -- { spawns = { Vector3 }, centre = CFrame, half = Vector3, face = Vector3 } from ParisStreetBuilder
-local members = {} -- [player] = { char = Model?, ready = bool }
+local members = {} -- [player] = { char = Model?, ready = bool, picked = bool }
 local lastAction = {} -- [player] = os.clock()
 local dirtyGear = {} -- [player] = true: their loadout changed, save it when the area closes
 local spawnIndex = 0
@@ -138,8 +144,9 @@ local function add(plr)
 	if phase ~= "Open" or members[plr] or plr.Parent ~= Players then
 		return
 	end
-	members[plr] = { char = plr.Character, ready = false }
+	members[plr] = { char = plr.Character, ready = false, picked = false }
 	plr:SetAttribute("StagingReady", nil)
+	plr:SetAttribute("StagingPicked", nil)
 	-- (InStaging BEFORE InIntro: a screen that saw InIntro alone would start the cutscene)
 	plr:SetAttribute("InStaging", true)
 	plr:SetAttribute("InIntro", true) -- (TombGenerator and the monsters leave InIntro players alone)
@@ -156,6 +163,7 @@ local function remove(plr)
 	if plr.Parent then
 		plr:SetAttribute("InStaging", nil)
 		plr:SetAttribute("StagingReady", nil)
+		plr:SetAttribute("StagingPicked", nil)
 	end
 	publishCounts()
 end
@@ -172,7 +180,10 @@ HANDLERS.class = function(plr, m, id)
 		return
 	end
 	local ok, why, other = ClassService.choose(plr, id)
-	if not ok then
+	if ok then
+		m.picked = true
+		plr:SetAttribute("StagingPicked", true)
+	else
 		if why == "taken" and other then
 			notice(plr, ("TAKEN BY %s"):format(string.upper(other.DisplayName)))
 		elseif why == "locked" then
@@ -181,18 +192,20 @@ HANDLERS.class = function(plr, m, id)
 	end
 end
 
-HANDLERS.gear = function(plr, m, list)
-	if type(list) ~= "table" or #list > ModificationConfig.MAX_EQUIPPED then
-		return
-	end
+-- the profile, once it's safe to change it (nil: not loaded, or things changed while it loaded)
+local function gearProfile(plr, m)
 	if m.ready then
 		notice(plr, "CANCEL READY TO CHANGE GEAR")
-		return
+		return nil
 	end
 	local d = Profile.get(plr) -- (normally loaded long ago; may yield)
 	if not d or members[plr] ~= m or m.ready or phase ~= "Open" then
-		return
+		return nil
 	end
+	return d
+end
+
+local function setGear(plr, d, list)
 	local clean, seen = {}, {}
 	for i = 1, #list do
 		local id = list[i]
@@ -212,19 +225,59 @@ HANDLERS.gear = function(plr, m, list)
 	ModService.reload(plr)
 end
 
+HANDLERS.gear = function(plr, m, list)
+	if type(list) ~= "table" or #list > ModificationConfig.MAX_EQUIPPED then
+		return
+	end
+	local d = gearProfile(plr, m)
+	if d then
+		setGear(plr, d, list)
+	end
+end
+
+-- the gear bench: take one rig, or put it back
+HANDLERS.toggleGear = function(plr, m, id)
+	if type(id) ~= "string" or not ModificationConfig.byId[id] then
+		return
+	end
+	local d = gearProfile(plr, m)
+	if not d then
+		return
+	end
+	local list = table.clone(d.loadout or {})
+	local at = table.find(list, id)
+	if at then
+		table.remove(list, at)
+	elseif (d.mods[id] or 0) < 1 then
+		notice(plr, "YOU DON'T OWN THAT ONE: BUY IT AT THE LOBBY TERMINAL")
+		return
+	elseif #list >= ModificationConfig.MAX_EQUIPPED then
+		notice(plr, "YOU CAN ONLY CARRY TWO: PUT ONE BACK FIRST")
+		return
+	else
+		table.insert(list, id)
+	end
+	setGear(plr, d, list)
+end
+
 HANDLERS.ready = function(plr, m, on)
 	if type(on) ~= "boolean" then
 		return
 	end
-	if on and not ClassService.get(plr) then
-		notice(plr, "PICK A CLASS FIRST")
+	if on and not (m.picked and ClassService.get(plr)) then
+		notice(plr, "PICK A CLASS AT THE LOCKERS FIRST")
 		return
 	end
 	setReady(plr, on)
 	dprint(plr.Name, on and "is READY" or "is not ready")
 end
 
-remote.OnServerEvent:Connect(function(plr, action, value)
+HANDLERS.toggleReady = function(plr, m)
+	HANDLERS.ready(plr, m, not m.ready)
+end
+
+-- one request, from the remote or a street prompt
+local function act(plr, action, value)
 	local t = os.clock()
 	if lastAction[plr] and t - lastAction[plr] < ACTION_GAP then
 		return
@@ -239,7 +292,8 @@ remote.OnServerEvent:Connect(function(plr, action, value)
 	if not ok then
 		warn("[Staging] " .. tostring(action) .. " from " .. plr.Name .. " failed: " .. tostring(err))
 	end
-end)
+end
+remote.OnServerEvent:Connect(act)
 
 --// LATE JOINERS AND LEAVERS -------------------------------------
 -- (a player who finishes loading while the street is open joins it: their loading screen fires GameStarted)
@@ -287,6 +341,14 @@ function StagingService.run(stagingArea, list)
 		if typeof(plr) == "Instance" and plr:IsA("Player") then
 			add(plr)
 		end
+	end
+	-- the expedition kit on the street (class lockers, gear bench, field radio)
+	local promptConns = {}
+	for _, pp in ipairs(area.prompts or {}) do
+		local action, value = pp:GetAttribute("StagingAction"), pp:GetAttribute("StagingValue")
+		table.insert(promptConns, pp.Triggered:Connect(function(plr)
+			act(plr, action, value)
+		end))
 	end
 	dprint("the street is open:", publishCounts(), "player(s)")
 
@@ -338,6 +400,12 @@ function StagingService.run(stagingArea, list)
 	-- the team is ready: lock everything, open the hole, then the cutscene
 	phase = "AllReady"
 	ClassService.lock()
+	for _, c in ipairs(promptConns) do
+		c:Disconnect()
+	end
+	for _, pp in ipairs(area.prompts or {}) do
+		pp.Enabled = false
+	end
 	ReplicatedStorage:SetAttribute("StagingEndsAt", nil)
 	ReplicatedStorage:SetAttribute("StagingState", "AllReady")
 	dprint("everyone is ready")
@@ -362,6 +430,7 @@ function StagingService.run(stagingArea, list)
 		if plr.Parent then
 			plr:SetAttribute("InStaging", nil)
 			plr:SetAttribute("StagingReady", nil)
+			plr:SetAttribute("StagingPicked", nil)
 		end
 	end
 	members = {}

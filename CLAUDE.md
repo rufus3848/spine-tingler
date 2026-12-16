@@ -212,12 +212,18 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   blocks until EVERY player is READY -> the hole opens (tape down, red glow) -> the short cutscene (about 6 s,
   everyone auto-jumps: IntroCutscene `AUTO_JUMP`) -> Room 1.
 - `StagingService` (ModuleScript): remote `ReplicatedStorage.StagingAction` (client asks: "class" id, "gear"
-  {pathIds}, "ready" bool; server answers "notice" text). Type-checked, rate-limited (ACTION_GAP), class/gear
+  {pathIds}, "ready" bool, "toggleGear" pathId, "toggleReady"; server answers "notice" text). The street's
+  ProximityPrompts (ParisStreetBuilder returns them as `area.prompts`, each with `StagingAction`/`StagingValue`
+  attributes) go through the same handlers: 5 CLASS LOCKERS (left pavement, `Stations.Locker_<id>`), the GEAR
+  BENCH (right pavement, `Rig_<pathId>` trays with an `Led`), the FIELD RADIO (ready) + chalk board (team list).
+  Everyone must pick a class on the street (player `StagingPicked`; pressing your own assigned locker
+  counts) before READY. StagingClient relabels the prompts/plates/lights per player; SpinetinglerPrompts
+  enables prompts in UIState Staging too. Type-checked, rate-limited (ACTION_GAP), class/gear
   locked while ready, ready needs a class. Phase Idle -> Open -> AllReady -> Closed (closes once).
   TIME_LIMIT (300 s) readies anyone AFK; LATE_JOIN_GRACE (45 s) waits for loaders; leavers drop out of the count;
   anyone off the street (fell, new body) is put back. New preparation feature = a HANDLERS entry here + a TABS
   entry in StagingClient.
-- Attributes: player `InStaging`, `StagingReady` (and `InIntro` the whole time, so the tomb/monsters ignore them);
+- Attributes: player `InStaging`, `StagingReady`, `StagingPicked` (and `InIntro` the whole time, so the tomb/monsters ignore them);
   ReplicatedStorage `StagingState` ("Open"/"AllReady"), `StagingEndsAt`, `StagingTotal`, `StagingReadyCount`;
   Lighting `StagingAir` (client, while the night air is up).
 - Class = `ClassService.choose` (one player per class; `ClassService.lock()` on AllReady). Gear = the
@@ -225,7 +231,9 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `ModService.reload`.
 - `StagingClient` (LocalScript): UIState Staging, night air (lifts the tomb's FogEnd 90 and TombGrade/TombFocus,
   puts them back the moment the street closes; IntroCutsceneClient waits for `StagingAir` to clear before saving
-  the lighting), sounds, PREPARATION menu (TAB / Select: CLASS, GEAR tabs), TEAM bar with READY (Y on a pad).
+  the lighting), sounds, PREPARATION menu (TAB / Select: CLASS, GEAR tabs; starts CLOSED; while open the
+  camera is Scriptable and controls disabled, because a free cursor in LockFirstPerson dragged the view
+  around), TEAM bar with READY (Y on a pad).
   The flashlight is off while UIState is Staging (SpinetinglerFlashlight).
 - Roblox class name gotcha: it's `EqualizerSoundEffect` (not EqualizerEffect); a wrong class name kills the screen.
 
@@ -391,14 +399,18 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   each class's body is `ClassAvatar` (plain R15 description in the class colours + part-built gear welded
   into a `ClassGear` folder: massless, no collide/query/touch; every class also gets `ROBOT_ARM`, the robotic
   right arm matching the Salvaged Axe's glove, with cyan `ArmLED`/`CuffLED`); emblems are `ClassUI`.
-- Lobby: classes are only picked INSIDE a lobby: the CLASS button in the lobby panel (next to START/LEAVE)
-  opens `ClassMenuClient` (`ClassMenuGui`, `Open` attribute + `SetOpen` BindableEvent); there is no CLASS
+- Lobby (since 16 Dec 2026): NO class picking any more. Classes are picked on the Paris street in the game.
+  LobbyServer no longer calls ClassLobby "ready"/"lock" before the teleport (START just goes), and the lobby
+  panel's CLASS button is hidden (LobbyMenuClient). ClassLobbyServer / ClassMenuClient still exist but are
+  unused. The game's ClassService then gives everyone the first free class, which they change or confirm at the
+  lockers. Old notes: the CLASS button in the lobby panel (next to START/LEAVE)
+  opened `ClassMenuClient` (`ClassMenuGui`, `Open` attribute + `SetOpen` BindableEvent); there is no CLASS
   on the title screen. Out of a lobby `ChooseClass` is refused ("JOIN A LOBBY FIRST") and leaving a lobby
   clears your class. The lobby panel lists each member's class. `ClassLobbyServer` decides: remotes in `ReplicatedStorage.ClassRemotes`
   (`ChooseClass` validated + rate-limited, `ClassState`, `GetClassState`), statues in `ClassPreviews`, the
   player's `Class` attribute and body (ApplyDescription). One class per lobby group (`ServerStorage.LobbyGroup`,
   made by LobbyServer; no lobby = a group of one); a clash after joining a lobby goes to the earlier pick.
-  START: LobbyServer invokes `ServerStorage.ClassLobby` "ready" (refused until every member has a class; the
+  (Old, no longer called:) START: LobbyServer invoked `ServerStorage.ClassLobby` "ready" (refused until every member has a class; the
   host is told who's missing), then "lock" (MemoryStore write) before TeleportAsync and "unlock" if the teleport fails; lobby changes call "settle".
 - Hand-off: MemoryStore hash map `SpinetinglerClasses_v1`, key = UserId, `{ class, at }`, TTL 15 min (teleport
   data can be faked). Game: `ServerScriptService.ClassService` (ModuleScript) reads it, keeps one per class

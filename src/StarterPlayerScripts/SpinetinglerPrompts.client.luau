@@ -190,11 +190,12 @@ local function build(prompt, inputType)
 	end
 end
 
--- Prompts (and pressing them) only while playing: none over the loading screen, the intro
--- cutscene or the fade into the game, and none while dead. (This only affects this player's screen.)
+-- Prompts (and pressing them) only while playing, or on the Paris street before the descent (its
+-- lockers, gear bench and radio): none over the loading screen, the intro cutscene or the fade into
+-- the game, and none while dead. (This only affects this player's screen.)
 local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
 local function applyPromptState()
-	ProximityPromptService.Enabled = UIState.gameplay()
+	ProximityPromptService.Enabled = UIState.gameplay() or UIState.get() == UIState.Staging
 end
 UIState.changed(applyPromptState)
 applyPromptState()

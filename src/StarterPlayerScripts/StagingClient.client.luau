@@ -8,7 +8,12 @@
 	- the night air: dark blue sky, fog, a little moonlight, quiet city sounds (distant traffic, wind,
 	  now and then footsteps somewhere down the street or a far-off siren), the tower's searchlight
 	  turning;
-	- the PREPARATION menu (TAB, or the button; Select on a controller) with one tab per feature:
+	- the EXPEDITION KIT on the street (built by ParisStreetBuilder, pressed with E / X / a tap): the
+	  CLASS LOCKERS on the left pavement, the GEAR BENCH on the right, the FIELD RADIO by the hole to
+	  report ready, and the chalk board listing the team. This screen relabels them for this player
+	  ("Take", "Put back", "Taken: NAME"...) and lights them; the server decides what a press does;
+	- you walk and look around normally (first person). The PREPARATION menu (TAB, or the button; Select
+	  on a controller) frees the mouse and holds the camera still while it's open; it has one tab per feature:
 	    CLASS  the five classes, who holds which (one player per class), yours marked
 	    GEAR   which two of your owned modifications you take down (saved to your profile)
 	  New features later = a new entry in TABS below (and a handler in StagingService);
@@ -41,7 +46,7 @@ local make, tween, label = HorrorUI.make, HorrorUI.tween, HorrorUI.label
 --// CONFIG ------------------------------------------------------
 local LOCATION = "// RUE SANS NOM, 15e ARRONDISSEMENT  -  02:47"
 local TITLE = "THE STREET ABOVE"
-local SUBTITLE = "Nobody goes down until everyone is ready."
+local SUBTITLE = "Class at the lockers, gear at the bench, then the radio."
 local TOGGLE_KEYS = { [Enum.KeyCode.Tab] = true, [Enum.KeyCode.ButtonSelect] = true }
 local READY_KEYS = { [Enum.KeyCode.ButtonY] = true }
 local FADE_AFTER_ALL_READY = 2.2 -- seconds after THE TEAM IS READY before the screen goes black (server waits 3)
@@ -252,6 +257,9 @@ local function run()
 	make("EqualizerSoundEffect", { HighGain = -22, MidGain = -6, LowGain = 2 }, city) -- (far away, behind buildings)
 	loop(SOUNDS.wind)
 	local hole = ReplicatedStorage:GetAttribute("IntroHole")
+	local menuOpen = false -- (the PREPARATION menu; set further down)
+	local allReady = false -- (the whole team is ready: nothing can change any more)
+	local refreshStations -- (the street's kit, defined further down)
 	local street = workspace:FindFirstChild("IntroStreet")
 	local holePart = street and street:FindFirstChild("HoleMouth")
 	if holePart then
@@ -486,14 +494,20 @@ local function run()
 			end
 			local mine = player:GetAttribute("Class")
 			local def = ClassConfig.get(mine)
-			head.Text = "CURRENT CLASS:  " .. (def and def.name or "NONE")
+			head.Text = "CURRENT CLASS:  " .. (def and def.name or "NONE") .. (player:GetAttribute("StagingPicked") and "" or "  (NOT PICKED YET)")
 			for id, c in pairs(cards) do
 				local other = holders[id]
-				if id == mine then
+				local picked = player:GetAttribute("StagingPicked") == true
+				if id == mine and picked then
 					c.status.Text = "■ SELECTED"
 					c.status.TextColor3 = C.bloodBright
 					c.stroke.Color = C.bloodBright
 					c.b.Active = false
+				elseif id == mine then
+					c.status.Text = myReady() and "ASSIGNED" or "ASSIGNED: CONFIRM"
+					c.status.TextColor3 = C.bloodBright
+					c.stroke.Color = C.blood
+					c.b.Active = not myReady()
 				elseif other then
 					c.status.Text = "TAKEN: " .. string.upper(other.DisplayName)
 					c.status.TextColor3 = C.dim
@@ -610,18 +624,40 @@ local function run()
 	end
 	showTab(TABS[1].id)
 
-	local menuOpen = true
+	-- The menu starts closed: you walk and look around normally. While it's open the mouse is free
+	-- for the buttons, and the camera and your legs are held still (a free cursor in first person
+	-- used to drag the view around with it).
 	local function setMenu(open)
 		menuOpen = open
 		menu.Visible = open
+		local ctl = getControls()
+		if open then
+			cam.CameraType = Enum.CameraType.Scriptable -- (stays exactly where it is)
+			if ctl then
+				ctl:Disable()
+			end
+		else
+			if cam.CameraType == Enum.CameraType.Scriptable then
+				cam.CameraType = Enum.CameraType.Custom
+			end
+			if ctl then
+				ctl:Enable()
+			end
+			UserInputService.MouseIconEnabled = false
+		end
 	end
-	-- (a free mouse while the menu is open, even zoomed into first person)
+	setMenu(false)
 	RunService:BindToRenderStep("SpinetinglerStagingMouse", Enum.RenderPriority.Camera.Value + 7, function()
 		if menuOpen then
 			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 			UserInputService.MouseIconEnabled = true
 		end
 	end)
+	-- a small dot in the middle while walking about (what you're looking at)
+	local dot = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(4, 4), BackgroundColor3 = C.text, BackgroundTransparency = 0.35, BorderSizePixel = 0, ZIndex = 5 }, root)
+	conn(RunService.RenderStepped:Connect(function()
+		dot.Visible = not menuOpen
+	end))
 	table.insert(cleanup, function()
 		pcall(function()
 			RunService:UnbindFromRenderStep("SpinetinglerStagingMouse")
@@ -674,7 +710,6 @@ local function run()
 		setMenu(not menuOpen)
 	end)
 
-	local allReady = false
 	local function toggleReady()
 		if allReady then
 			return
@@ -696,6 +731,113 @@ local function run()
 		local cls = label(f, "", F.tech, 10, C.muted, { Position = UDim2.fromOffset(38, 24), Size = UDim2.new(1, -44, 0, 12), ZIndex = 13 })
 		local st = label(f, "", F.techBold, 12, C.muted, { Position = UDim2.fromOffset(10, 40), Size = UDim2.new(1, -16, 0, 14), ZIndex = 13 })
 		return { f = f, stroke = stroke, stripe = stripe, iconBox = iconBox, name = name, cls = cls, st = st, icon = nil, iconId = nil }
+	end
+
+	--// THE EXPEDITION KIT on the street: labels and lights for this player -------------
+	local LED_TAKEN = Color3.fromRGB(210, 34, 26)
+	local LED_OWNED = Color3.fromRGB(170, 190, 200)
+	local function promptIn(model)
+		return model:FindFirstChildWhichIsA("ProximityPrompt", true)
+	end
+	local function setPrompt(pp, enabled, actionText)
+		if pp then
+			pp.Enabled = enabled
+			if pp.ActionText ~= actionText then
+				pp.ActionText = actionText
+			end
+		end
+	end
+	local function setStatus(model, text, color)
+		local plate = model:FindFirstChild("Plate")
+		local lbl = plate and plate:FindFirstChild("Sign") and plate.Sign:FindFirstChild("Status")
+		if lbl then
+			lbl.Text = text
+			lbl.TextColor3 = color
+		end
+	end
+	refreshStations = function(team)
+		local st = workspace:FindFirstChild("IntroStreet")
+		st = st and st:FindFirstChild("Stations")
+		if not st then
+			return
+		end
+		local ready = myReady()
+		local picked = player:GetAttribute("StagingPicked") == true
+		local mine = player:GetAttribute("Class")
+		local holders = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			local c = p:GetAttribute("Class")
+			if c and p ~= player then
+				holders[c] = p
+			end
+		end
+		local owned = parseOwned(player:GetAttribute("ModOwned"))
+		local loadout = parseList(player:GetAttribute("ModLoadout"))
+		for _, model in ipairs(st:GetChildren()) do
+			local classId, pathId = model:GetAttribute("ClassId"), model:GetAttribute("PathId")
+			if classId then
+				local pp, other = promptIn(model), holders[classId]
+				if allReady then
+					setPrompt(pp, false, "")
+				elseif classId == mine then
+					setPrompt(pp, not picked and not ready, "Keep this class")
+					setStatus(model, picked and "YOURS" or "ASSIGNED TO YOU", C.bloodBright)
+				elseif other then
+					setPrompt(pp, false, "Taken")
+					setStatus(model, "TAKEN: " .. string.upper(other.DisplayName), C.dim)
+				else
+					setPrompt(pp, not ready, "Take this class")
+					setStatus(model, "FREE", C.text)
+				end
+			elseif pathId then
+				local pp, led = promptIn(model), model:FindFirstChild("Led")
+				local tier, slot = owned[pathId] or 0, table.find(loadout, pathId)
+				local path = ModificationConfig.byId[pathId]
+				if pp and path then
+					local objectText = tier > 0 and ("%s  T%d"):format(path.name, tier) or path.name
+					if pp.ObjectText ~= objectText then
+						pp.ObjectText = objectText
+					end
+				end
+				if tier < 1 then
+					setPrompt(pp, false, "Not owned")
+				else
+					setPrompt(pp, not ready and not allReady, slot and "Put back" or "Take")
+				end
+				if led then
+					led.Color = slot and LED_TAKEN or LED_OWNED
+					led.Transparency = slot and 0 or (tier > 0 and 0.55 or 1)
+				end
+			elseif model.Name == "FieldRadio" then
+				setPrompt(promptIn(model), not allReady, ready and "Cancel ready" or "Report ready")
+				local led = model:FindFirstChild("Led")
+				if led then
+					led.Transparency = ready and 0 or 0.6
+					local l = led:FindFirstChild("LedLight")
+					if l then
+						l.Brightness = ready and 1.2 or 0.3
+					end
+				end
+				local board = model:FindFirstChild("Board")
+				local sg = board and board:FindFirstChild("Sign")
+				if sg then
+					for k = 1, 8 do
+						local row = sg:FindFirstChild("Row" .. k)
+						local p = team[k]
+						if row then
+							if p then
+								local def = ClassConfig.get(p:GetAttribute("Class"))
+								local r = p:GetAttribute("StagingReady") == true
+								row.Text = ("%s  %s  -  %s"):format(r and "[X]" or "[  ]", string.upper(p.DisplayName), def and def.name or "?")
+								row.TextColor3 = r and Color3.fromRGB(226, 222, 210) or Color3.fromRGB(150, 148, 140)
+							else
+								row.Text = ""
+							end
+						end
+					end
+				end
+			end
+		end
 	end
 
 	local function refresh()
@@ -766,11 +908,13 @@ local function run()
 			readyBtn.Text = "READY"
 			readyBtn.BackgroundColor3 = C.crimson
 			readyStroke.Color = C.bloodBright
-			readyHint.Text = UserInputService.GamepadEnabled and "[Y] READY" or "PICK YOUR CLASS AND GEAR, THEN READY UP"
+			readyHint.Text = not player:GetAttribute("StagingPicked") and "PICK A CLASS AT THE LOCKERS FIRST"
+				or (UserInputService.GamepadEnabled and "[Y] READY, OR USE THE RADIO" or "READY HERE OR AT THE RADIO")
 		end
 		for _, fn in pairs(tabRefresh) do
 			fn()
 		end
+		refreshStations(list)
 	end
 
 	-- redraw on anything that matters (and a slow tick for the clock)

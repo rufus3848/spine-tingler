@@ -21,11 +21,16 @@
 	  centre/half the walkable box (anyone outside it is put back)
 	  onAllReady()   the tape comes down and the hole glows (StagingService calls it)
 	  openForJump()  removes the invisible guard round the hole (IntroCutscene, players are anchored then)
+	  prompts    the ProximityPrompts of the expedition kit (class lockers, gear bench, field radio);
+	             StagingService connects them
 	The street is ModelStreamingMode Persistent (IntroCutscene sets that on the whole model).
 ]]
 
 local CollectionService = game:GetService("CollectionService")
 local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClassConfig = require(ReplicatedStorage:WaitForChild("ClassConfig"))
+local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
 
 --// CONFIG ------------------------------------------------------
 local ROAD_HALF = 12 -- half the width of the cobbled road
@@ -457,7 +462,7 @@ function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
 	local carX = ROAD_HALF - 3.4
 	car(-carX, -30, 0, Color3.fromRGB(70, 72, 76))
 	car(carX, -44, math.rad(180), Color3.fromRGB(86, 30, 28))
-	car(carX, 24, math.rad(180), Color3.fromRGB(92, 86, 72))
+	car(carX, 46, math.rad(180), Color3.fromRGB(92, 86, 72)) -- (up the street, clear of the gear bench)
 	car(-carX, 40, math.rad(2), Color3.fromRGB(34, 40, 58))
 	car(-carX, -78, 0, Color3.fromRGB(60, 60, 60))
 	car(carX, -130, math.rad(180), Color3.fromRGB(40, 50, 44))
@@ -480,7 +485,7 @@ function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
 	local function box(pos, s)
 		part(props, "Box", Vector3.new(s, s * 0.8, s * 1.2), CFrame.new(pos + Vector3.new(0, s * 0.4, 0)) * CFrame.Angles(0, rng:NextNumber(0, 6.28), math.rad(rng:NextNumber(-6, 6))), Color3.fromRGB(110, 86, 58), Enum.Material.Cardboard, deco())
 	end
-	local spots = { { -1, -20 }, { 1, 6 }, { -1, 30 }, { 1, -36 }, { -1, -50 }, { 1, 50 } }
+	local spots = { { -1, -20 }, { 1, 6 }, { -1, 47 }, { 1, -36 }, { -1, -50 }, { 1, 50 } } -- (clear of the lockers and the gear bench)
 	for _, s in ipairs(spots) do
 		local x = s[1] * (FACADE_X - 1.6)
 		local z = s[2]
@@ -556,7 +561,224 @@ function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
 	fog(WALK_Z - 4, 1.6)
 	fog(-WALK_Z - 40, 2)
 
-	--// 7. THE HOLE OPENING (when the team is ready) ---------------------
+	--// 7. THE EXPEDITION KIT: things players walk up to and use (E / tap / X on a pad) -----
+	-- Every prompt here carries two attributes StagingService reads when it's pressed:
+	--   StagingAction  "class" (StagingValue = the class id), "toggleGear" (StagingValue = the path id)
+	--   or "toggleReady". The server checks everything; each player's screen relabels the prompts
+	--   and lights for them (StagingClient), so "Take", "Put back", "Taken by ..." are per player.
+	local stations = folder("Stations")
+	local prompts = {}
+	local function prompt(parent, action, value, objectText, actionText)
+		local pp = Instance.new("ProximityPrompt")
+		pp.ActionText = actionText
+		pp.ObjectText = objectText
+		pp.HoldDuration = 0.25
+		pp.MaxActivationDistance = 7
+		pp.RequiresLineOfSight = false
+		pp.KeyboardKeyCode = Enum.KeyCode.E
+		pp.GamepadKeyCode = Enum.KeyCode.ButtonX
+		pp:SetAttribute("StagingAction", action)
+		if value then
+			pp:SetAttribute("StagingValue", value)
+		end
+		pp.Parent = parent
+		table.insert(prompts, pp)
+		return pp
+	end
+	-- a flat label on a part's face (StagingClient rewrites the text on each screen)
+	local function sign(p, face, lines)
+		local g = Instance.new("SurfaceGui")
+		g.Name = "Sign"
+		g.Face = face
+		g.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		g.PixelsPerStud = 60
+		g.LightInfluence = 0.4
+		g.Brightness = 1.4
+		g.Parent = p
+		for i, l in ipairs(lines) do
+			local t = Instance.new("TextLabel")
+			t.Name = l.name
+			t.BackgroundTransparency = 1
+			t.Position = UDim2.fromScale(0.04, l.y)
+			t.Size = UDim2.fromScale(0.92, l.h)
+			t.FontFace = Font.fromEnum(l.font or Enum.Font.Oswald)
+			t.TextScaled = true
+			t.TextColor3 = l.color or Color3.fromRGB(214, 206, 192)
+			t.TextXAlignment = l.align or Enum.TextXAlignment.Center
+			t.Text = l.text or ""
+			t.LayoutOrder = i
+			t.Parent = g
+		end
+		return g
+	end
+	local STEEL = Color3.fromRGB(58, 62, 64)
+	local BLOOD = Color3.fromRGB(150, 22, 18)
+
+	-- 7a. CLASS LOCKERS: five old steel kit lockers on the left pavement, one per class, door hanging
+	-- open with that class's jacket inside. Press E at one to take that class (one player per class).
+	local lockerX = -FACADE_X + 1.2 -- (against the building fronts, doors facing the road)
+	for i, id in ipairs(ClassConfig.ORDER) do
+		local def = ClassConfig.get(id)
+		local z = 19 + (i - 1) * 3.4
+		local l = Instance.new("Model")
+		l.Name = "Locker_" .. id
+		local cf = C(lockerX, 0.5, z, math.rad(-90)) -- (local -z = towards the road)
+		-- the cabinet: back, sides, top and base (open at the front)
+		local body = part(l, "Body", Vector3.new(2.8, 6, 0.3), cf * CFrame.new(0, 3, 0.65), STEEL, Enum.Material.Metal)
+		for _, s in ipairs({ -1.34, 1.34 }) do
+			part(l, "Side", Vector3.new(0.12, 6, 1.6), cf * CFrame.new(s, 3, 0), STEEL, Enum.Material.Metal)
+		end
+		part(l, "Top", Vector3.new(2.8, 0.15, 1.6), cf * CFrame.new(0, 6, 0), STEEL, Enum.Material.Metal, deco())
+		part(l, "Base", Vector3.new(2.8, 0.3, 1.6), cf * CFrame.new(0, 0.15, 0), STEEL, Enum.Material.Metal, deco())
+		part(l, "Inside", Vector3.new(2.5, 5.6, 0.05), cf * CFrame.new(0, 3, 0.48), Color3.fromRGB(20, 21, 22), Enum.Material.Metal, deco())
+		part(l, "Shelf", Vector3.new(2.5, 0.08, 1.2), cf * CFrame.new(0, 5, 0), STEEL, Enum.Material.Metal, deco())
+		part(l, "Stripe", Vector3.new(2.82, 0.3, 0.05), cf * CFrame.new(0, 5.8, -0.82), def.color, Enum.Material.SmoothPlastic, deco())
+		-- the door, swung open on its left hinge
+		local hinge = cf * CFrame.new(-1.4, 3, -0.8)
+		part(l, "Door", Vector3.new(2.7, 5.6, 0.1), hinge * CFrame.Angles(0, math.rad(115), 0) * CFrame.new(1.35, 0, 0), Color3.fromRGB(64, 68, 70), Enum.Material.Metal, deco())
+		-- the class jacket on a hanger, and its helmet and boots
+		part(l, "Rail", Vector3.new(2.4, 0.08, 0.08), cf * CFrame.new(0, 4.6, 0.1), IRON, Enum.Material.Metal, deco())
+		part(l, "Jacket", Vector3.new(1.6, 2.4, 0.5), cf * CFrame.new(0, 3.3, 0.1), def.color, Enum.Material.Fabric, deco())
+		part(l, "JacketSleeve", Vector3.new(0.4, 2, 0.4), cf * CFrame.new(-0.92, 3.4, 0.1) * CFrame.Angles(0, 0, math.rad(-6)), def.color, Enum.Material.Fabric, deco())
+		part(l, "JacketSleeve", Vector3.new(0.4, 2, 0.4), cf * CFrame.new(0.92, 3.4, 0.1) * CFrame.Angles(0, 0, math.rad(6)), def.color, Enum.Material.Fabric, deco())
+		part(l, "Helmet", Vector3.new(0.9, 0.9, 0.9), cf * CFrame.new(0.5, 5.45, 0), def.color:Lerp(Color3.new(0, 0, 0), 0.35), Enum.Material.SmoothPlastic, deco({ Shape = Enum.PartType.Ball }))
+		part(l, "Boots", Vector3.new(1.4, 0.6, 0.7), cf * CFrame.new(0, 0.6, 0), Color3.fromRGB(26, 22, 20), Enum.Material.Leather, deco())
+		-- a weak work light inside, so the colours read at night
+		local inner = part(l, "Lamp", Vector3.new(0.3, 0.1, 0.3), cf * CFrame.new(0, 5.88, 0), Color3.fromRGB(240, 228, 200), Enum.Material.Neon, deco({ CastShadow = false }))
+		local light = Instance.new("PointLight")
+		light.Range = 6
+		light.Brightness = 0.9
+		light.Color = Color3.fromRGB(255, 224, 180)
+		light.Shadows = false
+		light.Parent = inner
+		-- the name plate above the door: the class, then FREE / TAKEN BY ... (per screen)
+		local plate = part(l, "Plate", Vector3.new(2.6, 0.9, 0.06), cf * CFrame.new(0, 6.6, -0.84), Color3.fromRGB(18, 18, 18), Enum.Material.SmoothPlastic, deco())
+		sign(plate, Enum.NormalId.Front, {
+			{ name = "Title", text = def.name, y = 0.04, h = 0.56, color = def.color:Lerp(Color3.new(1, 1, 1), 0.35) },
+			{ name = "Status", text = "FREE", y = 0.62, h = 0.32, font = Enum.Font.SpecialElite },
+		})
+		prompt(body, "class", id, def.name, "Take this class")
+		l:SetAttribute("ClassId", id)
+		l.Parent = stations
+	end
+
+	-- 7b. GEAR BENCH: a trestle table on the right pavement with the five modification rigs laid out.
+	-- Press E at one to take it (two at most) or put it back. Only ones you own can be taken.
+	local benchCF = C(FACADE_X - 2.4, 0.5, 17, math.rad(90)) -- (local -z = towards the road)
+	local bench = Instance.new("Model")
+	bench.Name = "GearBench"
+	part(bench, "Top", Vector3.new(11, 0.25, 2.6), benchCF * CFrame.new(0, 3, 0), Color3.fromRGB(72, 58, 42), Enum.Material.WoodPlanks)
+	for _, sx in ipairs({ -4.8, 4.8 }) do
+		for _, a in ipairs({ -18, 18 }) do
+			part(bench, "Trestle", Vector3.new(0.2, 3.1, 0.2), benchCF * CFrame.new(sx, 1.45, 0) * CFrame.Angles(math.rad(a), 0, 0), Color3.fromRGB(44, 40, 36), Enum.Material.Metal, deco())
+		end
+	end
+	part(bench, "Tarp", Vector3.new(10.6, 0.05, 2.4), benchCF * CFrame.new(0, 3.15, 0), Color3.fromRGB(36, 40, 38), Enum.Material.Fabric, deco())
+	-- the label hanging off the front edge
+	local benchSign = part(bench, "Sign", Vector3.new(4.6, 0.7, 0.05), benchCF * CFrame.new(0, 2.5, -1.33), Color3.fromRGB(20, 20, 20), Enum.Material.SmoothPlastic, deco())
+	sign(benchSign, Enum.NormalId.Front, {
+		{ name = "Title", text = "MODIFICATIONS  -  TAKE TWO", y = 0.08, h = 0.84, color = Color3.fromRGB(200, 60, 50) },
+	})
+	-- a shaded work lamp hanging over the middle of the bench, on a pole at the back
+	part(bench, "LampPole", Vector3.new(0.2, 6.4, 0.2), benchCF * CFrame.new(0, 3.2, 1.2), IRON, Enum.Material.Metal, deco())
+	part(bench, "LampArm", Vector3.new(0.15, 0.15, 1.2), benchCF * CFrame.new(0, 6.35, 0.65), IRON, Enum.Material.Metal, deco())
+	part(bench, "LampShade", Vector3.new(1.1, 0.45, 1.1), benchCF * CFrame.new(0, 6.15, 0), Color3.fromRGB(40, 44, 40), Enum.Material.Metal, deco())
+	local bulb = part(bench, "LampBulb", Vector3.new(0.35, 0.35, 0.35), benchCF * CFrame.new(0, 5.85, 0), Color3.fromRGB(255, 226, 180), Enum.Material.Neon, deco({ CastShadow = false, Shape = Enum.PartType.Ball }))
+	local workLight = Instance.new("SpotLight")
+	workLight.Face = Enum.NormalId.Bottom
+	workLight.Angle = 130
+	workLight.Range = 12
+	workLight.Brightness = 2.4
+	workLight.Color = Color3.fromRGB(255, 226, 186)
+	workLight.Shadows = true
+	workLight.Parent = bulb
+	local fill = Instance.new("PointLight")
+	fill.Range = 8
+	fill.Brightness = 0.5
+	fill.Color = Color3.fromRGB(255, 226, 186)
+	fill.Parent = bulb
+
+	-- each rig is a small model of parts laid on a tray; `at` is the tray centre (local space)
+	local GLOW = Color3.fromRGB(170, 190, 200)
+	local RIGS = {
+		chest = function(g, at) -- respiratory rig: twin air tanks on a harness
+			for _, x in ipairs({ -0.35, 0.35 }) do
+				part(g, "Tank", Vector3.new(1.6, 0.6, 0.6), at * CFrame.new(x, 0.35, 0) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(70, 78, 80), Enum.Material.Metal, deco({ Shape = Enum.PartType.Cylinder }))
+			end
+			part(g, "Harness", Vector3.new(1.4, 0.12, 0.5), at * CFrame.new(0, 0.12, 0.3), Color3.fromRGB(30, 30, 28), Enum.Material.Fabric, deco())
+			part(g, "Valve", Vector3.new(0.3, 0.3, 0.3), at * CFrame.new(0, 0.6, -0.8), Color3.fromRGB(120, 110, 90), Enum.Material.Metal, deco())
+		end,
+		head = function(g, at) -- sensor array: a headset with a single lens
+			part(g, "Band", Vector3.new(1.3, 0.2, 1.1), at * CFrame.new(0, 0.2, 0.1), Color3.fromRGB(34, 36, 38), Enum.Material.Metal, deco())
+			part(g, "Lens", Vector3.new(0.18, 0.55, 0.55), at * CFrame.new(0.3, 0.42, -0.55) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(120, 20, 16), Enum.Material.Glass, deco({ Shape = Enum.PartType.Cylinder, Reflectance = 0.2 }))
+			part(g, "Antenna", Vector3.new(0.06, 0.8, 0.06), at * CFrame.new(-0.55, 0.65, 0.3), IRON, Enum.Material.Metal, deco())
+		end,
+		armR = function(g, at) -- striker assembly: a heavy robotic forearm and fist
+			part(g, "Forearm", Vector3.new(1.6, 0.5, 0.5), at * CFrame.new(0.1, 0.3, 0.3) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(60, 64, 66), Enum.Material.Metal, deco({ Shape = Enum.PartType.Cylinder }))
+			part(g, "Fist", Vector3.new(0.7, 0.6, 0.6), at * CFrame.new(0.1, 0.35, -0.5), Color3.fromRGB(40, 42, 44), Enum.Material.DiamondPlate, deco())
+			part(g, "Piston", Vector3.new(0.12, 0.12, 1.2), at * CFrame.new(0.42, 0.55, 0), Color3.fromRGB(150, 140, 120), Enum.Material.Metal, deco())
+		end,
+		armL = function(g, at) -- bulwark assembly: a forearm with a fold-out shield plate
+			part(g, "Forearm", Vector3.new(1.6, 0.45, 0.45), at * CFrame.new(-0.1, 0.28, 0) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(60, 64, 66), Enum.Material.Metal, deco({ Shape = Enum.PartType.Cylinder }))
+			part(g, "Shield", Vector3.new(1.2, 0.12, 1.3), at * CFrame.new(0.25, 0.6, 0) * CFrame.Angles(0, 0, math.rad(12)), Color3.fromRGB(78, 74, 66), Enum.Material.DiamondPlate, deco())
+		end,
+		legs = function(g, at) -- locomotion frame: two knee braces
+			for _, x in ipairs({ -0.35, 0.35 }) do
+				part(g, "Strut", Vector3.new(0.18, 0.18, 1.7), at * CFrame.new(x, 0.15, 0), Color3.fromRGB(70, 74, 76), Enum.Material.Metal, deco())
+				part(g, "Knee", Vector3.new(0.4, 0.4, 0.4), at * CFrame.new(x, 0.2, 0), Color3.fromRGB(40, 42, 44), Enum.Material.Metal, deco({ Shape = Enum.PartType.Ball }))
+			end
+		end,
+	}
+	for i, path in ipairs(ModificationConfig.PATHS) do
+		local g = Instance.new("Model")
+		g.Name = "Rig_" .. path.id
+		local x = -4.4 + (i - 1) * 2.2
+		local tray = benchCF * CFrame.new(x, 3.2, 0.1)
+		local trayPart = part(g, "Tray", Vector3.new(1.9, 0.08, 2), tray, Color3.fromRGB(28, 28, 28), Enum.Material.Metal, deco())
+		local build = RIGS[path.id]
+		if build then
+			build(g, tray * CFrame.new(0, 0.05, 0))
+		end
+		-- the little status light at the tray's front (StagingClient: off = not owned, dim = owned, red = taken)
+		part(g, "Led", Vector3.new(0.18, 0.1, 0.18), tray * CFrame.new(0, 0.06, -0.85), GLOW, Enum.Material.Neon, deco({ CastShadow = false, Transparency = 0.6 }))
+		prompt(trayPart, "toggleGear", path.id, path.name, "Take")
+		g:SetAttribute("PathId", path.id)
+		g.Parent = stations
+		bench:SetAttribute("Has_" .. path.id, true)
+	end
+	bench.Parent = stations
+
+	-- 7c. THE FIELD RADIO: on a crate between the spawns and the hole. Press E to report READY (or take
+	-- it back). Beside it a chalk board with everyone's name, ticked when they're ready (per screen).
+	local radioCF = C(-5.2, 0, 14.5, math.rad(200))
+	local radio = Instance.new("Model")
+	radio.Name = "FieldRadio"
+	part(radio, "Crate", Vector3.new(2.6, 2, 2), radioCF * CFrame.new(0, 1, 0), Color3.fromRGB(78, 70, 48), Enum.Material.WoodPlanks)
+	local set = part(radio, "Set", Vector3.new(1.8, 1.1, 1), radioCF * CFrame.new(0, 2.55, 0), Color3.fromRGB(52, 58, 44), Enum.Material.Metal)
+	part(radio, "Dial", Vector3.new(0.5, 0.5, 0.06), radioCF * CFrame.new(-0.45, 2.6, -0.52), Color3.fromRGB(190, 180, 150), Enum.Material.SmoothPlastic, deco())
+	part(radio, "Knob", Vector3.new(0.2, 0.2, 0.2), radioCF * CFrame.new(0.4, 2.45, -0.55), Color3.fromRGB(20, 20, 20), Enum.Material.SmoothPlastic, deco({ Shape = Enum.PartType.Ball }))
+	part(radio, "Antenna", Vector3.new(0.06, 2.6, 0.06), radioCF * CFrame.new(0.7, 4.3, 0.3) * CFrame.Angles(0, 0, math.rad(-8)), IRON, Enum.Material.Metal, deco())
+	part(radio, "Handset", Vector3.new(0.35, 0.3, 0.9), radioCF * CFrame.new(1.1, 2.15, -0.2), Color3.fromRGB(24, 24, 24), Enum.Material.SmoothPlastic, deco())
+	local led = part(radio, "Led", Vector3.new(0.16, 0.16, 0.06), radioCF * CFrame.new(0.2, 2.85, -0.52), BLOOD, Enum.Material.Neon, deco({ CastShadow = false, Transparency = 0.5 }))
+	local ledLight = Instance.new("PointLight")
+	ledLight.Name = "LedLight"
+	ledLight.Range = 4
+	ledLight.Brightness = 0.6
+	ledLight.Color = Color3.fromRGB(255, 60, 40)
+	ledLight.Parent = led
+	prompt(set, "toggleReady", nil, "FIELD RADIO", "Report ready")
+	-- the chalk board (A-frame)
+	local boardCF = C(-9.2, 0, 15.4, math.rad(205))
+	local board = part(radio, "Board", Vector3.new(3.2, 3.8, 0.15), boardCF * CFrame.new(0, 2.7, 0) * CFrame.Angles(math.rad(-10), 0, 0), Color3.fromRGB(26, 30, 28), Enum.Material.Slate)
+	part(radio, "BoardLeg", Vector3.new(0.15, 4.4, 0.15), boardCF * CFrame.new(0, 2.1, 0.8) * CFrame.Angles(math.rad(18), 0, 0), Color3.fromRGB(60, 46, 32), Enum.Material.Wood, deco())
+	local lines = { { name = "Title", text = "DESCENT TEAM", y = 0.03, h = 0.13, font = Enum.Font.SpecialElite, color = Color3.fromRGB(220, 216, 204) } }
+	for k = 1, 8 do
+		table.insert(lines, { name = "Row" .. k, text = "", y = 0.18 + (k - 1) * 0.1, h = 0.085, font = Enum.Font.SpecialElite, align = Enum.TextXAlignment.Left, color = Color3.fromRGB(200, 198, 190) })
+	end
+	sign(board, Enum.NormalId.Front, lines)
+	radio.Parent = stations
+
+	--// 8. THE HOLE OPENING (when the team is ready) ---------------------
 	local mouth = part(m, "HoleGlow", Vector3.new(holeHalf * 2, 0.2, holeHalf * 2), CFrame.new(P(0, -3, 0)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false })
 	local glow = Instance.new("PointLight")
 	glow.Color = Color3.fromRGB(190, 20, 16)
@@ -570,6 +792,7 @@ function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
 		centre = origin * CFrame.new(0, 0, 0),
 		half = Vector3.new(FACADE_X + 1, 30, WALK_Z + 3),
 		spawns = {},
+		prompts = prompts,
 	}
 	-- spawns: two rows across the road, a little way up the street from the hole
 	for row = 0, 1 do

@@ -259,16 +259,9 @@ startGameRemote.OnServerEvent:Connect(function(player)
 		return
 	end
 
-	-- everyone needs a class before the lobby can go (ClassLobbyServer tells the host who's missing);
-	-- then the classes lock and are handed to the game
-	local cl = classLobby()
-	if cl then
-		local okReady, isReady = pcall(cl.Invoke, cl, "ready", members, player)
-		if okReady and isReady == false then
-			return
-		end
-		pcall(cl.Invoke, cl, "lock", members)
-	end
+	-- (16 Dec 2026: classes are no longer picked here. Everyone picks one on the Paris street in the
+	-- game, before the descent, so the lobby goes as soon as the host presses START.)
+	local cl = nil
 
 	local ok, err = pcall(function()
 		TeleportService:TeleportAsync(TARGET_PLACE_ID, members)
