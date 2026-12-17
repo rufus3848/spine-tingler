@@ -25,6 +25,8 @@
 	  ("ready", true | false)       ready / not ready (class and gear can't change while ready)
 	  ("toggleGear", pathId)        take that modification, or put it back
 	  ("toggleReady")               ready <-> not ready
+  ("difficulty", tierId)        vote for a difficulty (DifficultyService; one vote each, changeable
+                                until the team is ready, even while ready yourself)
 	The street's prompts (area.prompts) ask the same things: each carries StagingAction / StagingValue.
 	Every request is type-checked and rate-limited; anything wrong is ignored (the client gets a
 	notice through the same remote: ("notice", text)).
@@ -47,6 +49,7 @@ local ClassService = require(ServerScriptService:WaitForChild("ClassService"))
 local ModService = require(ServerScriptService:WaitForChild("ModService"))
 local Profile = require(ServerScriptService:WaitForChild("PlayerProfile"))
 local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
+local DifficultyService = require(ServerScriptService:WaitForChild("DifficultyService"))
 
 --// CONFIG ------------------------------------------------------
 local TIME_LIMIT = 300 -- seconds: after this anyone not ready is made ready (an AFK player can't hold the team forever). 0 = no limit
@@ -165,6 +168,7 @@ local function remove(plr)
 		plr:SetAttribute("StagingReady", nil)
 		plr:SetAttribute("StagingPicked", nil)
 	end
+	DifficultyService.drop(plr) -- (their difficulty vote goes with them)
 	publishCounts()
 end
 
@@ -270,6 +274,17 @@ HANDLERS.ready = function(plr, m, on)
 	end
 	setReady(plr, on)
 	dprint(plr.Name, on and "is READY" or "is not ready")
+end
+
+-- the difficulty vote (DifficultyService checks the tier; it can't change once the team is ready)
+HANDLERS.difficulty = function(plr, m, id)
+	if type(id) ~= "string" then
+		return
+	end
+	local ok, why = DifficultyService.vote(plr, id)
+	if not ok and why == "locked" then
+		notice(plr, "THE DIFFICULTY IS LOCKED")
+	end
 end
 
 HANDLERS.toggleReady = function(plr, m)
@@ -400,6 +415,7 @@ function StagingService.run(stagingArea, list)
 	-- the team is ready: lock everything, open the hole, then the cutscene
 	phase = "AllReady"
 	ClassService.lock()
+	DifficultyService.lock() -- (most votes wins, a tie goes to the easier tier, no votes = Normal)
 	for _, c in ipairs(promptConns) do
 		c:Disconnect()
 	end

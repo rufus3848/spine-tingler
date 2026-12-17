@@ -24,6 +24,9 @@ local TweenService = game:GetService("TweenService")
 
 local DigModel = require(ReplicatedStorage:WaitForChild("DigModel"))
 local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
+-- DIFFICULTY (ReplicatedStorage.DifficultyConfig): the waits before / between appearances (spawn) and
+-- how close sets it off (detection). Its slash still kills on every tier. Read each time, never stored.
+local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local T = DigModel.TIMING
 
 --// CONFIG ------------------------------------------------------
@@ -456,7 +459,7 @@ while true do
 				local _, _, hrp = alive(plr)
 				if hrp and not busy[plr] then
 					local off = hrp.Position - root
-					if Vector3.new(off.X, 0, off.Z).Magnitude < TRIGGER and math.abs(off.Y) < 12 then
+					if Vector3.new(off.X, 0, off.Z).Magnitude < Difficulty.range(TRIGGER) and math.abs(off.Y) < 12 then
 						victim = plr
 						break
 					end
@@ -479,7 +482,7 @@ while true do
 		if not room then
 			nextTry[plr] = nil
 		elseif not nextTry[plr] then
-			nextTry[plr] = now + rng:NextNumber(FIRST_WAIT[1], FIRST_WAIT[2])
+			nextTry[plr] = now + Difficulty.wait(rng:NextNumber(FIRST_WAIT[1], FIRST_WAIT[2]))
 		elseif now >= nextTry[plr] then
 			table.insert(ready, { plr, room })
 		end
@@ -489,7 +492,7 @@ while true do
 		local plr, room = pick[1], pick[2]
 		if trySpawn(plr, room, true) then
 			-- there's room for it ahead: it starts tunnelling toward them
-			local gap = T.approach + rng:NextNumber(BETWEEN[1], BETWEEN[2])
+			local gap = T.approach + Difficulty.wait(rng:NextNumber(BETWEEN[1], BETWEEN[2]))
 			nextAny = now + gap
 			nextTry[plr] = now + gap
 			task.spawn(approach, plr)

@@ -212,7 +212,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   blocks until EVERY player is READY -> the hole opens (tape down, red glow) -> the short cutscene (about 6 s,
   everyone auto-jumps: IntroCutscene `AUTO_JUMP`) -> Room 1.
 - `StagingService` (ModuleScript): remote `ReplicatedStorage.StagingAction` (client asks: "class" id, "gear"
-  {pathIds}, "ready" bool, "toggleGear" pathId, "toggleReady"; server answers "notice" text). The street's
+  {pathIds}, "ready" bool, "toggleGear" pathId, "toggleReady", "difficulty" tierId; server answers "notice" text). The street's
   ProximityPrompts (ParisStreetBuilder returns them as `area.prompts`, each with `StagingAction`/`StagingValue`
   attributes) go through the same handlers: 5 CLASS LOCKERS (left pavement, `Stations.Locker_<id>`), the GEAR
   BENCH (right pavement, `Rig_<pathId>` trays with an `Led`), the FIELD RADIO (ready) + chalk board (team list).
@@ -226,16 +226,50 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Attributes: player `InStaging`, `StagingReady`, `StagingPicked` (and `InIntro` the whole time, so the tomb/monsters ignore them);
   ReplicatedStorage `StagingState` ("Open"/"AllReady"), `StagingEndsAt`, `StagingTotal`, `StagingReadyCount`;
   Lighting `StagingAir` (client, while the night air is up).
+- Difficulty vote: HANDLERS.difficulty -> `DifficultyService.vote` (allowed while you're READY, until AllReady);
+  `DifficultyService.lock()` runs on AllReady next to `ClassService.lock()` (IntroCutscene calls it again, a no-op, in
+  case the street broke); leavers' votes are dropped in `remove`. See "Difficulty" below.
 - Class = `ClassService.choose` (one player per class; `ClassService.lock()` on AllReady). Gear = the
   modification loadout (owned paths only, MAX_EQUIPPED), saved with `PlayerProfile` and applied by
   `ModService.reload`.
 - `StagingClient` (LocalScript): UIState Staging, night air (lifts the tomb's FogEnd 90 and TombGrade/TombFocus,
   puts them back the moment the street closes; IntroCutsceneClient waits for `StagingAir` to clear before saving
-  the lighting), sounds, PREPARATION menu (TAB / Select: CLASS, GEAR tabs; starts CLOSED; while open the
+  the lighting), sounds, PREPARATION menu (TAB / Select: CLASS, GEAR, DIFFICULTY tabs; starts CLOSED; while open the
   camera is Scriptable and controls disabled, because a free cursor in LockFirstPerson dragged the view
-  around), TEAM bar with READY (Y on a pad).
+  around), TEAM bar with READY (Y on a pad; its status line shows the leading / locked difficulty).
   The flashlight is off while UIState is Staging (SpinetinglerFlashlight).
 - Roblox class name gotcha: it's `EqualizerSoundEffect` (not EqualizerEffect); a wrong class name kills the screen.
+
+## Difficulty (17 Dec 2026)
+- Five tiers, voted on the Paris street: Story, Normal, Hard, Nightmare, Hell. Every number is in
+  `ReplicatedStorage.DifficultyConfig` (TIERS: name, blurb, colour, `pips` challenge indicator, `mult` table: spawn,
+  damage, staminaMax, staminaRegen, staminaDrain, speed, healing, resources, detection; plus floors/caps MAX_CHANCE,
+  SPEED_CAP 38 = sprint, MIN_SPRINT_SECONDS, MIN_STAMINA_REGEN, MIN_STAMINA_MAX, MAX_REVIVE_HEALTH).
+- `ServerScriptService.DifficultyService` (ModuleScript) holds the vote and the lock: most votes wins, a tie goes to the
+  EASIER tier, no votes = Normal; locks once, never changes after. Publishes ReplicatedStorage `Difficulty` (the tier id;
+  not set = Normal), `DifficultyLocked`, `DifficultyVotes` ("Story=0,Normal=2,..."), `DifficultyLeading`; player
+  `DifficultyVote`.
+- Systems read it ONLY through the DifficultyConfig helpers (`chance`, `wait`, `rooms`, `stay`, `damage`, `speed`,
+  `range`, `heal`, `lootChance`, `count`, `stamina`), at the moment of use, never cached: nothing stacks on respawn or
+  per room, and anything read before the lock is Normal. (Rooms/ore built before the lock, rooms 1-6 or so, are Normal.)
+- Where each multiplier acts:
+  spawn: BruteAI reappear chance / rooms underground (fewer) / chase rooms (more); FrightAI per-room chance; CultistAI
+  hunt grace + return time (still one statue per stretch); DigAI first wait + gap; DemonAI retreat rooms (still once
+  per stage); WallCrawlerAI attack gaps, first delay, per-player cooldown; MimicAI spawn delay + throw gaps (still
+  MAX_REVEALS); MansionAI spawn delay + stalk cooldown.
+  damage: scaled ONCE, by each monster where it hits (not in SpinetinglerRevive, so the KilledBy marking stays right):
+  Brute, Fright, Mimic limbs, WallCrawler grab, Sakasama catch, Cultist scare (never downs). Kills meant to kill (Demon,
+  Dig, Host, found in a mansion hide) still kill. AxeBlock / ModService absorb / Brawler guard see the scaled drop.
+  speed: every chase/hunt speed (Brute incl. cultist pace, Cultist, Demon, WallCrawler lurk, Mimic chase, Sakasama
+  roam/search/chase/crawl); never sped up past 38. detection: Brute hearing + direct range, Fright look range, Cultist
+  direct, Dig trigger, Demon direct/anger/calm, WallCrawler detect, Mimic reveal/direct, Sakasama vision/hear/close.
+  stamina: SpinetinglerSprint `applyClassStamina` (after Scout x1.2 and chest +20, re-run on Class/Mod_chest/Difficulty).
+  healing: revive health (SpinetinglerRevive) and the Studio-only `StarterCharacterScripts.Health` regen.
+  resources: TombGenerator SYRINGE_CHANCE; Studio-only OreSystem pieces per deposit (`count`, never below 1; Miner bonus
+  untouched).
+- New system: require DifficultyConfig and wrap its number in the matching helper; read DifficultyService only for the
+  vote/lock. Tested 17 Dec 2026: 3-client vote/tie/leave/lock; Nightmare solo: WallCrawler 72, Mimic limbs 35.2/44.8,
+  Mimic chase 15.21, stamina 80 max; Hard: regen 0.9/s, revive 45 HP, Scout 108, Brawler guard intact.
 
 ## Horror UI
 - `ReplicatedStorage.HorrorUI` (ModuleScript): palette (`Colors`), fonts (Oswald, SpecialElite,

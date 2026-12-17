@@ -21,6 +21,9 @@ local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local CollectionService = game:GetService("CollectionService")
 
 local FrightModel = require(ReplicatedStorage:WaitForChild("FrightModel"))
+-- DIFFICULTY (ReplicatedStorage.DifficultyConfig): how often it hangs in a room (spawn), how far looking
+-- at it counts (detection) and its slam (damage). Read each time, never stored.
+local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
 local T = FrightModel.TIMING
 
@@ -101,7 +104,7 @@ rooms.ChildAdded:Connect(function(room)
 	if not n or n < FIRST_ROOM or room:GetAttribute("RoomType") == "Narrow Passage" or not Biomes.allows("Fright", n) then
 		return
 	end
-	if rng:NextInteger(1, CHANCE) == 1 then
+	if rng:NextNumber() < Difficulty.chance(1 / CHANCE) then
 		task.defer(spawnFright, room)
 	end
 end)
@@ -141,7 +144,7 @@ local function scare(plr, fright)
 		local floorY = hit and hit.Position.Y or standCF.Position.Y - 3
 		local lieCF = CFrame.new(standCF.Position.X, floorY + 0.6, standCF.Position.Z) * standCF.Rotation * CFrame.Angles(math.rad(90), 0, 0)
 		char:PivotTo(lieCF)
-		hum:TakeDamage(DAMAGE * (plr:GetAttribute("DamageTaken") or 1)) -- (perks can lower it)
+		hum:TakeDamage(Difficulty.damage(DAMAGE * (plr:GetAttribute("DamageTaken") or 1))) -- (perks can lower it)
 		local head = char:FindFirstChild("Head")
 		local eye = head and head.Position or lieCF.Position
 		if fright.Parent then
@@ -182,7 +185,7 @@ lookRemote.OnServerEvent:Connect(function(plr, fright)
 		return
 	end
 	local v = face.Position - head.Position
-	if v.Magnitude > LOOK_RANGE then
+	if v.Magnitude > Difficulty.range(LOOK_RANGE) then
 		return
 	end
 	local params = RaycastParams.new()

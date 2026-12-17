@@ -16,6 +16,8 @@
 	  on a controller) frees the mouse and holds the camera still while it's open; it has one tab per feature:
 	    CLASS  the five classes, who holds which (one player per class), yours marked
 	    GEAR   which two of your owned modifications you take down (saved to your profile)
+	    DIFFICULTY  your vote (one each, changeable until the team is ready); the votes per tier and
+	                who cast them; locks when the hole opens (most votes, a tie goes to the easier one)
 	  New features later = a new entry in TABS below (and a handler in StagingService);
 	- the TEAM bar at the bottom: everyone on the street, their class and READY / PREPARING, and the
 	  READY button (Y on a controller). Class and gear can't change while you're ready.
@@ -41,6 +43,7 @@ local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
 local ClassConfig = require(ReplicatedStorage:WaitForChild("ClassConfig"))
 local ClassUI = require(ReplicatedStorage:WaitForChild("ClassUI"))
 local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
+local DifficultyConfig = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 local make, tween, label = HorrorUI.make, HorrorUI.tween, HorrorUI.label
 
@@ -56,6 +59,7 @@ local FADE_AFTER_ALL_READY = 2.2 -- seconds after THE TEAM IS READY before the s
 local TABS = {
 	{ id = "class", label = "CLASS" },
 	{ id = "gear", label = "GEAR" },
+	{ id = "difficulty", label = "DIFFICULTY" },
 }
 
 -- the night air on this screen only (put back when the street is left)
@@ -600,6 +604,95 @@ local function run()
 		end
 	end
 
+	--// DIFFICULTY tab
+	-- "Story=0,Normal=2" -> { Story = 0, Normal = 2 }
+	local function parseVotes(str)
+		local t = {}
+		for id, n in string.gmatch(str or "", "(%w+)=(%d+)") do
+			t[id] = tonumber(n)
+		end
+		return t
+	end
+	local function pct(x)
+		return ("x%g"):format(x)
+	end
+	builders.difficulty = function(page)
+		local head = label(page, "", F.heading, 18, C.text, { Size = UDim2.new(1, -8, 0, 24), LayoutOrder = 0, ZIndex = 12 })
+		local sub = label(page, "", F.tech, 11, C.muted, { Size = UDim2.new(1, -8, 0, 28), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, LayoutOrder = 1, ZIndex = 12 })
+		local cards = {}
+		for i, tier in ipairs(DifficultyConfig.TIERS) do
+			local b, stroke = card(page, 100, 10 + i)
+			local stripe = make("Frame", { Size = UDim2.new(0, 3, 1, 0), BackgroundColor3 = tier.color, BorderSizePixel = 0, ZIndex = 13 }, b)
+			label(b, tier.name, F.title, 22, C.text, { Position = UDim2.fromOffset(14, 6), Size = UDim2.new(1, -150, 0, 26), ZIndex = 13 })
+			label(b, DifficultyConfig.pips(tier), F.tech, 12, tier.color, { Position = UDim2.fromOffset(14, 32), Size = UDim2.fromOffset(120, 14), ZIndex = 13 })
+			label(b, tier.blurb, F.body, 12, C.muted, { Position = UDim2.fromOffset(14, 48), Size = UDim2.new(1, -28, 0, 16), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 13 })
+			local m = tier.mult
+			label(b, ("DMG %s  SPAWNS %s  SPEED %s  STAMINA %s  SUPPLIES %s"):format(pct(m.damage), pct(m.spawn), pct(m.speed), pct(m.staminaMax), pct(m.resources)),
+				F.tech, 10, C.dim, { Position = UDim2.fromOffset(14, 66), Size = UDim2.new(1, -28, 0, 12), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 13 })
+			local voters = label(b, "", F.tech, 10, C.muted, { Position = UDim2.fromOffset(14, 82), Size = UDim2.new(1, -28, 0, 12), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 13 })
+			local count = label(b, "0", F.title, 26, C.dim, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 4), Size = UDim2.fromOffset(60, 28), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
+			local status = label(b, "", F.techBold, 11, C.muted, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 32), Size = UDim2.fromOffset(150, 14), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
+			b.Activated:Connect(function()
+				if b.Active and player:GetAttribute("DifficultyVote") ~= tier.id then
+					send("difficulty", tier.id)
+				end
+			end)
+			cards[tier.id] = { b = b, stroke = stroke, stripe = stripe, count = count, status = status, voters = voters }
+		end
+		return function()
+			local locked = ReplicatedStorage:GetAttribute("DifficultyLocked") == true or allReady
+			local counts = parseVotes(ReplicatedStorage:GetAttribute("DifficultyVotes"))
+			local leading = locked and (ReplicatedStorage:GetAttribute("Difficulty") or ReplicatedStorage:GetAttribute("DifficultyLeading"))
+				or ReplicatedStorage:GetAttribute("DifficultyLeading") or DifficultyConfig.DEFAULT
+			local mine = player:GetAttribute("DifficultyVote")
+			local names, voted, total = {}, 0, 0
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p:GetAttribute("InStaging") then
+					total += 1
+					local v = p:GetAttribute("DifficultyVote")
+					if v and DifficultyConfig.byId[v] then
+						voted += 1
+						names[v] = names[v] or {}
+						table.insert(names[v], string.upper(p.DisplayName))
+					end
+				end
+			end
+			local lead = DifficultyConfig.get(leading) or DifficultyConfig.current()
+			head.Text = (locked and "LOCKED:  " or "LEADING:  ") .. lead.name
+			head.TextColor3 = locked and lead.color or C.text
+			sub.Text = locked and "THE DIFFICULTY IS SET FOR THIS RUN."
+				or ("%d / %d VOTED. MOST VOTES WINS; A TIE GOES TO THE EASIER ONE; NO VOTES = NORMAL. LOCKS WHEN THE HOLE OPENS."):format(voted, total)
+			for id, c in pairs(cards) do
+				local n = counts[id] or 0
+				c.count.Text = tostring(n)
+				c.count.TextColor3 = n > 0 and C.text or C.dim
+				c.voters.Text = names[id] and table.concat(names[id], ", ") or ""
+				local isMine, isLead = id == mine, id == leading
+				if locked then
+					c.status.Text = isLead and "■ LOCKED IN" or ""
+					c.status.TextColor3 = C.bloodBright
+					c.stroke.Color = isLead and C.bloodBright or C.charcoal
+				elseif isMine then
+					c.status.Text = isLead and "■ YOUR VOTE  -  LEADING" or "■ YOUR VOTE"
+					c.status.TextColor3 = C.bloodBright
+					c.stroke.Color = C.bloodBright
+				else
+					c.status.Text = isLead and (voted > 0 and "LEADING" or "DEFAULT") or "VOTE"
+					c.status.TextColor3 = isLead and C.text or C.muted
+					c.stroke.Color = isLead and C.blood or C.charcoal
+				end
+				c.b.Active = not locked
+				local dimmed = locked and not isLead
+				for _, d in ipairs(c.b:GetDescendants()) do
+					if d:IsA("TextLabel") and d ~= c.status then
+						d.TextTransparency = dimmed and 0.6 or 0
+					end
+				end
+				c.stripe.BackgroundTransparency = dimmed and 0.7 or 0
+			end
+		end
+	end
+
 	for i, tab in ipairs(TABS) do
 		local b = make("TextButton", {
 			Size = UDim2.fromOffset(120, 34),
@@ -901,6 +994,9 @@ local function run()
 		local total = ReplicatedStorage:GetAttribute("StagingTotal") or #list
 		local readyCount = ReplicatedStorage:GetAttribute("StagingReadyCount") or 0
 		local text = ("%d / %d READY"):format(readyCount, total)
+		local diff = DifficultyConfig.get(ReplicatedStorage:GetAttribute("DifficultyLocked") and ReplicatedStorage:GetAttribute("Difficulty")
+			or ReplicatedStorage:GetAttribute("DifficultyLeading")) or DifficultyConfig.current()
+		text ..= "   -   DIFFICULTY: " .. diff.name
 		local endsAt = ReplicatedStorage:GetAttribute("StagingEndsAt")
 		if typeof(endsAt) == "number" then
 			local left = math.max(0, math.floor(endsAt - serverNow()))

@@ -56,6 +56,10 @@ local Debris = game:GetService("Debris")
 
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local EntityIndex = require(ServerScriptService:WaitForChild("EntityIndex"))
+-- DIFFICULTY (ReplicatedStorage.DifficultyConfig): how soon it comes out and stalks again (spawn),
+-- its roam / search / chase / crawl speeds (speed), how far it sees and hears (detection) and a catch
+-- (damage). Being found in a hiding place still kills on every tier. Read each time, never stored.
+local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 
 --// CONFIG ------------------------------------------------------
 local SPAWN_DELAY = 14 -- seconds after the first player walks in before it comes out
@@ -652,10 +656,10 @@ local function canSee(plr)
 	local head = char:FindFirstChild("Head")
 	local to = hrp.Position - eye
 	local dist = to.Magnitude
-	if dist > VISION_RANGE then
+	if dist > Difficulty.range(VISION_RANGE) then
 		return false
 	end
-	if dist > CLOSE_SENSE then
+	if dist > Difficulty.range(CLOSE_SENSE) then
 		local fwd = flat(E.cf.LookVector)
 		if fwd.Magnitude > 0.01 and flat(to).Magnitude > 0.01 then
 			local ang = math.deg(math.acos(math.clamp(fwd.Unit:Dot(flat(to).Unit), -1, 1)))
@@ -712,7 +716,7 @@ local function hearSomething()
 		local char, hum, hrp = huntable(plr)
 		if char then
 			local v = flat(hrp.AssemblyLinearVelocity).Magnitude
-			if v > 22 and (hrp.Position - E.cf.Position).Magnitude < HEAR_RANGE and hum.FloorMaterial ~= Enum.Material.Air then
+			if v > 22 and (hrp.Position - E.cf.Position).Magnitude < Difficulty.range(HEAR_RANGE) and hum.FloorMaterial ~= Enum.Material.Air then
 				return hrp.Position
 			end
 		end
@@ -967,7 +971,7 @@ local function hit(plr)
 	if not (char and hum) then
 		return
 	end
-	local dmg = HIT_DAMAGE * (plr:GetAttribute("DamageTaken") or 1)
+	local dmg = Difficulty.damage(HIT_DAMAGE * (plr:GetAttribute("DamageTaken") or 1))
 	local lethal = hum.Health - dmg <= 0
 	if lethal then
 		char:SetAttribute("KilledBy", "Sakasama") -- (health 0 = downed: SpinetinglerRevive takes it from there)
@@ -1003,7 +1007,7 @@ local function think()
 
 	-- anything in sight while it isn't busy with someone: stalk or chase
 	if seen and E.state ~= "Chase" and E.state ~= "Stalk" and E.state ~= "Inspect" then
-		if seenDist > STALK_MIN_DISTANCE and t - (E.lastStalk or -999) > STALK_COOLDOWN and E.state ~= "Search" and rng:NextNumber() < STALK_CHANCE then
+		if seenDist > STALK_MIN_DISTANCE and t - (E.lastStalk or -999) > Difficulty.wait(STALK_COOLDOWN) and E.state ~= "Search" and rng:NextNumber() < STALK_CHANCE then
 			startStalk(seen, seenPos)
 		else
 			startChase(seen, seenPos)
@@ -1052,7 +1056,7 @@ local function think()
 			end
 			local n = randomNode(rng:NextNumber() < 0.65)
 			if n then
-				pathTo(n, ROAM_SPEED, function(ok)
+				pathTo(n, Difficulty.speed(ROAM_SPEED), function(ok)
 					-- a long way to go: now and then it goes up the first wall it passes and along the ceiling
 					E.wantCeiling = ok and E.surface == "Floor" and #E.path > 8 and rng:NextNumber() < CEILING_CHANCE
 				end)
@@ -1182,7 +1186,7 @@ local function think()
 		end
 		local crawling = E.surface == "Floor" and t < (E.crawlUntil or 0)
 		setAttr("Posture", crawling and 0 or 1)
-		local speed = crawling and CRAWL_SPEED or CHASE_SPEED
+		local speed = Difficulty.speed(crawling and CRAWL_SPEED or CHASE_SPEED)
 		if E.path then
 			E.speed = speed
 		end
@@ -1211,7 +1215,7 @@ local function think()
 						drop()
 					end
 				else
-					pathTo(E.searchAt, SEARCH_SPEED, function(ok)
+					pathTo(E.searchAt, Difficulty.speed(SEARCH_SPEED), function(ok)
 						if not ok then
 							E.searchStage = "look"
 							E.lookUntil = os.clock() + 1
@@ -1283,7 +1287,7 @@ local function think()
 				E.inspectEnd = t + LINGER_TIME
 			end
 		elseif not E.path and not E.pathing then
-			pathTo(peek, E.inspectBack == "Search" and SEARCH_SPEED or ROAM_SPEED, function(ok)
+			pathTo(peek, Difficulty.speed(E.inspectBack == "Search" and SEARCH_SPEED or ROAM_SPEED), function(ok)
 				if not ok then
 					startRoam()
 				end
@@ -1481,7 +1485,7 @@ task.spawn(function()
 				M.firstIn = os.clock()
 				dprint("someone walked in")
 			end
-			if not E and M.firstIn and anyone and os.clock() - M.firstIn > SPAWN_DELAY then
+			if not E and M.firstIn and anyone and os.clock() - M.firstIn > Difficulty.wait(SPAWN_DELAY) then
 				spawnCreature(hiddenNode(60))
 			end
 			if E then

@@ -60,6 +60,9 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local ClassService = require(ServerScriptService:WaitForChild("ClassService"))
 local AxeBlock = require(ServerScriptService:WaitForChild("AxeBlock"))
 local ModService = require(ServerScriptService:WaitForChild("ModService")) -- (modifications: Defensive Blocks, and it runs the abilities)
+-- DIFFICULTY (healing): a revive gives back REVIVE_HEALTH x the tier's healing (DifficultyConfig, capped).
+-- (Monster DAMAGE is scaled by each monster where it hits, not here, so it's applied exactly once.)
+local Difficulty = require(game:GetService("ReplicatedStorage"):WaitForChild("DifficultyConfig"))
 
 --// CONFIG ------------------------------------------------------
 local BLEED_OUT = 60 -- seconds you have, once down
@@ -199,7 +202,8 @@ local function revive(plr, reviver)
 	d.hum.WalkSpeed = d.walk
 	d.hum.JumpPower = d.jumpPower
 	d.hum.JumpHeight = d.jumpHeight
-	d.hum.Health = math.max(1, d.hum.MaxHealth * REVIVE_HEALTH)
+	local share = math.min(Difficulty.heal(REVIVE_HEALTH), math.max(REVIVE_HEALTH, Difficulty.MAX_REVIVE_HEALTH))
+	d.hum.Health = math.max(1, d.hum.MaxHealth * share)
 end
 
 local function goDown(plr, char, hum, hrp)

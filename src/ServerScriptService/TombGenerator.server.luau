@@ -39,6 +39,7 @@ local MansionBuilder = require(game:GetService("ServerScriptService"):WaitForChi
 local AxeConfig = require(ReplicatedStorage:WaitForChild("AxeConfig"))
 local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig")) -- (Improved Strike: faster swings)
 local ClassService = require(game:GetService("ServerScriptService"):WaitForChild("ClassService")) -- (the Carpenter chops harder)
+local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig")) -- (resources: how often stamina syringes turn up)
 
 if not RunService:IsServer() then
 	warn("[Tomb] This must be a normal Script in ServerScriptService, not a LocalScript (and not inside another script).")
@@ -4609,7 +4610,8 @@ local function generateNext()
 	}
 
 	-- Stamina syringes turn up at random (not inside the tight passages, the maze or the mansion)
-	if lastIndex > 1 and spec.kind ~= "passage" and not bigRoom and rng:NextNumber() < SYRINGE_CHANCE then
+	-- (x the difficulty's resources: DifficultyConfig.lootChance)
+	if lastIndex > 1 and spec.kind ~= "passage" and not bigRoom and rng:NextNumber() < Difficulty.lootChance(SYRINGE_CHANCE) then
 		spawnSyringe(rooms[lastIndex])
 	end
 end

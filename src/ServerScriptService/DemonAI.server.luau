@@ -34,6 +34,10 @@ local PathfindingService = game:GetService("PathfindingService")
 
 local DemonModel = require(ReplicatedStorage:WaitForChild("DemonModel"))
 local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
+-- DIFFICULTY (ReplicatedStorage.DifficultyConfig): its speeds (speed, never past a sprinting player),
+-- how far it sees / snaps / calms (detection) and how far it slinks off after a kill (spawn: fewer rooms
+-- on harder tiers). Still spawns once per cave stage; its kill still kills. Read each time, never stored.
+local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local KILL = DemonModel.KILL
 
 --// CONFIG ------------------------------------------------------
@@ -383,7 +387,7 @@ local function retreat()
 	local here = roomAt(D.cf.Position) or STAGE_FROM
 	-- five rooms back, but never into a room that has already been cleared away (TombGenerator
 	-- keeps five behind the rearmost player) or out of its stretch
-	local goalIdx = math.max(here - RETREAT_ROOMS, STAGE_FROM)
+	local goalIdx = math.max(here - Difficulty.rooms(RETREAT_ROOMS), STAGE_FROM)
 	while goalIdx < here and not room(goalIdx) do
 		goalIdx += 1
 	end
@@ -498,7 +502,7 @@ local function step(dt)
 			dprint("hunting again")
 			return
 		end
-		travel(goal, RETREAT_SPEED, false, dt)
+		travel(goal, Difficulty.speed(RETREAT_SPEED), false, dt)
 		return
 	end
 
@@ -517,13 +521,13 @@ local function step(dt)
 	local hrp = alive(target)
 	local feet = floorAt(hrp.Position, everyoneIgnore(D.model)) or hrp.Position - Vector3.new(0, 3, 0)
 	local dist = flat(hrp.Position - D.cf.Position).Magnitude
-	local sees = dist < DIRECT_RANGE and clearLine(D.cf.Position + Vector3.new(0, 4, 0), hrp.Position, D.model, target.Character)
+	local sees = dist < Difficulty.range(DIRECT_RANGE) and clearLine(D.cf.Position + Vector3.new(0, 4, 0), hrp.Position, D.model, target.Character)
 	if sees then
 		D.lastSeenTarget = now
 	end
 
 	if D.state == "Hunt" then
-		if sees and dist < ANGER_RANGE then
+		if sees and dist < Difficulty.range(ANGER_RANGE) then
 			-- it snaps
 			setState("Angered")
 			D.angeredAt = now
@@ -543,7 +547,7 @@ local function step(dt)
 			dprint("ANGERED at " .. target.Name)
 		end
 	elseif D.state == "Angered" then
-		if now - D.angeredAt > ANGER_MIN and (dist > CALM_RANGE or now - D.lastSeenTarget > CALM_AFTER) then
+		if now - D.angeredAt > ANGER_MIN and (dist > Difficulty.range(CALM_RANGE) or now - D.lastSeenTarget > CALM_AFTER) then
 			setState("Hunt")
 			D.growl:Stop()
 			D.breath:Play()
@@ -565,7 +569,7 @@ local function step(dt)
 		return
 	end
 	-- its own pace, but the further away you are the faster it comes, up to CATCHUP_SPEED
-	local speed = D.state == "Angered" and ANGER_SPEED or HUNT_SPEED
+	local speed = Difficulty.speed(D.state == "Angered" and ANGER_SPEED or HUNT_SPEED)
 	local far = math.clamp((dist - CATCHUP_FROM) / (CATCHUP_TO - CATCHUP_FROM), 0, 1)
 	speed += (math.max(speed, CATCHUP_SPEED) - speed) * far
 	travel(feet, speed, sees, dt, hrp.Position)

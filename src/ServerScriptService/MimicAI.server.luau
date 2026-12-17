@@ -47,6 +47,10 @@ local CollectionService = game:GetService("CollectionService")
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local MimicModel = require(ReplicatedStorage:WaitForChild("MimicModel"))
 local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
+-- DIFFICULTY (ReplicatedStorage.DifficultyConfig): how soon it turns up and throws (spawn; still one
+-- at a time and MAX_REVEALS per maze), how close sets it off (detection), its chase speeds (speed)
+-- and every limb that hits (damage). Read each time, never stored.
+local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 
 --// CONFIG ------------------------------------------------------
 -- appearing
@@ -688,7 +692,7 @@ local function hurt(plr, limb)
 	if not char or char:FindFirstChildOfClass("ForceField") then
 		return
 	end
-	local dmg = (DAMAGE[limb] or 20) * (plr:GetAttribute("DamageTaken") or 1) -- (perks lower it)
+	local dmg = Difficulty.damage((DAMAGE[limb] or 20) * (plr:GetAttribute("DamageTaken") or 1)) -- (perks lower it)
 	if h.Health - dmg <= 0 then
 		char:SetAttribute("KilledBy", "Mimic") -- (health 0 = downed: SpinetinglerRevive takes it from here)
 	end
@@ -828,7 +832,7 @@ local function chase(gen)
 	setAction("Chase")
 	hum.AutoRotate = true
 	local mv = newMover(12)
-	local nextThrow = os.clock() + RR(FIRST_THROW)
+	local nextThrow = os.clock() + Difficulty.wait(RR(FIRST_THROW))
 	while gen == generation do
 		local char, _, thrp = valid(target)
 		if not char then
@@ -841,7 +845,7 @@ local function chase(gen)
 		EntityIndex.near("Mimic", root.Position, mimic)
 		local have = MimicModel.limbSet(mimic:GetAttribute("Limbs"))
 		local legs = (have.LegL and 1 or 0) + (have.LegR and 1 or 0)
-		hum.WalkSpeed = (legs == 2 and CHASE_SPEED) or (legs == 1 and LIMP_SPEED) or CRAWL_SPEED
+		hum.WalkSpeed = Difficulty.speed((legs == 2 and CHASE_SPEED) or (legs == 1 and LIMP_SPEED) or CRAWL_SPEED)
 		hum.HipHeight = legs < 2 and MimicModel.CRAWL_HIP_HEIGHT or MimicModel.HIP_HEIGHT
 
 		local d = (thrp.Position - root.Position).Magnitude
@@ -854,7 +858,7 @@ local function chase(gen)
 			if gap.Magnitude > 0.5 then
 				root.CFrame = root.CFrame:Lerp(CFrame.lookAt(root.Position, root.Position + gap), 0.3)
 			end
-		elseif inSight and d < DIRECT_RANGE then
+		elseif inSight and d < Difficulty.range(DIRECT_RANGE) then
 			mv.wps = nil
 			hum:MoveTo(thrp.Position)
 		else
@@ -870,7 +874,7 @@ local function chase(gen)
 				if #remaining == 0 then
 					return stumble(gen)
 				end
-				nextThrow = os.clock() + RR(THROW_EVERY)
+				nextThrow = os.clock() + Difficulty.wait(RR(THROW_EVERY))
 			else
 				nextThrow = os.clock() + 1
 			end
@@ -1005,7 +1009,7 @@ task.spawn(function()
 		if room and #inMaze > 0 then
 			emptySince = nil
 			firstSeenAt[room] = firstSeenAt[room] or os.clock()
-			spawnAfter[room] = spawnAfter[room] or RR(SPAWN_DELAY)
+			spawnAfter[room] = spawnAfter[room] or Difficulty.wait(RR(SPAWN_DELAY))
 			if not mimic and (reveals[room] or 0) < MAX_REVEALS and os.clock() - firstSeenAt[room] >= spawnAfter[room] then
 				if not spawnMimic(room) then
 					spawnAfter[room] += 3 -- (no good spot or couldn't copy anyone: try again shortly)
@@ -1025,7 +1029,7 @@ task.spawn(function()
 				local char, _, hrp = valid(plr)
 				if char then
 					local d = (hrp.Position - root.Position).Magnitude
-					if d <= REVEAL_RANGE and (not best or d < bestD) and sees(char, hrp) then
+					if d <= Difficulty.range(REVEAL_RANGE) and (not best or d < bestD) and sees(char, hrp) then
 						best, bestD = plr, d
 					end
 				end

@@ -57,6 +57,7 @@ local PhysicsService = game:GetService("PhysicsService")
 
 local ParisStreetBuilder = require(ServerScriptService:WaitForChild("ParisStreetBuilder"))
 local StagingService = require(ServerScriptService:WaitForChild("StagingService"))
+local DifficultyService = require(ServerScriptService:WaitForChild("DifficultyService"))
 
 if not RunService:IsServer() then
 	warn("[Intro] This must be a normal Script in ServerScriptService, not a LocalScript.")
@@ -533,6 +534,8 @@ local function playIntro(list)
 	else
 		warn("[Intro] the staging area broke, going straight to the cutscene: " .. tostring(staged))
 	end
+	-- (the street locks the difficulty when the team is ready; this only matters if it broke first)
+	pcall(DifficultyService.lock)
 	-- (the players stand in a ring now: the invisible fence round the hole comes down)
 	pcall(scene.area.openForJump)
 

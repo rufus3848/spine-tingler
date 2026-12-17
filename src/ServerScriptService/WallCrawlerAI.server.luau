@@ -33,6 +33,10 @@ local CollectionService = game:GetService("CollectionService")
 
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
+-- DIFFICULTY (ReplicatedStorage.DifficultyConfig): the gaps between attacks and per player (spawn),
+-- how close it notices you (detection), how fast it moves through the walls (speed) and the grab
+-- (damage, still exactly once). Read each time, never stored.
+local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 
 --// CONFIG ------------------------------------------------------
 local DAMAGE = 45 -- health taken by one grab (exactly)
@@ -300,7 +304,7 @@ local function endAttack(target, now)
 	if rng:NextNumber() < SILENCE_CHANCE then
 		wait += R(SILENCE_TIME[1], SILENCE_TIME[2])
 	end
-	nextAttackAt = os.clock() + wait
+	nextAttackAt = os.clock() + Difficulty.wait(wait)
 	marker:SetAttribute("State", "Lurking")
 	busy = false
 end
@@ -389,12 +393,13 @@ local function runAttack(target, spot)
 		local vc, vhum, vhrp = validTarget(victim)
 		if vc then
 			marker:SetAttribute("State", "Grab")
-			-- exactly DAMAGE, once (a killing grab is marked first, so the death screen knows)
-			if vhum.Health - DAMAGE <= 0 then
+			-- exactly DAMAGE (x difficulty), once (a killing grab is marked first, so the death screen knows)
+			local dmg = Difficulty.damage(DAMAGE)
+			if vhum.Health - dmg <= 0 then
 				vc:SetAttribute("KilledBy", "WallCrawler")
 			end
-			vhum.Health = math.max(0, vhum.Health - DAMAGE)
-			dprint(("grabbed %s for %d"):format(victim.Name, DAMAGE))
+			vhum.Health = math.max(0, vhum.Health - dmg)
+			dprint(("grabbed %s for %d"):format(victim.Name, dmg))
 			event:FireAllClients({ kind = "Grab", id = id, userId = victim.UserId, hold = GRAB_HOLD })
 			EntityIndex.discover(victim, "WallCrawler") -- (the Entity Index: it caught you)
 			scareRemote:FireClient(victim, { id = id, pos = P, normal = N, hold = GRAB_HOLD, pull = PULL_TIME })
@@ -472,7 +477,7 @@ task.spawn(function()
 		else
 			if wasEmpty then
 				wasEmpty = false
-				nextAttackAt = math.max(nextAttackAt, now + FIRST_ATTACK_DELAY)
+				nextAttackAt = math.max(nextAttackAt, now + Difficulty.wait(FIRST_ATTACK_DELAY))
 				-- it starts somewhere in the walls a little way off
 				local first = inMaze[1].hrp.Position
 				lurk = first + Vector3.new(R(-1, 1), 0, R(-1, 1)).Unit * DETECT_DISTANCE * 0.8
@@ -487,7 +492,7 @@ task.spawn(function()
 			local fallback, fallbackDist = nil, math.huge
 			for _, e in ipairs(inMaze) do
 				local d = (flat(e.hrp.Position) - flat(lurk)).Magnitude
-				local ready = now - (lastAttacked[e.plr] or -math.huge) >= PLAYER_COOLDOWN
+				local ready = now - (lastAttacked[e.plr] or -math.huge) >= Difficulty.wait(PLAYER_COOLDOWN)
 				if ready and d < targetDist then
 					target, targetDist = e, d
 				end
@@ -500,7 +505,7 @@ task.spawn(function()
 			local follow = target or fallback
 			if follow and not busy then
 				local to = flat(follow.hrp.Position) - flat(lurk)
-				local step = math.min(to.Magnitude, LURK_SPEED * 0.2)
+				local step = math.min(to.Magnitude, Difficulty.speed(LURK_SPEED) * 0.2)
 				if to.Magnitude > 0.01 then
 					lurk += to.Unit * step
 				end
@@ -508,7 +513,7 @@ task.spawn(function()
 				marker:SetAttribute("Lurk", lurk)
 			end
 
-			if target and not busy and now >= nextAttackAt and targetDist <= DETECT_DISTANCE then
+			if target and not busy and now >= nextAttackAt and targetDist <= Difficulty.range(DETECT_DISTANCE) then
 				local spot = findSpot(target.plr, target.char, target.hum, target.hrp)
 				if spot then
 					busy = true

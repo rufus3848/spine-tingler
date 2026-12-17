@@ -115,6 +115,11 @@ local ClassConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("C
 --   Legs tier 1+   you may slide at all
 --   Legs tier 2+   the boost launches you (the server bumps the player's BoostAt)
 local ModificationConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("ModificationConfig"))
+-- Difficulty (ReplicatedStorage.DifficultyConfig, voted on the street): multiplies the maximum, the
+-- recovery, the drain and the slide cost AFTER the class and the chest (so it stacks with both), with
+-- floors (DifficultyConfig MIN_*) so a full bar always gets you somewhere. Worked out again from the
+-- base numbers every time, so it never stacks up on a respawn.
+local DifficultyConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("DifficultyConfig"))
 local function applyClassStamina()
 	local oldMax = MAX_STAMINA
 	local me = game:GetService("Players").LocalPlayer
@@ -122,13 +127,13 @@ local function applyClassStamina()
 	if ModificationConfig.equippedTier(me, "chest") >= 1 then
 		MAX_STAMINA += ModificationConfig.byId.chest.tiers[1].staminaBonus
 	end
+	MAX_STAMINA, REGEN, DRAIN, SLIDE_STAMINA = DifficultyConfig.stamina(MAX_STAMINA, REGEN, StaminaConfig.SPRINT_DRAIN, StaminaConfig.DASH_COST)
 	return oldMax
 end
 local function canSlide()
 	return ModificationConfig.equippedTier(game:GetService("Players").LocalPlayer, "legs") >= 1
 end
 applyClassStamina()
-SLIDE_STAMINA = StaminaConfig.DASH_COST
 
 -- Camera
 local BASE_FOV = 75
@@ -255,6 +260,7 @@ local function onStaminaChange()
 end
 game:GetService("Players").LocalPlayer:GetAttributeChangedSignal("Class"):Connect(onStaminaChange)
 game:GetService("Players").LocalPlayer:GetAttributeChangedSignal("Mod_chest"):Connect(onStaminaChange)
+game:GetService("ReplicatedStorage"):GetAttributeChangedSignal("Difficulty"):Connect(onStaminaChange)
 local exhausted = false
 local regenTimer = 0
 local breathPhase = 0

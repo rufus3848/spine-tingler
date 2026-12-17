@@ -31,6 +31,10 @@ local ServerStorage = game:GetService("ServerStorage")
 
 local CultistModel = require(ReplicatedStorage:WaitForChild("CultistModel"))
 local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
+-- DIFFICULTY (ReplicatedStorage.DifficultyConfig): its run speed (speed), the straight-at-you range
+-- (detection), how soon it hunts / comes back (spawn) and the health a scare takes (damage).
+-- Still one statue per stretch on every tier. Read each time, never stored.
+local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local S = CultistModel.SCARE
 
 --// CONFIG ------------------------------------------------------
@@ -314,14 +318,15 @@ local function scare(c, plr)
 		local _, hum = alive(plr)
 		if hum then
 			local half = hum.MaxHealth * HEALTH_LEFT
-			hum.Health = math.max(1, hum.Health > half and half or hum.Health * HEALTH_LEFT)
+			local after = hum.Health > half and half or hum.Health * HEALTH_LEFT
+			hum.Health = math.max(1, hum.Health - Difficulty.damage(hum.Health - after)) -- (never downs you)
 		end
 	end)
 	task.delay(S.vanish, function()
 		if c.model then
 			c.model.Parent = nil -- (gone)
 		end
-		task.delay(RETURN_AFTER, function()
+		task.delay(Difficulty.wait(RETURN_AFTER), function()
 			if cultists[c.stretch] ~= c then
 				return
 			end
@@ -381,7 +386,7 @@ local function step(c, dt)
 		end
 	elseif c.state == "Waking" then
 		-- the grace: still stone; then, the first moment nobody is looking, it's alive
-		if os.clock() - c.woke >= GRACE and not seenAt(c.cf, model) then
+		if os.clock() - c.woke >= Difficulty.wait(GRACE) and not seenAt(c.cf, model) then
 			CultistModel.setStone(model, false)
 			model:SetAttribute("Pose", CultistModel.HUNT_POSES[rng:NextInteger(1, #CultistModel.HUNT_POSES)])
 			c.state = "Hunt"
@@ -413,7 +418,7 @@ local function step(c, dt)
 		local targetIdx = target:GetAttribute("TombRoom")
 		local feet = hrp.Position - Vector3.new(0, hrp.Size.Y / 2 + 2, 0)
 		local dist = flat(feet - at).Magnitude
-		local direct = dist < DIRECT_RANGE and clearLine(at + Vector3.new(0, 3, 0), hrp.Position, model, target.Character)
+		local direct = dist < Difficulty.range(DIRECT_RANGE) and clearLine(at + Vector3.new(0, 3, 0), hrp.Position, model, target.Character)
 
 		-- stuck checking: free to move, but not getting any closer
 		if now - c.lastCheck >= STUCK_CHECK then
@@ -461,7 +466,7 @@ local function step(c, dt)
 			return -- (still working out the first route)
 		end
 		local to = goal - at
-		local move = math.min(to.Magnitude, SPEED * dt)
+		local move = math.min(to.Magnitude, Difficulty.speed(SPEED) * dt)
 		local nextPos = to.Magnitude > 0.01 and at + to.Unit * move or at
 		local face = flat(hrp.Position - nextPos)
 		local nextCF = CFrame.lookAt(nextPos, nextPos + (face.Magnitude > 0.1 and face or flat(c.cf.LookVector)))

@@ -46,6 +46,10 @@ local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local EntityIndex = require(game:GetService("ServerScriptService"):WaitForChild("EntityIndex"))
+-- DIFFICULTY (ReplicatedStorage.DifficultyConfig, the tier voted on the street): read each time it's
+-- used, never stored. Chase speed (speed), the reappear chance and rooms underground / chasing (spawn),
+-- hearing and the straight-at-you range (detection), its blows (damage).
+local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local RunService = game:GetService("RunService")
 local Debris = game:GetService("Debris")
 local PhysicsService = game:GetService("PhysicsService")
@@ -230,7 +234,7 @@ local function cultistActive()
 	return game:GetService("ServerStorage"):GetAttribute("CultistActive") == true
 end
 local function chaseSpeed()
-	return cultistActive() and CULTIST_CHASE_SPEED or CHASE_SPEED
+	return Difficulty.speed(cultistActive() and CULTIST_CHASE_SPEED or CHASE_SPEED)
 end
 
 local function dprint(...)
@@ -1466,7 +1470,7 @@ task.spawn(function()
 		if not m or cycle ~= "Chasing" or typeof(pos) ~= "Vector3" or typeof(radius) ~= "number" then
 			return
 		end
-		if (pos - m.root.Position).Magnitude <= radius and activeCharacter(plr) then
+		if (pos - m.root.Position).Magnitude <= Difficulty.range(radius) and activeCharacter(plr) then
 			m.noiseTarget, m.noiseUntil = plr, os.clock() + NOISE_FOCUS
 			m.waypoints, m.lastPath = nil, 0 -- (re-plan towards them right away)
 			dprint("heard", plr.Name, "- going after them")
@@ -1707,7 +1711,7 @@ local function chaseStep(m, now)
 
 	-- Close with a clear view: run straight at them. Otherwise follow a path
 	-- (far away it re-plans a little less often, which keeps long chases cheap).
-	if not rerouting and dist < DIRECT_CHASE_RANGE and hasLineOfSight(m, target.Character, targetPos) then
+	if not rerouting and dist < Difficulty.range(DIRECT_CHASE_RANGE) and hasLineOfSight(m, target.Character, targetPos) then
 		m.waypoints = nil
 	else
 		local refresh = dist > 120 and PATH_REFRESH * 2 or PATH_REFRESH
@@ -1808,7 +1812,7 @@ local function startAttack(m, target, now)
 				return -- got round behind it
 			end
 			-- ("DamageTaken" is lowered by perks such as Iron Will)
-			hum:TakeDamage(ATTACK_DAMAGE * (kind == 3 and 1.15 or 1) * (target:GetAttribute("DamageTaken") or 1))
+			hum:TakeDamage(Difficulty.damage(ATTACK_DAMAGE * (kind == 3 and 1.15 or 1) * (target:GetAttribute("DamageTaken") or 1)))
 			local dir = Vector3.new(off.X, 0, off.Z)
 			dir = dir.Magnitude > 0.1 and dir.Unit or root.CFrame.LookVector
 			-- sideways for the backhand, straight back for the others
@@ -1998,7 +2002,7 @@ end
 local function rollChaseRooms()
 	local lo = math.max(1, math.floor(CHASE_ROOMS_MIN))
 	local hi = math.max(lo, math.floor(CHASE_ROOMS_MAX))
-	return rng:NextInteger(lo, hi)
+	return Difficulty.stay(rng:NextInteger(lo, hi)) -- (longer chases on harder difficulties)
 end
 
 -- The round is over once everyone in it is really dead (SpinetinglerSession's countdown back to
@@ -2026,7 +2030,7 @@ local lastWaitMessage = 0
 local function goUnderground(rooms)
 	catchUp = false
 	emergePending = false
-	setCycle("Underground", progress + rooms)
+	setCycle("Underground", progress + Difficulty.rooms(rooms)) -- (fewer rooms down on harder difficulties)
 end
 
 local function tryEmerge(rooms, now)
@@ -2107,7 +2111,7 @@ task.spawn(function()
 					tryEmerge(rooms, now)
 				else
 					setCycle("ReappearanceCheck")
-					if rng:NextNumber() < REAPPEAR_CHANCE then
+					if rng:NextNumber() < Difficulty.chance(REAPPEAR_CHANCE) then
 						dprint("reappearance roll: it comes back")
 						emergePending = true
 					else
