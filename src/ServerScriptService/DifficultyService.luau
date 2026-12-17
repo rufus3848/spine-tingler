@@ -1,113 +1,175 @@
 --[[
 	SPINETINGLER - Difficulty (server)
 	------------------------------------------------------------
-	ModuleScript in ServerScriptService (the game). Holds the street vote and the locked difficulty.
-	The numbers are in ReplicatedStorage.DifficultyConfig; this only decides WHICH tier.
+	ModuleScript in ServerScriptService (the game). Decides WHO picks the difficulty (the host), holds
+	their pick and locks it. The numbers are in ReplicatedStorage.DifficultyConfig.
 
-	THE VOTE (StagingService calls these; the client never decides anything):
-	  DifficultyService.vote(player, tierId)   one vote each, changed freely until the lock
-	  DifficultyService.drop(player)           a player who left: their vote no longer counts
-	  DifficultyService.lock()                 counts the votes and locks the result (once, for good):
-	                                           most votes wins, a tie goes to the EASIER tier, no votes = Normal
+	THE HOST: whoever started the lobby. The lobby's LobbyServer writes it, before the teleport, into the
+	MemoryStore hash map "SpinetinglerHosts_v1": key = each member's UserId, value { host = UserId, at }
+	(15 min). Here every player's entry is read when they join; the host is the player those entries
+	name (most entries; teleport data could be faked, the MemoryStore can't). If the host isn't here
+	(left, Studio, joined on their own) the host is whoever has been in this server longest, so there's
+	always one; when the host leaves it passes on the same way.
+
+	THE PICK (StagingService calls these; the client never decides anything):
+	  DifficultyService.pick(player, tierId)   only the host; changed freely until the lock
+	  DifficultyService.lock()                 locks the pick for good (nobody picked = Normal)
 	StagingService locks it the moment the team is ready (the hole opens); IntroCutscene locks it again
 	(a no-op) in case the street broke, so a run always has a locked tier.
 
 	WHAT EVERYONE READS (published, so the clients see it too):
-	  ReplicatedStorage "Difficulty"        the locked tier's id (not set = Normal; DifficultyConfig.current())
-	  ReplicatedStorage "DifficultyLocked"  true once locked
-	  ReplicatedStorage "DifficultyVotes"   "Story=0,Normal=2,Hard=1,..." while the vote is open
-	  ReplicatedStorage "DifficultyLeading" the tier that would win if it locked now
-	  Player "DifficultyVote"               that player's vote (the DIFFICULTY tab lists the names)
+	  ReplicatedStorage "Difficulty"          the locked tier's id (not set = Normal; DifficultyConfig.current())
+	  ReplicatedStorage "DifficultyLocked"    true once locked
+	  ReplicatedStorage "DifficultyPick"      the host's pick so far (Normal until they pick)
+	  ReplicatedStorage "DifficultyHost"      the host's UserId; "DifficultyHostName" their display name
 
-	For other scripts: DifficultyService.get() (the tier table), .id(), .isLocked().
+	For other scripts: DifficultyService.get() (the tier table), .id(), .isLocked(), .host().
 	Most scripts just use the DifficultyConfig helpers, which read the published attribute.
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MemoryStoreService = game:GetService("MemoryStoreService")
 
 local DifficultyConfig = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 
+--// CONFIG ------------------------------------------------------
+local HOST_MAP = "SpinetinglerHosts_v1" -- (the lobby's LobbyServer writes the same map)
+local READ_TIMEOUT = 4 -- seconds to wait for the MemoryStore before giving up on a player's entry
+--// END CONFIG --------------------------------------------------
+
 local DifficultyService = {}
 
-local votes = {} -- [player] = tierId
-local locked = ReplicatedStorage:GetAttribute("DifficultyLocked") == true
+local map
+pcall(function()
+	map = MemoryStoreService:GetHashMap(HOST_MAP)
+end)
 
-local function tally()
-	local counts = {}
-	for _, id in ipairs(DifficultyConfig.ORDER) do
-		counts[id] = 0
-	end
-	for plr, id in pairs(votes) do
-		if plr.Parent == Players and counts[id] then
-			counts[id] += 1
-		end
-	end
-	-- most votes; a tie goes to the easier tier (ORDER is easiest first, so only a strictly bigger count wins)
-	local best, bestN = nil, 0
-	for _, id in ipairs(DifficultyConfig.ORDER) do
-		if counts[id] > bestN then
-			best, bestN = id, counts[id]
-		end
-	end
-	return counts, best or DifficultyConfig.DEFAULT
-end
+local picked = DifficultyConfig.DEFAULT
+local locked = ReplicatedStorage:GetAttribute("DifficultyLocked") == true
+local claims = {} -- [player] = the host UserId their lobby entry names
+local joinedAt = {} -- [player] = order they joined in
+local joinCount = 0
+local hostPlayer = nil
 
 local function publish()
-	if locked then
-		return
+	ReplicatedStorage:SetAttribute("DifficultyHost", hostPlayer and hostPlayer.UserId or nil)
+	ReplicatedStorage:SetAttribute("DifficultyHostName", hostPlayer and hostPlayer.DisplayName or nil)
+	if not locked then
+		ReplicatedStorage:SetAttribute("DifficultyPick", picked)
 	end
-	local counts, leading = tally()
-	local parts = {}
-	for _, id in ipairs(DifficultyConfig.ORDER) do
-		table.insert(parts, id .. "=" .. counts[id])
-	end
-	ReplicatedStorage:SetAttribute("DifficultyVotes", table.concat(parts, ","))
-	ReplicatedStorage:SetAttribute("DifficultyLeading", leading)
 end
 
--- a vote (false + why if refused)
-function DifficultyService.vote(plr, id)
+-- works out the host from who's here now
+local function decideHost()
+	local here = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if joinedAt[p] then
+			here[p.UserId] = p
+		end
+	end
+	-- the player named by the most lobby entries (ties: the one here longest)
+	local votesFor = {}
+	for p, hostId in pairs(claims) do
+		if p.Parent == Players and here[hostId] then
+			votesFor[hostId] = (votesFor[hostId] or 0) + 1
+		end
+	end
+	local best, bestN = nil, 0
+	for hostId, n in pairs(votesFor) do
+		local p = here[hostId]
+		if n > bestN or (n == bestN and best and joinedAt[p] < joinedAt[best]) then
+			best, bestN = p, n
+		end
+	end
+	-- nobody's lobby host is here: whoever has been here longest
+	if not best then
+		for _, p in pairs(here) do
+			if not best or joinedAt[p] < joinedAt[best] then
+				best = p
+			end
+		end
+	end
+	if best ~= hostPlayer then
+		hostPlayer = best
+		print("[Difficulty] host: " .. (best and best.Name or "nobody"))
+	end
+	publish()
+end
+
+-- this player's lobby entry (nil if none, or the MemoryStore can't be reached)
+local function readClaim(plr)
+	if not map then
+		return nil
+	end
+	local result, done = nil, false
+	task.spawn(function()
+		local ok, v = pcall(function()
+			return map:GetAsync(tostring(plr.UserId))
+		end)
+		if ok and type(v) == "table" and type(v.host) == "number" then
+			result = v.host
+		elseif not ok then
+			warn("[Difficulty] MemoryStore read failed: " .. tostring(v))
+		end
+		done = true
+	end)
+	local t0 = os.clock()
+	while not done and os.clock() - t0 < READ_TIMEOUT do
+		task.wait(0.05)
+	end
+	return result
+end
+
+local function onPlayer(plr)
+	joinCount += 1
+	joinedAt[plr] = joinCount
+	decideHost()
+	task.spawn(function()
+		local hostId = readClaim(plr)
+		if hostId and plr.Parent == Players then
+			claims[plr] = hostId
+			decideHost()
+		end
+	end)
+end
+
+-- true if this player picks the difficulty
+function DifficultyService.isHost(plr)
+	return plr ~= nil and plr == hostPlayer
+end
+
+function DifficultyService.host()
+	return hostPlayer
+end
+
+-- the host's pick (false + why if refused: "locked", "bad", "host")
+function DifficultyService.pick(plr, id)
 	if locked then
 		return false, "locked"
 	end
 	if type(id) ~= "string" or not DifficultyConfig.byId[id] then
 		return false, "bad"
 	end
-	votes[plr] = id
-	plr:SetAttribute("DifficultyVote", id)
+	if plr ~= hostPlayer then
+		return false, "host"
+	end
+	picked = id
 	publish()
 	return true
 end
 
-function DifficultyService.drop(plr)
-	if votes[plr] == nil then
-		return
-	end
-	votes[plr] = nil
-	if plr.Parent then
-		plr:SetAttribute("DifficultyVote", nil)
-	end
-	publish()
-end
-
--- counts the votes and locks the result for the rest of the run (only the first call does anything)
+-- locks the pick for the rest of the run (only the first call does anything)
 function DifficultyService.lock()
 	if locked then
 		return DifficultyService.id()
 	end
-	local counts, winner = tally()
 	locked = true
-	ReplicatedStorage:SetAttribute("Difficulty", winner)
+	ReplicatedStorage:SetAttribute("Difficulty", picked)
+	ReplicatedStorage:SetAttribute("DifficultyPick", picked)
 	ReplicatedStorage:SetAttribute("DifficultyLocked", true)
-	local parts = {}
-	for _, id in ipairs(DifficultyConfig.ORDER) do
-		table.insert(parts, id .. "=" .. counts[id])
-	end
-	ReplicatedStorage:SetAttribute("DifficultyVotes", table.concat(parts, ","))
-	ReplicatedStorage:SetAttribute("DifficultyLeading", winner)
-	print(("[Difficulty] locked: %s (votes %s)"):format(winner, table.concat(parts, ", ")))
-	return winner
+	print(("[Difficulty] locked: %s (picked by %s)"):format(picked, hostPlayer and hostPlayer.Name or "nobody"))
+	return picked
 end
 
 function DifficultyService.isLocked()
@@ -122,9 +184,19 @@ function DifficultyService.id()
 	return DifficultyConfig.current().id
 end
 
-Players.PlayerRemoving:Connect(DifficultyService.drop)
+Players.PlayerAdded:Connect(onPlayer)
+for _, plr in ipairs(Players:GetPlayers()) do
+	onPlayer(plr)
+end
+Players.PlayerRemoving:Connect(function(plr)
+	claims[plr] = nil
+	joinedAt[plr] = nil
+	if plr == hostPlayer then
+		hostPlayer = nil
+	end
+	decideHost()
+end)
 
--- (published from the start, so the tab shows the tally before anyone votes)
 publish()
 
 return DifficultyService

@@ -848,9 +848,12 @@ function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
 	local board = part(radio, "Board", Vector3.new(3.2, 3.8, 0.15), boardCF * CFrame.new(0, 2.7, 0) * CFrame.Angles(math.rad(-10), 0, 0), Color3.fromRGB(26, 30, 28), Enum.Material.Slate)
 	part(radio, "BoardLeg", Vector3.new(0.15, 4.4, 0.15), boardCF * CFrame.new(0, 2.1, 0.8) * CFrame.Angles(math.rad(18), 0, 0), Color3.fromRGB(60, 46, 32), Enum.Material.Wood, deco())
 	local lines = { { name = "Title", text = "DESCENT TEAM", y = 0.03, h = 0.13, font = Enum.Font.SpecialElite, color = Color3.fromRGB(220, 216, 204) } }
-	for k = 1, 8 do
-		table.insert(lines, { name = "Row" .. k, text = "", y = 0.18 + (k - 1) * 0.1, h = 0.085, font = Enum.Font.SpecialElite, align = Enum.TextXAlignment.Left, color = Color3.fromRGB(200, 198, 190) })
+	for k = 1, 6 do -- (lobbies hold 4; StagingClient fills these in per player)
+		table.insert(lines, { name = "Row" .. k, text = "", y = 0.17 + (k - 1) * 0.085, h = 0.075, font = Enum.Font.SpecialElite, align = Enum.TextXAlignment.Left, color = Color3.fromRGB(200, 198, 190) })
 	end
+	-- the host's difficulty pick, chalked under the team (StagingClient writes and colours it)
+	table.insert(lines, { name = "Difficulty", text = "", y = 0.71, h = 0.12, font = Enum.Font.SpecialElite, color = Color3.fromRGB(220, 216, 204) })
+	table.insert(lines, { name = "Host", text = "", y = 0.85, h = 0.07, font = Enum.Font.SpecialElite, color = Color3.fromRGB(160, 158, 150) })
 	sign(board, Enum.NormalId.Front, lines)
 	radio.Parent = stations
 

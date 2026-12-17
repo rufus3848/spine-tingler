@@ -5,6 +5,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
 local ServerStorage = game:GetService("ServerStorage")
+local MemoryStoreService = game:GetService("MemoryStoreService")
 
 -- Place ID of "The watched": https://www.roblox.com/games/133133689833350/The-watched
 local TARGET_PLACE_ID = 117985618608273
@@ -21,6 +22,40 @@ local lobbyStatusRemote = remotes:WaitForChild("LobbyStatus")
 local startGameRemote = remotes:WaitForChild("StartGame")
 
 local MAX_PLAYERS_PER_LOBBY = 4
+
+-- The game needs to know who the host is (the host picks the difficulty on the Paris street).
+-- Before the teleport every member's UserId is written here with the host's UserId; the game's
+-- DifficultyService reads the same map. (Teleport data could be faked by a client; this can't.)
+local HOST_MAP = "SpinetinglerHosts_v1"
+local HOST_TTL = 15 * 60 -- seconds the entry lasts
+local hostMap
+pcall(function()
+	hostMap = MemoryStoreService:GetHashMap(HOST_MAP)
+end)
+
+-- writes { host, at } for every member (all at once, waits at most ~3 s; a failed write only means
+-- the game falls back to whoever joins first)
+local function writeHost(members, hostUserId)
+	if not hostMap then
+		return
+	end
+	local pending = #members
+	for _, p in ipairs(members) do
+		task.spawn(function()
+			local ok, err = pcall(function()
+				hostMap:SetAsync(tostring(p.UserId), { host = hostUserId, at = os.time() }, HOST_TTL)
+			end)
+			if not ok then
+				warn("LobbyServer: host write failed: " .. tostring(err))
+			end
+			pending -= 1
+		end)
+	end
+	local t0 = os.clock()
+	while pending > 0 and os.clock() - t0 < 3 do
+		task.wait(0.05)
+	end
+end
 
 -- lobbyId -> { id: number, name: string, hostUserId: number, players: {userId} }
 local lobbies = {}
@@ -262,6 +297,9 @@ startGameRemote.OnServerEvent:Connect(function(player)
 	-- (16 Dec 2026: classes are no longer picked here. Everyone picks one on the Paris street in the
 	-- game, before the descent, so the lobby goes as soon as the host presses START.)
 	local cl = nil
+
+	-- the game reads who the host is from this (DifficultyService)
+	writeHost(members, lobby.hostUserId)
 
 	local ok, err = pcall(function()
 		TeleportService:TeleportAsync(TARGET_PLACE_ID, members)

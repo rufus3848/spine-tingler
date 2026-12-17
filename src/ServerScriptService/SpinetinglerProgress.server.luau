@@ -7,7 +7,8 @@
 	Remembers the deepest room each player reaches. When they die, they are paid
 	XP for it (deeper = more), they may level up, the profile is saved, and their
 	screen is sent the results (RunResults remote, shown by SpinetinglerRunResults).
-	XP is only ever paid on death.
+	XP is only ever paid on death, x the run's difficulty rewards (DifficultyConfig.xp:
+	Story x0.75 ... Hell x2.2).
 ]]
 
 local Players = game:GetService("Players")
@@ -16,6 +17,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 
 local Progression = require(ReplicatedStorage:WaitForChild("Progression"))
 local Profile = require(ServerScriptService:WaitForChild("PlayerProfile"))
+local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 
 local resultsRemote = ReplicatedStorage:FindFirstChild("RunResults") or Instance.new("RemoteEvent")
 resultsRemote.Name = "RunResults"
@@ -51,7 +53,7 @@ local function onCharacter(plr, char)
 		end
 		data.best = math.max(data.best, best)
 		-- only the rooms not already paid for on an earlier death this run
-		local xp = Progression.xpForRun(best) - Progression.xpForRun(paidTo[plr] or 0)
+		local xp = Difficulty.xp(Progression.xpForRun(best) - Progression.xpForRun(paidTo[plr] or 0))
 		paidTo[plr] = math.max(paidTo[plr] or 0, best)
 		local result = Profile.addXP(plr, xp)
 		task.spawn(Profile.save, plr)
@@ -60,6 +62,9 @@ local function onCharacter(plr, char)
 			result.xpNext = Progression.xpToNext(result.level)
 			result.fromXPNext = Progression.xpToNext(result.fromLevel)
 			result.saved = Profile.canSave(plr)
+			local tier = Difficulty.current()
+			result.difficulty = tier.name
+			result.rewards = tier.mult.rewards or 1
 			resultsRemote:FireClient(plr, result)
 		end
 		print(("[Progress] %s died in room %d: +%d XP, now level %d"):format(plr.Name, best, xp, result and result.level or 0))

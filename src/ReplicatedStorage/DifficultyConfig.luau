@@ -5,10 +5,10 @@
 	and by the clients (stamina, the staging street's DIFFICULTY tab). Change the numbers here,
 	nothing else needs touching.
 
-	HOW IT'S PICKED: the players vote on the Paris street (StagingService, the DIFFICULTY tab in
-	StagingClient). When the team is ready and the hole opens, ServerScriptService.DifficultyService
-	locks the result: most votes wins, a tie goes to the EASIER tier, no votes = Normal. From then on
-	it can't change for the rest of the run.
+	HOW IT'S PICKED: the HOST (whoever started the lobby) picks it on the Paris street (the DIFFICULTY
+	tab in StagingClient, through StagingService); everyone else sees the pick there and on the chalk
+	board. Nobody picks = Normal. When the team is ready and the hole opens,
+	ServerScriptService.DifficultyService locks it, and it can't change for the rest of the run.
 
 	WHAT EVERY SCRIPT READS: ReplicatedStorage attribute "Difficulty" (the tier's id; not set = Normal).
 	Use the helpers below (DifficultyConfig.mult("damage"), .chance(0.3), .speed(24) ...) rather than
@@ -25,6 +25,8 @@
 	  healing       health a revive gives back, and natural regeneration
 	  resources     loot: stamina syringes, ore pieces (never below one: see below)
 	  detection     how far monsters notice / see / sense you
+	  rewards       what the run pays: XP on death, and the money the ore you deposit sells for (each
+	                piece is worth more, making up for the fewer pieces: a run's ore money is x this overall)
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -32,7 +34,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local DifficultyConfig = {}
 
 --// CONFIG ------------------------------------------------------
-DifficultyConfig.DEFAULT = "Normal" -- the tier when nobody votes (and until the vote locks)
+DifficultyConfig.DEFAULT = "Normal" -- the tier until the host picks one (and until it locks)
 
 -- the tiers, easiest first. pips = the challenge indicator (out of 5).
 DifficultyConfig.TIERS = {
@@ -40,31 +42,31 @@ DifficultyConfig.TIERS = {
 		id = "Story", name = "STORY", pips = 1,
 		color = Color3.fromRGB(120, 138, 132), -- a cold grey-green
 		blurb = "For the story. Slower, weaker monsters, more supplies, more stamina.",
-		mult = { spawn = 0.65, damage = 0.65, staminaMax = 1.4, staminaRegen = 1.4, staminaDrain = 0.8, speed = 0.85, healing = 1.25, resources = 1.4, detection = 0.8 },
+		mult = { spawn = 0.65, damage = 0.65, staminaMax = 1.4, staminaRegen = 1.4, staminaDrain = 0.8, speed = 0.85, healing = 1.25, resources = 1.4, detection = 0.8, rewards = 0.75 },
 	},
 	{
 		id = "Normal", name = "NORMAL", pips = 2,
 		color = Color3.fromRGB(214, 206, 192), -- the UI's off-white
 		blurb = "The catacombs as they were meant to be.",
-		mult = { spawn = 1, damage = 1, staminaMax = 1, staminaRegen = 1, staminaDrain = 1, speed = 1, healing = 1, resources = 1, detection = 1 },
+		mult = { spawn = 1, damage = 1, staminaMax = 1, staminaRegen = 1, staminaDrain = 1, speed = 1, healing = 1, resources = 1, detection = 1, rewards = 1 },
 	},
 	{
 		id = "Hard", name = "HARD", pips = 3,
 		color = Color3.fromRGB(176, 112, 58), -- rust
 		blurb = "They come more often, hit harder and hear you sooner.",
-		mult = { spawn = 1.25, damage = 1.25, staminaMax = 0.9, staminaRegen = 0.9, staminaDrain = 1.08, speed = 1.08, healing = 0.9, resources = 0.85, detection = 1.15 },
+		mult = { spawn = 1.25, damage = 1.25, staminaMax = 0.9, staminaRegen = 0.9, staminaDrain = 1.08, speed = 1.08, healing = 0.9, resources = 0.85, detection = 1.15, rewards = 1.3 },
 	},
 	{
 		id = "Nightmare", name = "NIGHTMARE", pips = 4,
 		color = Color3.fromRGB(176, 28, 24), -- blood
 		blurb = "Few supplies, short breath, and everything down here is faster than it should be.",
-		mult = { spawn = 1.55, damage = 1.6, staminaMax = 0.8, staminaRegen = 0.75, staminaDrain = 1.16, speed = 1.17, healing = 0.75, resources = 0.7, detection = 1.3 },
+		mult = { spawn = 1.55, damage = 1.6, staminaMax = 0.8, staminaRegen = 0.75, staminaDrain = 1.16, speed = 1.17, healing = 0.75, resources = 0.7, detection = 1.3, rewards = 1.7 },
 	},
 	{
 		id = "Hell", name = "HELL", pips = 5,
 		color = Color3.fromRGB(236, 40, 30), -- bright crimson
 		blurb = "Twice the damage. Almost nothing to find. Don't stop running.",
-		mult = { spawn = 1.9, damage = 2.0, staminaMax = 0.7, staminaRegen = 0.6, staminaDrain = 1.25, speed = 1.3, healing = 0.6, resources = 0.55, detection = 1.5 },
+		mult = { spawn = 1.9, damage = 2.0, staminaMax = 0.7, staminaRegen = 0.6, staminaDrain = 1.25, speed = 1.3, healing = 0.6, resources = 0.55, detection = 1.5, rewards = 2.2 },
 	},
 }
 
@@ -167,6 +169,20 @@ function DifficultyConfig.count(n)
 		return 0
 	end
 	return math.max(1, math.floor(n * DifficultyConfig.mult("resources") + 0.5))
+end
+
+--// REWARDS ----------------------------------------------------
+-- XP for a run (SpinetinglerProgress): whole XP, x rewards
+function DifficultyConfig.xp(amount)
+	return math.max(0, math.floor(amount * DifficultyConfig.mult("rewards") + 0.5))
+end
+
+-- what each deposited ore piece sells for, as a share of its normal price (OreSystem -> Economy).
+-- Harder tiers give fewer pieces (resources), so each is worth rewards / resources: the run's ore
+-- money comes out at x rewards overall.
+function DifficultyConfig.oreValue()
+	local m = DifficultyConfig.current().mult
+	return (m.rewards or 1) / math.max(0.05, m.resources or 1)
 end
 
 -- the stamina numbers for this tier, from the class / modification ones (SpinetinglerSprint)

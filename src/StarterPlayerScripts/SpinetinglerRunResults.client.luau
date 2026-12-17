@@ -63,6 +63,13 @@ local xpLabel = HorrorUI.label(panel, "+0 XP", F.heading, 26, XP_COLOR, {
 	Size = UDim2.fromOffset(160, 32),
 	TextXAlignment = Enum.TextXAlignment.Right,
 })
+-- the difficulty and what it multiplied the XP by
+local diffLabel = HorrorUI.label(panel, "", F.tech, 10, C.muted, {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -22, 0, 86),
+	Size = UDim2.fromOffset(240, 12),
+	TextXAlignment = Enum.TextXAlignment.Right,
+})
 HorrorUI.rule(panel, { Position = UDim2.fromOffset(22, 102), Size = UDim2.new(1, -44, 0, 1) })
 
 -- level: a square badge and a segmented bar
@@ -97,6 +104,9 @@ resultsRemote.OnClientEvent:Connect(function(r)
 	task.wait(SHOW_AFTER)
 	roomLabel.Text = "ROOM " .. tostring(r.room or 0)
 	xpLabel.Text = "+0 XP"
+	local rw = tonumber(r.rewards) or 1
+	diffLabel.Text = type(r.difficulty) == "string" and ("%s  -  XP x%g"):format(r.difficulty, rw) or ""
+	diffLabel.TextColor3 = rw > 1 and C.bloodBright or C.muted
 	levelLabel.Text = tostring(r.fromLevel)
 	barFill.Size = UDim2.fromScale(math.clamp(r.fromXP / r.fromXPNext, 0, 1), 1)
 	barText.Text = ("%d / %d XP"):format(r.fromXP, r.fromXPNext)

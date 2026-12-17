@@ -226,9 +226,11 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Attributes: player `InStaging`, `StagingReady`, `StagingPicked` (and `InIntro` the whole time, so the tomb/monsters ignore them);
   ReplicatedStorage `StagingState` ("Open"/"AllReady"), `StagingEndsAt`, `StagingTotal`, `StagingReadyCount`;
   Lighting `StagingAir` (client, while the night air is up).
-- Difficulty vote: HANDLERS.difficulty -> `DifficultyService.vote` (allowed while you're READY, until AllReady);
-  `DifficultyService.lock()` runs on AllReady next to `ClassService.lock()` (IntroCutscene calls it again, a no-op, in
-  case the street broke); leavers' votes are dropped in `remove`. See "Difficulty" below.
+- Difficulty (no vote, since 17 Dec 2026): HANDLERS.difficulty -> `DifficultyService.pick`, HOST ONLY (others get the
+  notice "ONLY THE HOST ... PICKS THE DIFFICULTY"; allowed while you're READY, until AllReady). `DifficultyService.lock()`
+  runs on AllReady next to `ClassService.lock()` (IntroCutscene calls it again, a no-op, in case the street broke).
+  The chalk board (`FieldRadio > Board > Sign`) has Row1-6 (team), `Difficulty` (tier name in its colour) and `Host`
+  lines, filled by StagingClient. See "Difficulty" below.
 - Class = `ClassService.choose` (one player per class; `ClassService.lock()` on AllReady). Gear = the
   modification loadout (owned paths only, MAX_EQUIPPED), saved with `PlayerProfile` and applied by
   `ModService.reload`.
@@ -236,19 +238,28 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   puts them back the moment the street closes; IntroCutsceneClient waits for `StagingAir` to clear before saving
   the lighting), sounds, PREPARATION menu (TAB / Select: CLASS, GEAR, DIFFICULTY tabs; starts CLOSED; while open the
   camera is Scriptable and controls disabled, because a free cursor in LockFirstPerson dragged the view
-  around), TEAM bar with READY (Y on a pad; its status line shows the leading / locked difficulty).
+  around), TEAM bar with READY (Y on a pad; its status line shows the host's pick / the locked difficulty).
   The flashlight is off while UIState is Staging (SpinetinglerFlashlight).
 - Roblox class name gotcha: it's `EqualizerSoundEffect` (not EqualizerEffect); a wrong class name kills the screen.
 
 ## Difficulty (17 Dec 2026)
-- Five tiers, voted on the Paris street: Story, Normal, Hard, Nightmare, Hell. Every number is in
-  `ReplicatedStorage.DifficultyConfig` (TIERS: name, blurb, colour, `pips` challenge indicator, `mult` table: spawn,
-  damage, staminaMax, staminaRegen, staminaDrain, speed, healing, resources, detection; plus floors/caps MAX_CHANCE,
-  SPEED_CAP 38 = sprint, MIN_SPRINT_SECONDS, MIN_STAMINA_REGEN, MIN_STAMINA_MAX, MAX_REVIVE_HEALTH).
-- `ServerScriptService.DifficultyService` (ModuleScript) holds the vote and the lock: most votes wins, a tie goes to the
-  EASIER tier, no votes = Normal; locks once, never changes after. Publishes ReplicatedStorage `Difficulty` (the tier id;
-  not set = Normal), `DifficultyLocked`, `DifficultyVotes` ("Story=0,Normal=2,..."), `DifficultyLeading`; player
-  `DifficultyVote`.
+- Five tiers, picked by the HOST (whoever started the lobby) on the Paris street: Story, Normal, Hard, Nightmare, Hell.
+  Every number is in `ReplicatedStorage.DifficultyConfig` (TIERS: name, blurb, colour, `pips` challenge indicator, `mult`
+  table: spawn, damage, staminaMax, staminaRegen, staminaDrain, speed, healing, resources, detection, rewards; plus
+  floors/caps MAX_CHANCE, SPEED_CAP 38 = sprint, MIN_SPRINT_SECONDS, MIN_STAMINA_REGEN, MIN_STAMINA_MAX, MAX_REVIVE_HEALTH).
+- Host hand-off: the lobby's LobbyServer (START) writes MemoryStore hash map `SpinetinglerHosts_v1`, key = each member's
+  UserId, `{ host = hostUserId, at }`, TTL 15 min, before TeleportAsync (teleport data can be faked). In the game
+  `ServerScriptService.DifficultyService` reads every joiner's entry; host = the present player most entries name, else
+  whoever has been in the server longest (Studio, solo joins); passes on the same way if the host leaves.
+- DifficultyService holds the host's pick (`pick(player, id)`, host only; nobody picks = Normal) and the lock (once, never
+  changes after). Publishes ReplicatedStorage `Difficulty` (the locked tier id; not set = Normal), `DifficultyLocked`,
+  `DifficultyPick` (the pick so far), `DifficultyHost` (UserId), `DifficultyHostName`. The DIFFICULTY tab: only the
+  host's cards are pressable; everyone sees the pick, each tier's REWARDS and the host's name.
+- Rewards (`mult.rewards`: Story 0.75, Normal 1, Hard 1.3, Nightmare 1.7, Hell 2.2): XP on death x this
+  (`DifficultyConfig.xp` in SpinetinglerProgress; RunResults shows "HELL - XP x2.2"). Ore money: Studio-only OreSystem
+  passes `DifficultyConfig.oreValue()` (= rewards / resources, so fewer pieces x higher value = rewards overall) to
+  `Economy.deposit(plr, bag, valueMult)`, which adds the difference to the profile's `oreBonus`; `Economy.sell` pays it
+  with the sale (never below 0) and clears it. OreClient's sale value includes it (pushState sends `bonus`).
 - Systems read it ONLY through the DifficultyConfig helpers (`chance`, `wait`, `rooms`, `stay`, `damage`, `speed`,
   `range`, `heal`, `lootChance`, `count`, `stamina`), at the moment of use, never cached: nothing stacks on respawn or
   per room, and anything read before the lock is Normal. (Rooms/ore built before the lock, rooms 1-6 or so, are Normal.)
@@ -268,7 +279,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   resources: TombGenerator SYRINGE_CHANCE; Studio-only OreSystem pieces per deposit (`count`, never below 1; Miner bonus
   untouched).
 - New system: require DifficultyConfig and wrap its number in the matching helper; read DifficultyService only for the
-  vote/lock. Tested 17 Dec 2026: 3-client vote/tie/leave/lock; Nightmare solo: WallCrawler 72, Mimic limbs 35.2/44.8,
+  host/pick/lock. Tested 17 Dec 2026: host pick Hell + lock, bad tiers / post-lock change refused, board, XP 6 -> 13 on
+  Hell, Economy sandbox (5 Iron on Hell 240 vs 60; Story x0.54), lobby START writes the host entry; earlier:  Nightmare solo: WallCrawler 72, Mimic limbs 35.2/44.8,
   Mimic chase 15.21, stamina 80 max; Hard: regen 0.9/s, revive 45 HP, Scout 108, Brawler guard intact.
 
 ## Horror UI

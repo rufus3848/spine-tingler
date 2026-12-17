@@ -604,15 +604,7 @@ local function run()
 		end
 	end
 
-	--// DIFFICULTY tab
-	-- "Story=0,Normal=2" -> { Story = 0, Normal = 2 }
-	local function parseVotes(str)
-		local t = {}
-		for id, n in string.gmatch(str or "", "(%w+)=(%d+)") do
-			t[id] = tonumber(n)
-		end
-		return t
-	end
+	--// DIFFICULTY tab (the host picks; everyone sees the pick)
 	local function pct(x)
 		return ("x%g"):format(x)
 	end
@@ -629,60 +621,52 @@ local function run()
 			local m = tier.mult
 			label(b, ("DMG %s  SPAWNS %s  SPEED %s  STAMINA %s  SUPPLIES %s"):format(pct(m.damage), pct(m.spawn), pct(m.speed), pct(m.staminaMax), pct(m.resources)),
 				F.tech, 10, C.dim, { Position = UDim2.fromOffset(14, 66), Size = UDim2.new(1, -28, 0, 12), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 13 })
-			local voters = label(b, "", F.tech, 10, C.muted, { Position = UDim2.fromOffset(14, 82), Size = UDim2.new(1, -28, 0, 12), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 13 })
-			local count = label(b, "0", F.title, 26, C.dim, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 4), Size = UDim2.fromOffset(60, 28), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
+			-- what it pays: XP and ore money
+			local rw = m.rewards or 1
+			label(b, ("REWARDS %s  (XP AND ORE MONEY)"):format(pct(rw)), F.techBold, 10, rw > 1 and C.text or (rw < 1 and C.dim or C.muted),
+				{ Position = UDim2.fromOffset(14, 82), Size = UDim2.new(1, -28, 0, 12), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 13 })
+			local big = label(b, pct(rw), F.title, 26, rw > 1 and tier.color or C.dim, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 4), Size = UDim2.fromOffset(80, 28), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
 			local status = label(b, "", F.techBold, 11, C.muted, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 32), Size = UDim2.fromOffset(150, 14), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
 			b.Activated:Connect(function()
-				if b.Active and player:GetAttribute("DifficultyVote") ~= tier.id then
+				if b.Active and ReplicatedStorage:GetAttribute("DifficultyPick") ~= tier.id then
 					send("difficulty", tier.id)
 				end
 			end)
-			cards[tier.id] = { b = b, stroke = stroke, stripe = stripe, count = count, status = status, voters = voters }
+			cards[tier.id] = { b = b, stroke = stroke, stripe = stripe, status = status, big = big }
 		end
 		return function()
 			local locked = ReplicatedStorage:GetAttribute("DifficultyLocked") == true or allReady
-			local counts = parseVotes(ReplicatedStorage:GetAttribute("DifficultyVotes"))
-			local leading = locked and (ReplicatedStorage:GetAttribute("Difficulty") or ReplicatedStorage:GetAttribute("DifficultyLeading"))
-				or ReplicatedStorage:GetAttribute("DifficultyLeading") or DifficultyConfig.DEFAULT
-			local mine = player:GetAttribute("DifficultyVote")
-			local names, voted, total = {}, 0, 0
-			for _, p in ipairs(Players:GetPlayers()) do
-				if p:GetAttribute("InStaging") then
-					total += 1
-					local v = p:GetAttribute("DifficultyVote")
-					if v and DifficultyConfig.byId[v] then
-						voted += 1
-						names[v] = names[v] or {}
-						table.insert(names[v], string.upper(p.DisplayName))
-					end
-				end
+			local pickId = locked and ReplicatedStorage:GetAttribute("Difficulty") or ReplicatedStorage:GetAttribute("DifficultyPick")
+			local pick = DifficultyConfig.get(pickId) or DifficultyConfig.current()
+			local isHost = ReplicatedStorage:GetAttribute("DifficultyHost") == player.UserId
+			local hostName = string.upper(tostring(ReplicatedStorage:GetAttribute("DifficultyHostName") or "THE HOST"))
+			head.Text = (locked and "LOCKED:  " or "DIFFICULTY:  ") .. pick.name .. ("   %s REWARDS"):format(pct(pick.mult.rewards or 1))
+			head.TextColor3 = locked and pick.color or C.text
+			if locked then
+				sub.Text = "THE DIFFICULTY IS SET FOR THIS RUN."
+			elseif isHost then
+				sub.Text = "YOU'RE THE HOST: YOU PICK THE DIFFICULTY. HARDER PAYS MORE XP AND MONEY. IT LOCKS WHEN THE HOLE OPENS."
+			else
+				sub.Text = hostName .. " (THE HOST) PICKS THE DIFFICULTY. HARDER PAYS MORE XP AND MONEY. IT LOCKS WHEN THE HOLE OPENS."
 			end
-			local lead = DifficultyConfig.get(leading) or DifficultyConfig.current()
-			head.Text = (locked and "LOCKED:  " or "LEADING:  ") .. lead.name
-			head.TextColor3 = locked and lead.color or C.text
-			sub.Text = locked and "THE DIFFICULTY IS SET FOR THIS RUN."
-				or ("%d / %d VOTED. MOST VOTES WINS; A TIE GOES TO THE EASIER ONE; NO VOTES = NORMAL. LOCKS WHEN THE HOLE OPENS."):format(voted, total)
 			for id, c in pairs(cards) do
-				local n = counts[id] or 0
-				c.count.Text = tostring(n)
-				c.count.TextColor3 = n > 0 and C.text or C.dim
-				c.voters.Text = names[id] and table.concat(names[id], ", ") or ""
-				local isMine, isLead = id == mine, id == leading
+				local isPick = id == pick.id
 				if locked then
-					c.status.Text = isLead and "■ LOCKED IN" or ""
+					c.status.Text = isPick and "■ LOCKED IN" or ""
 					c.status.TextColor3 = C.bloodBright
-					c.stroke.Color = isLead and C.bloodBright or C.charcoal
-				elseif isMine then
-					c.status.Text = isLead and "■ YOUR VOTE  -  LEADING" or "■ YOUR VOTE"
+					c.stroke.Color = isPick and C.bloodBright or C.charcoal
+				elseif isPick then
+					c.status.Text = "■ PICKED"
 					c.status.TextColor3 = C.bloodBright
 					c.stroke.Color = C.bloodBright
 				else
-					c.status.Text = isLead and (voted > 0 and "LEADING" or "DEFAULT") or "VOTE"
-					c.status.TextColor3 = isLead and C.text or C.muted
-					c.stroke.Color = isLead and C.blood or C.charcoal
+					c.status.Text = isHost and "PICK" or ""
+					c.status.TextColor3 = C.muted
+					c.stroke.Color = C.charcoal
 				end
-				c.b.Active = not locked
-				local dimmed = locked and not isLead
+				-- only the host's cards can be pressed
+				c.b.Active = isHost and not locked
+				local dimmed = (locked or not isHost) and not isPick
 				for _, d in ipairs(c.b:GetDescendants()) do
 					if d:IsA("TextLabel") and d ~= c.status then
 						d.TextTransparency = dimmed and 0.6 or 0
@@ -944,6 +928,20 @@ local function run()
 							end
 						end
 					end
+					-- the difficulty the host picked (and who that is)
+					local dl = sg:FindFirstChild("Difficulty")
+					if dl then
+						local locked = ReplicatedStorage:GetAttribute("DifficultyLocked") == true
+						local def = DifficultyConfig.get(locked and ReplicatedStorage:GetAttribute("Difficulty")
+							or ReplicatedStorage:GetAttribute("DifficultyPick")) or DifficultyConfig.current()
+						dl.Text = "DIFFICULTY: " .. def.name
+						dl.TextColor3 = def.color
+					end
+					local hl = sg:FindFirstChild("Host")
+					if hl then
+						local name = ReplicatedStorage:GetAttribute("DifficultyHostName")
+						hl.Text = name and ("HOST: " .. string.upper(name)) or ""
+					end
 				end
 			end
 		end
@@ -995,7 +993,7 @@ local function run()
 		local readyCount = ReplicatedStorage:GetAttribute("StagingReadyCount") or 0
 		local text = ("%d / %d READY"):format(readyCount, total)
 		local diff = DifficultyConfig.get(ReplicatedStorage:GetAttribute("DifficultyLocked") and ReplicatedStorage:GetAttribute("Difficulty")
-			or ReplicatedStorage:GetAttribute("DifficultyLeading")) or DifficultyConfig.current()
+			or ReplicatedStorage:GetAttribute("DifficultyPick")) or DifficultyConfig.current()
 		text ..= "   -   DIFFICULTY: " .. diff.name
 		local endsAt = ReplicatedStorage:GetAttribute("StagingEndsAt")
 		if typeof(endsAt) == "number" then
