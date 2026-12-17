@@ -3263,7 +3263,7 @@ end
 -- You come in through one doorway in the near wall. The way out is a plain, unmarked gap
 -- somewhere in the far wall, well away from the way in, into room 201 (the catacombs again).
 -- Every maze wall is tagged MazeWall: the Wall Crawler (WallCrawlerAI) reaches out of those.
--- No planks, syringes, flesh walls or other monsters in here.
+-- No planks, syringes or other monsters in here.
 local MAZE_TAG = "MazeWall"
 local MAZE_OUTER = MAZE_SIZE * CELL -- outside size of the maze (studs)
 local MAZE_HALF = MAZE_OUTER / 2 - WALL_T -- inner half-size
@@ -5005,40 +5005,7 @@ for _, item in ipairs(CollectionService:GetTagged(ITEM_TAG)) do
 end
 
 local playerRoom = {}
-local playerBest = {} -- deepest room each player has reached this life
 
--- Go back more than FLESH_AFTER rooms and a wall of flesh closes the doorway behind you
-local FLESH_AFTER = 5
-local FleshWall = require(ReplicatedStorage:WaitForChild("FleshWall"))
-local function growFleshWall(room)
-	local s = room.entranceSide
-	if room.flesh or s == nil or room.maze or room.mansion then -- (nothing but their own monsters in the maze and the mansion)
-		return
-	end
-	local d = DIRS[s]
-	local base = room.C + d * (CELL / 2 - WALL_T - 0.4)
-	local w, h = DW + 1.5, DH + 0.8
-	if room.openEntrance then
-		w, h = CELL - 2 * WALL_T, H -- the whole side of a big hall is open
-	end
-	local wall = FleshWall.build(CFrame.lookAt(base, base - d), w, h)
-	wall:SetAttribute("Born", workspace:GetServerTimeNow())
-	FleshWall.animate(wall, 0, 1, nil) -- (a finished pose, for anything that looks before a client animates it)
-	local membrane = wall.PrimaryPart
-	for _, info in ipairs({ { "rbxassetid://77796618535179", 2.5, false }, { "rbxassetid://9043365842", 1.2, true } }) do
-		local snd = Instance.new("Sound")
-		snd.SoundId = info[1]
-		snd.Volume = info[2]
-		snd.Looped = info[3]
-		snd.RollOffMaxDistance = 70
-		snd.Parent = membrane
-		snd:Play()
-	end
-	CollectionService:AddTag(wall, "FleshWall")
-	wall.Parent = room.model
-	room.flesh = wall
-	print("[Tomb] a wall of flesh closed the way back out of " .. room.model.Name)
-end
 local lost = {}
 
 local function safeSpot(room)
@@ -5078,7 +5045,6 @@ local function onCharacter(plr, char)
 	end
 	task.wait()
 	playerRoom[plr] = nil
-	playerBest[plr] = nil
 	lost[plr] = 0
 	local reviveAt = plr:GetAttribute("ReviveAt") -- (set by SpinetinglerRevive)
 	if typeof(reviveAt) == "Vector3" then
@@ -5135,7 +5101,6 @@ end
 
 Players.PlayerRemoving:Connect(function(plr)
 	playerRoom[plr] = nil
-	playerBest[plr] = nil
 	lost[plr] = nil
 end)
 
@@ -5199,10 +5164,6 @@ task.spawn(function()
 				if i then
 					furthest = math.max(furthest, i)
 					rearmost = math.min(rearmost, i)
-					playerBest[plr] = math.max(playerBest[plr] or 0, i)
-					if i <= playerBest[plr] - FLESH_AFTER and rooms[i] then
-						growFleshWall(rooms[i])
-					end
 				end
 			end
 		end

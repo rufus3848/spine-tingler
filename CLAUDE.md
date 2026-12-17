@@ -314,8 +314,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   HUNT_TIME, LEASH from the wall; a catch = KilledBy "Dormeur" + Health 0 (downed). `DormeurClient` breathes the walls
   and draws `DormeurModel` (part-built centipede, BulkMoveTo). Luau gotcha that broke the hunt: `a and f()` keeps only
   f's FIRST return value (use `select`). Entity Index entry `Dormeur` (CASE 11); preview baked into EntityModels in
-  Studio from `DormeurModel.rest()`, NOT yet in the repo's EntityModels.rbxm (re-export it, then copy registry +
-  EntityModels into the lobby place).
+  Studio from `DormeurModel.rest()`, also baked into the lobby's EntityModels
+  (17 Dec 2026), but NOT yet in the repo's EntityModels.rbxm (re-export it from Studio).
 - Studio-only edits (not in the repo): OreSystem (`"extract"` command, axe tier on hits), OreConfig STATIONS.firstRoom
   = math.huge (the ore sale stations are gone: ore pays at the borehole).
 - Testing solo: `ServerStorage.AdminTeleportToCave:Invoke(p, 16)` reaches the first borehole; hold its prompt from the
@@ -396,7 +396,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   is placed on it through the room entry's `nextC`. Big rooms carry `half` (room table) and `Half`/`Center`
   attributes; `clearItemsIn`/`roomIndexAt` use them. The maze has no `ExitPos`, so
   SpinetinglerExitMarker shows nothing there (it also hides itself whenever the room's `Biome` is "Maze").
-  Players get `Biome` too. No planks, syringes or flesh walls there. Every wall (inner, shell, seal) is tagged
+  Players get `Biome` too. No planks or syringes there. Every wall (inner, shell, seal) is tagged
   `MazeWall`; every zone uses the same MaterialService `MazeStoneBrick` on Brick (only the colour changes: other
   materials, or flat plates for holes/cracks/patches on the brick, looked pasted on: wall damage is decal stains only), and the floor is plain Slate (no cobbles).
 - `WallCrawlerAI` (server) picks a fresh wall spot per attack (weighted toward walls AHEAD of the
@@ -484,10 +484,12 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Previews: `ReplicatedStorage.EntityModels` (`src/ReplicatedStorage/EntityModels.rbxm`), one anchored,
   script-free Model per creature named after the entry's `model`, facing -Z, feet on the origin. They were
   baked in Studio from the real rigs/modules (BruteRig, CultistModel, DemonModel, DigModel, MimicModel,
-  FrightModel, WallCrawlerModel, FleshWall) with their joints flattened. Re-bake if a creature's look changes.
+  FrightModel, WallCrawlerModel) with their joints flattened. (The Wall of Flesh was removed on 17 Dec 2026: its
+  module, client, registry entry and preview are gone from both places; the repo's EntityModels.rbxm may still hold its
+  preview, harmless since only registry entries are drawn.) Re-bake if a creature's look changes.
 - Discovery is server-only (`ServerScriptService.EntityIndex`): each AI calls `EntityIndex.near(id, point,
   model)` from its own loop (within the entry's radius with line of sight) and `EntityIndex.discover(player,
-  id)` when it attacks or scares someone. The Wall of Flesh has no AI: EntityIndex checks the `FleshWall` tag.
+  id)` when it attacks or scares someone.
 - Saved in its own DataStore `SpinetinglerEntityIndex_v1`, key `u_<UserId>`, `{ v = 1, found = { id = time } }`,
   shared by both places. Every write is an UpdateAsync union (never loses an unlock), saved on discovery.
   Clients read the player attributes `EntityIndex` (comma list) and `EntityIndexStatus` (Loading/Ready/Offline).

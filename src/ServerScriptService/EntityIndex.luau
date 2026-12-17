@@ -38,7 +38,6 @@ local Registry = require(ReplicatedStorage:WaitForChild("EntityRegistry"))
 local DATASTORE = "SpinetinglerEntityIndex_v1" -- changing this wipes everyone's index
 local NEAR_EVERY = 0.4 -- seconds between line-of-sight checks for one creature
 local RELOAD_EVERY = 45 -- seconds between tries when a load failed
-local FLESH_WALL_EVERY = 0.5 -- walls of flesh have no AI script, so they're checked here
 --// END CONFIG --------------------------------------------------
 
 local EntityIndex = {}
@@ -244,19 +243,6 @@ function EntityIndex.near(id, point, model)
 		end
 	end
 end
-
--- walls of flesh (TombGenerator grows them, tagged FleshWall; no AI script of their own)
-task.spawn(function()
-	while true do
-		task.wait(FLESH_WALL_EVERY)
-		for _, wall in ipairs(CollectionService:GetTagged("FleshWall")) do
-			if wall:IsA("Model") and wall:IsDescendantOf(workspace) then
-				local cf = wall:GetPivot()
-				EntityIndex.near("FleshWall", cf.Position + Vector3.new(0, 3, 0), wall)
-			end
-		end
-	end
-end)
 
 Players.PlayerAdded:Connect(load)
 for _, plr in ipairs(Players:GetPlayers()) do

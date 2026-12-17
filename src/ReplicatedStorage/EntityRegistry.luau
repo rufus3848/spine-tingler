@@ -169,22 +169,6 @@ EntityRegistry.ENTRIES = {
 		lore = "Head counts in the maze must be done by voice. Never by sight.",
 	},
 	{
-		id = "FleshWall",
-		name = "WALL OF FLESH",
-		file = "CASE 08",
-		habitat = "Anywhere you turn back",
-		threat = "LOW",
-		radius = 35,
-		model = "FleshWall",
-		view = { yaw = 180, pitch = -2, zoom = 1.1 },
-		description = "A membrane of raw flesh stretched across a doorway. Swollen lumps pulse like a heartbeat, dark "
-			.. "veins run through it, and long smooth tentacles writhe out of puckered holes, curling toward whoever "
-			.. "comes close.",
-		behaviour = "Go back five rooms or more from the deepest you've reached and it grows out of nothing across the "
-			.. "doorway behind you, sealing the way further back.\n\nThe tunnels don't let you retreat.",
-		lore = "The catacombs are said to have closed around every expedition that tried to turn back.",
-	},
-	{
 		id = "Host",
 		name = "THE HOST",
 		file = "CASE 09",
