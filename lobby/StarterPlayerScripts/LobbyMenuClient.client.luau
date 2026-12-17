@@ -30,11 +30,10 @@ local LOCATION_TAG = "CATACOMBES DE PARIS  /  SURFACE" -- the small red line abo
 local FOOTER = "A GAME BY RUFUS" -- bottom right
 
 local CREDITS = {
-	{ role = "Created By", name = "Rufus" },
-	{ role = "Scripting", name = "Rufus" },
-	{ role = "Building", name = "Rufus" },
-	{ role = "Sound & Music", name = "Rufus" },
-	{ role = "Special Thanks", name = "Claude" },
+	{ role = "Created By", name = "culturedRufus + Kivo" },
+	{ role = "Scripting", name = "culturedRufus + Kivo" },
+	{ role = "Building", name = "culturedRufus + Kivo" },
+	{ role = "Sound & Music", name = "culturedRufus + Kivo" },
 }
 
 --// END CONFIG --------------------------------------------------
