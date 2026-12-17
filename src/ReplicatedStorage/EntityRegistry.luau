@@ -228,6 +228,27 @@ EntityRegistry.ENTRIES = {
 			.. "seal on the door out.",
 		lore = "Sakasama: \"upside down\". The family kept the doors taped shut from the outside.",
 	},
+	{
+		id = "Dormeur",
+		name = "LE DORMEUR",
+		file = "CASE 11",
+		habitat = "The catacombs: walls of stacked bones in some rooms",
+		threat = "HIGH",
+		radius = 45,
+		model = "Dormeur",
+		view = { yaw = 210, pitch = -18, zoom = 1.1 },
+		description = "A wall of bone ends stacked like firewood, floor to ceiling, that rises and falls as if it were "
+			.. "breathing. Grave goods lie at its foot. What lives inside is pale, starved and far too long: a spine "
+			.. "of ten vertebrae, three pairs of thin arms bent up like a spider's knees, and a long head with no "
+			.. "eyes and a jaw that never quite closes.",
+		behaviour = "It is asleep. Noise near its wall wakes it a little at a time: running, chopping, mining, loud "
+			.. "loot and toys, and talking (your microphone counts). Walking is nearly silent and crouching is silent. "
+			.. "When the room goes quiet it settles again, and you can hear its breathing slow down.\n\nWake it fully "
+			.. "and the wall bursts. It crawls out after whoever made the most noise, for about twenty seconds, never "
+			.. "far from its wall. If it reaches you, you go down. Then it crawls back inside and sleeps.\n\nThe rings, "
+			.. "crosses and coins at its feet are worth a lot. Take them quietly.",
+		lore = "The quarrymen bricked up whatever they found in the deep galleries. The bones were stacked later, by someone who wanted it to stay asleep.",
+	},
 }
 
 -- id -> entry, and each entry's position in the list

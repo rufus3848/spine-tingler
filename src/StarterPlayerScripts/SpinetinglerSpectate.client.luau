@@ -536,6 +536,10 @@ local function refreshMessage()
 		subLabel.Text = "No main menu to return to here. Stop the test to play again."
 		subLabel.Visible = true
 		menuBtn.Text = "RUN OVER"
+	elseif ReplicatedStorage:GetAttribute("DiveResult") then
+		-- (the dive is over: SpinetinglerDiveReport covers the screen with the results)
+		bigLabel.Visible = false
+		subLabel.Visible = false
 	elseif remaining ~= nil then
 		bigLabel.Text = "EVERYONE IS DEAD"
 		bigLabel.Visible = true
@@ -589,6 +593,17 @@ player.CharacterAdded:Connect(onCharacter)
 if player.Character then
 	task.spawn(onCharacter, player.Character)
 end
+
+-- pulled up a borehole (TombGenerator: Extracted): you're out of this dive, so watch the others
+player:GetAttributeChangedSignal("Extracted"):Connect(function()
+	if player:GetAttribute("Extracted") then
+		task.delay(2.4, function() -- (after the ride up the rope)
+			local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
+			UIState.set("Dead") -- (no gameplay HUD while you watch)
+			startSpectating()
+		end)
+	end
+end)
 
 -- your own revive marker is for your teammates, not for you
 workspace.ChildAdded:Connect(function(c)

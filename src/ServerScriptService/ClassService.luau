@@ -96,7 +96,7 @@ local function give(plr, id)
 		holder[id] = plr
 	end
 	classOf[plr] = id
-	plr:SetAttribute("Medkits", ClassConfig.medkits(id))
+	plr:SetAttribute("Medkits", ClassConfig.medkits(id) + (plr:GetAttribute("BoughtMedkits") or 0)) -- (+ any bought at the street shop: ShopService)
 	plr:SetAttribute("BrawlerGuard", id == "Brawler" and "Ready" or nil)
 	plr:SetAttribute("Class", id)
 end

@@ -17,7 +17,8 @@
 ]]
 
 --// CONFIG ------------------------------------------------------
-local SLOT_COUNT = 4
+local SLOT_COUNT = 6 -- the most slots there can be (4, plus 2 from the street shop's satchel); player attribute GearSatchel says how many show
+local BASE_SLOTS = 4
 local SLOT_SIZE = 60 -- pixels at 1080p (the whole HUD scales with the screen)
 local SLOT_GAP = 8
 local BAR_HEIGHT = 6
@@ -127,11 +128,11 @@ local function showHUD(reason)
 end
 
 -- header: "// INVENTORY" and the held item's name
-HorrorUI.tag(container, "// INVENTORY", { Size = UDim2.fromOffset(120, 12) })
+local invTag = HorrorUI.tag(container, "// INVENTORY", { Size = UDim2.fromOffset(160, 12) })
 local heldLabel = HorrorUI.label(container, "", F.tech, 10, C.text, {
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.fromScale(1, 0),
-	Size = UDim2.fromOffset(TOTAL_WIDTH - 110, 12),
+	Size = UDim2.fromOffset(TOTAL_WIDTH - 170, 12),
 	TextXAlignment = Enum.TextXAlignment.Right,
 	TextTruncate = Enum.TextTruncate.AtEnd,
 })
@@ -230,6 +231,20 @@ for i = 1, SLOT_COUNT do
 		equipped = false,
 	}
 end
+
+-- how many slots this player has (the satchel adds some); the row stays on the right edge of the screen
+local function activeSlots()
+	return math.clamp(BASE_SLOTS + (player:GetAttribute("GearSatchel") or 0), 1, SLOT_COUNT)
+end
+local function layoutSlots()
+	local n = activeSlots()
+	for i, slot in ipairs(slots) do
+		slot.button.Visible = i <= n
+		slot.button.Position = UDim2.fromOffset(TOTAL_WIDTH - (n - i + 1) * SLOT_SIZE - (n - i) * SLOT_GAP, 0)
+	end
+end
+layoutSlots()
+player:GetAttributeChangedSignal("GearSatchel"):Connect(layoutSlots)
 
 -- Health: label, number, segmented bar with a trail that shows the damage you just took
 local barY = HEADER + SLOT_SIZE + 12
@@ -355,6 +370,15 @@ local function refreshSlots()
 		end
 	end
 	heldLabel.Text = held
+	-- what the loot you carry is worth (QuotaConfig: tools with a Value)
+	local worth = 0
+	for _, tool in ipairs(order) do
+		local v = tool:GetAttribute("Value")
+		if type(v) == "number" then
+			worth += v
+		end
+	end
+	invTag.Text = worth > 0 and ("// INVENTORY  £" .. math.floor(worth)) or "// INVENTORY"
 
 	if changed then
 		showHUD("item received or lost")
@@ -385,7 +409,7 @@ local function cycle(dir)
 			cur = i
 		end
 	end
-	local count = math.min(#order, SLOT_COUNT)
+	local count = math.min(#order, activeSlots())
 	local nextIdx = cur == 0 and (dir > 0 and 1 or count) or ((cur - 1 + dir) % count) + 1
 	if nextIdx ~= cur then
 		useSlot(nextIdx)
@@ -437,7 +461,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		cycle(-1)
 		return
 	end
-	for i = 1, SLOT_COUNT do
+	for i = 1, activeSlots() do
 		if input.KeyCode == KEYS[i] then
 			useSlot(i)
 			return

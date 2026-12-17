@@ -12,8 +12,9 @@
 	- Turns off Roblox's automatic respawning. A dead player stays dead and
 	  spectates the players who are still alive.
 	- A dead player can press the MAIN MENU button to be sent to your menu game.
-	- When EVERY player in the server is dead, a short countdown starts and
-	  then everyone is sent to the menu game automatically.
+	- When EVERY player in the server is dead or out (up an extraction borehole), the dive is
+	  over: QuotaService shows the dive report, then sends the team on to the next dive or back
+	  to the menu game.
 
 	TESTING IN STUDIO:
 	Teleporting does not work inside Studio (and MENU_PLACE_ID = 0 means "no menu
@@ -28,6 +29,7 @@ local TeleportService = game:GetService("TeleportService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ClassService = require(game:GetService("ServerScriptService"):WaitForChild("ClassService"))
+local QuotaService = require(game:GetService("ServerScriptService"):WaitForChild("QuotaService"))
 
 if not RunService:IsServer() then
 	warn("[Session] This must be a normal Script in ServerScriptService, not a LocalScript.")
@@ -36,7 +38,6 @@ end
 
 --// CONFIG ------------------------------------------------------
 local MENU_PLACE_ID = 133133689833350 -- <-- paste the place id of your main menu game here
-local ALL_DEAD_DELAY = 8 -- seconds after the last player dies before everyone is sent to the menu
 local KICK_MESSAGE = "The run is over, but the main menu could not be reached. Rejoin to play again."
 local TELEPORT_RETRIES = 3
 local DEBUG = true
@@ -72,7 +73,6 @@ end)
 
 local dead = {} -- players whose character has died
 local leaving = {}
-local countdownToken = 0
 local lastReturn = {}
 
 local function menuConfigured()
@@ -121,55 +121,23 @@ local function sendToMenu(list)
 	end
 end
 
-local function cancelCountdown()
-	countdownToken += 1
-	ReplicatedStorage:SetAttribute("AllDeadCountdown", nil)
-end
-
-local function startCountdown()
-	countdownToken += 1
-	local token = countdownToken
-	task.spawn(function()
-		for remaining = ALL_DEAD_DELAY, 1, -1 do
-			if token ~= countdownToken then
-				return
-			end
-			ReplicatedStorage:SetAttribute("AllDeadCountdown", remaining)
-			task.wait(1)
-		end
-		if token ~= countdownToken then
-			return
-		end
-		ReplicatedStorage:SetAttribute("AllDeadCountdown", nil)
-		local list = {}
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if dead[plr] then
-				table.insert(list, plr)
-			end
-		end
-		sendToMenu(list)
-	end)
-end
-
+-- The dive is over once every player is out (up an extraction borehole) or really dead:
+-- QuotaService shows the report and sends the team on to the next dive, or back to the menu.
+local diveOver = false
 local function evaluate()
-	local total, deadCount = 0, 0
+	local total, done = 0, 0
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if not leaving[plr] then
 			total += 1
-			if dead[plr] then
-				deadCount += 1
+			if dead[plr] or QuotaService.isExtracted(plr) then
+				done += 1
 			end
 		end
 	end
-	if total > 0 and deadCount == total then
-		if ReplicatedStorage:GetAttribute("AllDeadCountdown") == nil then
-			dprint("everyone is dead: going back to the menu in", ALL_DEAD_DELAY, "seconds")
-			startCountdown()
-		end
-	else
-		if ReplicatedStorage:GetAttribute("AllDeadCountdown") ~= nil then
-			cancelCountdown()
-		end
+	if total > 0 and done == total and not diveOver then
+		diveOver = true
+		dprint("everyone is out or dead: the dive is over")
+		task.spawn(QuotaService.endDive, sendToMenu)
 	end
 end
 
@@ -209,6 +177,14 @@ end
 Players.PlayerAdded:Connect(onPlayer)
 for _, plr in ipairs(Players:GetPlayers()) do
 	onPlayer(plr)
+end
+-- (a player who goes up a borehole is out of this dive: QuotaService sets Extracted)
+local function watchExtracted(plr)
+	plr:GetAttributeChangedSignal("Extracted"):Connect(evaluate)
+end
+Players.PlayerAdded:Connect(watchExtracted)
+for _, plr in ipairs(Players:GetPlayers()) do
+	watchExtracted(plr)
 end
 
 Players.PlayerRemoving:Connect(function(plr)

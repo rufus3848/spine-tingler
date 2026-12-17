@@ -40,6 +40,9 @@ local AxeConfig = require(ReplicatedStorage:WaitForChild("AxeConfig"))
 local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig")) -- (Improved Strike: faster swings)
 local ClassService = require(game:GetService("ServerScriptService"):WaitForChild("ClassService")) -- (the Carpenter chops harder)
 local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig")) -- (resources: how often stamina syringes turn up)
+local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig")) -- (loot, extraction boreholes)
+local LootTools = require(game:GetService("ServerScriptService"):WaitForChild("LootTools"))
+local QuotaService = require(game:GetService("ServerScriptService"):WaitForChild("QuotaService"))
 
 if not RunService:IsServer() then
 	warn("[Tomb] This must be a normal Script in ServerScriptService, not a LocalScript (and not inside another script).")
@@ -69,8 +72,10 @@ local DH = 14 -- doorway height
 
 -- Planks / axe
 local PLANK_HITS = 3 -- axe hits needed to clear a doorway
+local AXE_TIER_POWER = 0.5 -- each axe tier bought at the street shop adds this to every blow (tier 3: two blows a doorway)
 local CHOP_COOLDOWN = 0.2
-local MAX_ITEMS = 4 -- must match the HUD slot count
+local CHOP_NOISE = 45 -- studs: how far monsters hear an axe blow on a plank or ore
+local MAX_ITEMS = QuotaConfig.BASE_SLOTS -- hotbar slots before the satchel gear (the HUD reads the same: player attribute GearSatchel adds more)
 
 -- Room variety
 local PASSAGE_CHANCE = 0.2 -- chance that a stretch of tight passages begins here
@@ -383,7 +388,7 @@ local function setupItem(tool)
 	refresh()
 
 	prompt.Triggered:Connect(function(plr)
-		if isHeld(tool) or countTools(plr) >= MAX_ITEMS then
+		if isHeld(tool) or countTools(plr) >= MAX_ITEMS + (plr:GetAttribute("GearSatchel") or 0) then
 			return
 		end
 		if tool.Name == "Axe" and hasAxe(plr) then
@@ -629,6 +634,10 @@ local function chopBarrier(hitbox, fromPos, swinger)
 
 	-- (a Carpenter's blow counts for more: ClassService.chopPower, ClassConfig's chopPower)
 	local power = swinger and ClassService.chopPower(swinger) or 1
+	-- (the street shop's axe tiers: +AXE_TIER_POWER a blow for each tier above the first)
+	if swinger then
+		power += AXE_TIER_POWER * math.max(0, (swinger:GetAttribute("GearAxe") or 1) - 1)
+	end
 	local hitsLeft = (hitbox:GetAttribute("HitsLeft") or PLANK_HITS) - power
 	if hitsLeft < 0.01 then
 		hitsLeft = 0
@@ -903,6 +912,13 @@ swingRemote.OnServerEvent:Connect(function(plr, hint)
 			return
 		end
 		local kind, target = AxeConfig.findTarget(hrp.CFrame, CollectionService:GetTagged(BARRIER_TAG), CollectionService:GetTagged("OreDeposit"), hint)
+		if kind then
+			-- chopping and mining are loud (the Brute and Le Dormeur hear it)
+			local noise = game:GetService("ServerStorage"):FindFirstChild("CreatureNoise")
+			if noise then
+				noise:Fire(plr, hrp.Position, CHOP_NOISE)
+			end
+		end
 		if kind == "barrier" then
 			chopBarrier(target, hrp.Position, plr)
 		elseif kind == "ore" then
@@ -4420,6 +4436,235 @@ local function planStructure(prev)
 	end
 end
 
+--// LOOT AND EXTRACTION BOREHOLES (the quota loop) ----------------
+local extractAt -- (below)
+-- Loot (LootTools) lies on the clear lines through the doorways, like the syringes, so it's never inside a prop.
+local function spawnLoot(room, idx)
+	if rng:NextNumber() >= Difficulty.lootChance(QuotaConfig.LOOT_ROOM_CHANCE) then
+		return
+	end
+	local n = rng:NextNumber() < QuotaConfig.LOOT_SECOND_CHANCE and 2 or 1
+	local half = (room.half or CELL / 2) - 6
+	for _ = 1, n do
+		local id = QuotaConfig.pickLoot(idx, rng)
+		if id then
+			local side = rng:NextInteger(0, 3)
+			local pos = room.C + DIRS[side] * rng:NextNumber(14, math.min(30, half)) + tangentOf(side) * rng:NextNumber(-4, 4) + up(1)
+			local tool = LootTools.loot(id, QuotaConfig.rollValue(id, idx, rng), CFrame.new(pos) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0))
+			tool.Parent = room.model
+		end
+	end
+end
+
+local nextBorehole = QuotaConfig.BOREHOLE_EVERY
+local lastNest = -math.huge
+
+-- LE DORMEUR'S BONE WALL: a wall of stacked bone ends on one side wall of the room (not a doorway),
+-- grave goods lying at its foot. DormeurAI finds it by its tag and does the rest.
+local NEST_W, NEST_H = 24, 15
+local function buildNest(room, idx, entrance, exit, open)
+	local sides = {}
+	for s = 0, 3 do
+		if s ~= entrance and s ~= exit and not (open and open[s]) then
+			table.insert(sides, s)
+		end
+	end
+	if #sides == 0 then
+		return false
+	end
+	local side = sides[rng:NextInteger(1, #sides)]
+	local front = -DIRS[side] -- (into the room)
+	local base = room.C + DIRS[side] * (CELL / 2 - WALL_T) -- the wall's inner face, on the floor
+	local face = CFrame.lookAt(base, base + front)
+	local m = Instance.new("Model")
+	m.Name = "DormeurNest"
+	local deco = { CanCollide = false, CanQuery = false, CanTouch = false }
+	mk(m, "Backing", Vector3.new(NEST_W + 2, NEST_H + 1, 1), face * CFrame.new(0, NEST_H / 2, -0.4), Color3.fromRGB(34, 26, 20), Enum.Material.Slate, deco)
+	local bones = Instance.new("Model")
+	bones.Name = "Bones"
+	bones.Parent = m
+	-- rows of bone ends like stacked logs, every one a little different
+	local cols, rows = 12, 8
+	for r = 0, rows - 1 do
+		for c = 0, cols - 1 do
+			local x = -NEST_W / 2 + (c + 0.5 + (r % 2) * 0.5) * (NEST_W / (cols + 0.5))
+			local y = 0.9 + r * ((NEST_H - 1.4) / rows)
+			local d = rng:NextNumber(1.1, 1.5)
+			local tone = rng:NextNumber(0.75, 1)
+			local bone = mk(bones, "Bone", Vector3.new(rng:NextNumber(0.9, 1.6), d, d),
+				face * CFrame.new(x, y, -rng:NextNumber(0, 0.5)) * CFrame.Angles(0, math.rad(90), 0) * CFrame.Angles(rng:NextNumber(-0.15, 0.15), 0, 0),
+				Color3.fromRGB(196 * tone, 182 * tone, 150 * tone), Enum.Material.Limestone, deco)
+			bone.Shape = Enum.PartType.Cylinder
+		end
+	end
+	-- where it comes out of (the middle of the wall)
+	mk(m, "Hole", Vector3.new(4, 4, 1), face * CFrame.new(0, 3, 0.6), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic,
+		{ CanCollide = false, CanQuery = false, CanTouch = false, Transparency = 1 })
+	m:SetAttribute("Room", idx)
+	m:SetAttribute("Front", front)
+	m:SetAttribute("State", "Sleeping")
+	CollectionService:AddTag(m, "DormeurNest")
+	m.Parent = room.model
+	-- the grave goods at its foot
+	for _ = 1, rng:NextInteger(QuotaConfig.GRAVE_GOODS[1], QuotaConfig.GRAVE_GOODS[2]) do
+		local id = QuotaConfig.GRAVE[rng:NextInteger(1, #QuotaConfig.GRAVE)]
+		local pos = base + front * rng:NextNumber(2.5, 6) + face.RightVector * rng:NextNumber(-NEST_W / 2 + 2, NEST_W / 2 - 2) + up(0.6)
+		LootTools.loot(id, QuotaConfig.rollValue(id, idx, rng), CFrame.new(pos) * CFrame.Angles(0, rng:NextNumber(0, 6.28), math.rad(90))).Parent = room.model
+	end
+	return true
+end
+local BOREHOLE_TAG = "Borehole"
+
+-- a free spot on the floor of `room` for the borehole: the corners first (props stand in the middle)
+local function boreholeSpot(room)
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { room.model }
+	local k = CELL / 2 - 13
+	local tries = {}
+	for _, c in ipairs(shuffled({ Vector3.new(k, 0, k), Vector3.new(-k, 0, k), Vector3.new(k, 0, -k), Vector3.new(-k, 0, -k) })) do
+		table.insert(tries, room.C + c)
+	end
+	table.insert(tries, room.C)
+	for _, pos in ipairs(tries) do
+		local blocked = false
+		for _, p in ipairs(workspace:GetPartBoundsInBox(CFrame.new(pos + up(5)), Vector3.new(8, 8, 8), params)) do
+			if p.CanCollide and p.Transparency < 0.9 then
+				blocked = true
+				break
+			end
+		end
+		if not blocked then
+			return pos
+		end
+	end
+	return room.tunnel and room.C or nil
+end
+
+local function buildBorehole(room, idx)
+	local pos = boreholeSpot(room)
+	if not pos then
+		return false
+	end
+	local mult = QuotaConfig.depthMult(idx)
+	local m = Instance.new("Model")
+	m.Name = "Borehole"
+	local steel, rope = Color3.fromRGB(70, 66, 60), Color3.fromRGB(120, 96, 62)
+	local deco = { CanCollide = false, CanQuery = false, CanTouch = false }
+	-- the steel collar the rope comes down through, and the drill's tripod over it
+	local collar = mk(m, "Collar", Vector3.new(0.6, 7, 7), CFrame.new(pos + up(0.3)) * CFrame.Angles(0, 0, math.rad(90)), steel, Enum.Material.DiamondPlate, deco)
+	collar.Shape = Enum.PartType.Cylinder
+	for i = 0, 2 do
+		local a = i * math.pi * 2 / 3
+		local foot = pos + Vector3.new(math.cos(a) * 4.2, 0, math.sin(a) * 4.2)
+		local top = pos + up(H - 2)
+		local mid = (foot + top) / 2
+		mk(m, "Leg", Vector3.new(0.5, (top - foot).Magnitude, 0.5), CFrame.lookAt(mid, top) * CFrame.Angles(math.rad(90), 0, 0), steel, Enum.Material.Metal, deco)
+	end
+	-- the rope, the harness at its end and a cold work light shining down the hole above
+	mk(m, "Rope", Vector3.new(0.25, H - 4, 0.25), CFrame.new(pos + up(H / 2 + 1)), rope, Enum.Material.Fabric, deco)
+	local harness = mk(m, "Harness", Vector3.new(1.4, 1, 1.4), CFrame.new(pos + up(3.5)), Color3.fromRGB(170, 120, 30), Enum.Material.Fabric, { CanCollide = false, CanTouch = false })
+	local lamp = mk(m, "Lamp", Vector3.new(1.2, 0.4, 1.2), CFrame.new(pos + up(H - 1.5)), Color3.fromRGB(230, 236, 255), Enum.Material.Neon, deco)
+	local spot = Instance.new("SpotLight")
+	spot.Face = Enum.NormalId.Bottom
+	spot.Angle = 70
+	spot.Range = 34
+	spot.Brightness = 2.2
+	spot.Color = Color3.fromRGB(200, 214, 255)
+	spot.Shadows = true
+	spot.Parent = lamp
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "ExtractPrompt"
+	prompt.ObjectText = ("EXTRACTION  x%g"):format(mult)
+	prompt.ActionText = "Get pulled up"
+	prompt.HoldDuration = QuotaConfig.EXTRACT_HOLD
+	prompt.KeyboardKeyCode = Enum.KeyCode.E
+	prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
+	prompt.MaxActivationDistance = 9
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = harness
+	local winch = Instance.new("Sound")
+	winch.Name = "Winch"
+	winch.SoundId = QuotaConfig.SOUNDS.winch.id
+	winch.Volume = QuotaConfig.SOUNDS.winch.volume
+	winch.RollOffMaxDistance = 90
+	winch.Parent = harness
+	m:SetAttribute("Room", idx)
+	m:SetAttribute("DepthMult", mult)
+	CollectionService:AddTag(m, BOREHOLE_TAG)
+	m.Parent = room.model
+	room.model:SetAttribute("BoreholePos", pos)
+	prompt.Triggered:Connect(function(plr)
+		extractAt(plr, m, pos, mult)
+	end)
+	return true
+end
+
+-- Up the rope with everything you carry (and any downed teammate lying close by): it all counts towards
+-- the quota (x this borehole's depth bonus), and you're out of this dive.
+local extracting = {}
+extractAt = function(plr, borehole, pos, mult)
+	local char = plr.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not (hum and hrp) or hum.Health <= 0 or char:GetAttribute("Downed") or extracting[plr] or plr:GetAttribute("Extracted") then
+		return
+	end
+	if not borehole.Parent or (hrp.Position - pos).Magnitude > 14 then
+		return
+	end
+	local list = { plr }
+	for _, other in ipairs(Players:GetPlayers()) do
+		local oc = other.Character
+		local ohrp = oc and oc:FindFirstChild("HumanoidRootPart")
+		if other ~= plr and ohrp and oc:GetAttribute("Downed") and not other:GetAttribute("Extracted") and not extracting[other]
+			and (ohrp.Position - pos).Magnitude <= QuotaConfig.HAUL_RANGE then
+			table.insert(list, other)
+		end
+	end
+	local winch = borehole:FindFirstChild("Winch", true)
+	if winch then
+		winch:Play()
+	end
+	local oreAxe = game:GetService("ServerStorage"):FindFirstChild("OreAxe") -- (OreSystem: the satchel's worth)
+	for _, p in ipairs(list) do
+		extracting[p] = true
+		local lootValue, tools = LootTools.carried(p)
+		local oreValue = 0
+		if oreAxe then
+			local ok, v = pcall(oreAxe.Invoke, oreAxe, "extract", p)
+			oreValue = ok and type(v) == "number" and v or 0
+		end
+		for _, t in ipairs(tools) do
+			t:Destroy()
+		end
+		local amount = math.floor((lootValue + oreValue) * mult + 0.5)
+		QuotaService.extracted(p, amount)
+		print(("[Tomb] %s extracted in room %d with %d FUNDS (loot %d, ore %d, x%g)"):format(p.Name, borehole:GetAttribute("Room") or 0, amount, lootValue, oreValue, mult))
+		-- up the shaft, then gone from the dive (they watch the rest: SpinetinglerSpectate)
+		local pc = p.Character
+		local phrp = pc and pc:FindFirstChild("HumanoidRootPart")
+		if phrp then
+			phrp.Anchored = true
+			local from = CFrame.new(pos + up(3)) * (phrp.CFrame - phrp.Position)
+			local t0 = os.clock()
+			task.spawn(function()
+				while pc.Parent and os.clock() - t0 < 2.2 do
+					local a = (os.clock() - t0) / 2.2
+					pc:PivotTo(from + up(a * a * (H - 4)))
+					task.wait()
+				end
+				if p.Character == pc then
+					pc:Destroy()
+				end
+				extracting[p] = nil
+			end)
+		else
+			extracting[p] = nil
+		end
+	end
+end
+
 local function generateNext()
 	local prev = rooms[lastIndex]
 	local maze = Biomes.isMaze(lastIndex + 1)
@@ -4613,6 +4858,25 @@ local function generateNext()
 	-- (x the difficulty's resources: DifficultyConfig.lootChance)
 	if lastIndex > 1 and spec.kind ~= "passage" and not bigRoom and rng:NextNumber() < Difficulty.lootChance(SYRINGE_CHANCE) then
 		spawnSyringe(rooms[lastIndex])
+	end
+
+	-- loot lying about (the quota loop: QuotaConfig.LOOT), and an extraction borehole every BOREHOLE_EVERY rooms
+	local built = rooms[lastIndex]
+	if lastIndex > 1 and spec.kind ~= "passage" and not bigRoom then
+		spawnLoot(built, lastIndex)
+	end
+	-- (any room but the tight passages: halls run for several rooms, and skipping them pushed the borehole far back)
+	if lastIndex >= nextBorehole and spec.kind ~= "passage" and not bigRoom then
+		if buildBorehole(built, lastIndex) then
+			nextBorehole = (math.floor(lastIndex / QuotaConfig.BOREHOLE_EVERY) + 1) * QuotaConfig.BOREHOLE_EVERY
+		end
+	end
+	-- Le Dormeur's bone wall (DormeurAI): only in plain catacomb rooms, never with a borehole
+	if spec.kind == "normal" and not bigRoom and lastIndex >= QuotaConfig.NEST_FROM and lastIndex - lastNest >= QuotaConfig.NEST_GAP
+		and Biomes.allows("Dormeur", lastIndex) and not built.model:GetAttribute("BoreholePos") and rng:NextNumber() < QuotaConfig.NEST_CHANCE then
+		if buildNest(built, lastIndex, entrance, exit, open) then
+			lastNest = lastIndex
+		end
 	end
 end
 
@@ -4821,6 +5085,31 @@ local function onCharacter(plr, char)
 		char:PivotTo(CFrame.new(reviveAt + up(3)))
 	else
 		sendToTomb(char)
+	end
+
+	-- a real death (going down never kills the Humanoid): everything you carried falls where you died,
+	-- for a teammate to pick up (QuotaService remembers what was lost, for the MOST GREEDY award)
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.Died:Connect(function()
+			local value = LootTools.carried(plr)
+			local at = hrp.Position
+			local function drop(container)
+				for _, t in ipairs(container and container:GetChildren() or {}) do
+					if t:IsA("Tool") and CollectionService:HasTag(t, ITEM_TAG) then
+						t.Parent = workspace
+						local handle = t:FindFirstChild("Handle")
+						if handle then
+							handle.CFrame = CFrame.new(at + Vector3.new(rng:NextNumber(-3, 3), 1, rng:NextNumber(-3, 3))) * CFrame.Angles(0, rng:NextNumber(0, 6.28), math.rad(90))
+							handle.AssemblyLinearVelocity = Vector3.zero
+						end
+					end
+				end
+			end
+			drop(char)
+			drop(plr:FindFirstChildOfClass("Backpack"))
+			QuotaService.note(plr, "death", char:GetAttribute("KilledBy"), playerRoom[plr], value)
+		end)
 	end
 
 	-- everyone starts with an axe in their inventory (and gets a new one when revived)

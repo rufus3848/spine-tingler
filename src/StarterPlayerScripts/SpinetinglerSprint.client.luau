@@ -120,6 +120,7 @@ local ModificationConfig = require(game:GetService("ReplicatedStorage"):WaitForC
 -- floors (DifficultyConfig MIN_*) so a full bar always gets you somewhere. Worked out again from the
 -- base numbers every time, so it never stacks up on a respawn.
 local DifficultyConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("DifficultyConfig"))
+local QuotaConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("QuotaConfig")) -- (heavy loot slows you: carrySpeed)
 local function applyClassStamina()
 	local oldMax = MAX_STAMINA
 	local me = game:GetService("Players").LocalPlayer
@@ -168,6 +169,37 @@ local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local UIState = require(game:GetService("ReplicatedStorage"):WaitForChild("UIState")) -- (only InGame shows the HUD)
+
+-- HEAVY LOOT: everything you carry with a Weight slows walking and sprinting (QuotaConfig.carrySpeed);
+-- a teammate on their feet within HELP_RANGE takes half of it (carrying the statue together)
+local weightMult = 1
+task.spawn(function()
+	while true do
+		task.wait(0.25)
+		local weight = 0
+		for _, c in ipairs({ player:FindFirstChildOfClass("Backpack"), player.Character }) do
+			for _, t in ipairs(c and c:GetChildren() or {}) do
+				local w = t:IsA("Tool") and t:GetAttribute("Weight")
+				if type(w) == "number" then
+					weight += w
+				end
+			end
+		end
+		local helped = false
+		local me = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		if weight > 0 and me then
+			for _, other in ipairs(Players:GetPlayers()) do
+				local oc = other ~= player and other.Character
+				local ohrp = oc and oc:FindFirstChild("HumanoidRootPart")
+				if ohrp and not oc:GetAttribute("Downed") and (ohrp.Position - me.Position).Magnitude <= QuotaConfig.HELP_RANGE then
+					helped = true
+					break
+				end
+			end
+		end
+		weightMult = QuotaConfig.carrySpeed(weight, helped)
+	end
+end)
 
 local function damp(current, target, rate, dt)
 	return current + (target - current) * (1 - math.exp(-rate * dt))
@@ -767,7 +799,7 @@ local function step(dt)
 			hum.WalkSpeed = math.min(hum.WalkSpeed, SPRINT_SPEED)
 		end
 	else
-		local target = base + (SPRINT_SPEED - base) * eased + SYRINGE_SPEED_BONUS * boostAlpha
+		local target = (base + (SPRINT_SPEED - base) * eased) * weightMult + SYRINGE_SPEED_BONUS * boostAlpha
 		if crouchDown then
 			target = CROUCH_SPEED
 		end

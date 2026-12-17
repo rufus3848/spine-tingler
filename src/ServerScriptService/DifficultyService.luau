@@ -172,6 +172,15 @@ function DifficultyService.lock()
 	return picked
 end
 
+-- a later dive of a quota run (QuotaService): the difficulty the run started on, locked at once
+function DifficultyService.force(id)
+	if locked or type(id) ~= "string" or not DifficultyConfig.byId[id] then
+		return
+	end
+	picked = id
+	DifficultyService.lock()
+end
+
 function DifficultyService.isLocked()
 	return locked
 end

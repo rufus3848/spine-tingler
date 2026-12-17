@@ -58,6 +58,7 @@ local CollectionService = game:GetService("CollectionService")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local ClassService = require(ServerScriptService:WaitForChild("ClassService"))
+local QuotaService = require(ServerScriptService:WaitForChild("QuotaService")) -- (counts revives for the end-of-dive awards)
 local AxeBlock = require(ServerScriptService:WaitForChild("AxeBlock"))
 local ModService = require(ServerScriptService:WaitForChild("ModService")) -- (modifications: Defensive Blocks, and it runs the abilities)
 -- DIFFICULTY (healing): a revive gives back REVIVE_HEALTH x the tier's healing (DifficultyConfig, capped).
@@ -197,6 +198,7 @@ local function revive(plr, reviver)
 		return
 	end
 	print(("[Revive] %s revived %s (%d medkits left)"):format(reviver.Name, plr.Name, ClassService.medkits(reviver)))
+	QuotaService.note(reviver, "revive") -- (the HERO award)
 	d.char:SetAttribute("KilledBy", nil) -- (DemonAI won't hunt anyone still marked as killed)
 	d.hrp.Anchored = false
 	d.hum.WalkSpeed = d.walk

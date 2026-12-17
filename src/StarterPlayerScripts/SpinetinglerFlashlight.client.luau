@@ -24,6 +24,8 @@ local FLASH_CHARGE_TIME = 0.32 -- seconds of charge-up in your flash sound befor
 -- The light goes off exactly this long after pressing F. If the flash looks early,
 -- raise it; if it looks late, lower it.
 local FLASH_COOLDOWN = 10 -- seconds to recharge after a flash (one flash blinds the brute)
+local FLASH_TIER_SPEEDUP = 2 -- seconds off that for each flashlight tier bought at the street shop (BruteAI checks the same)
+local TIER_BRIGHTER = 0.25 -- each flashlight tier makes the beam this much brighter
 local BEAM_RECOVER = 1.2 -- seconds for the normal beam to come back to full after a flash
 local FLASH_BRIGHTNESS = 60 -- beam brightness at the peak of the flash
 local FLASH_ANGLE = 95 -- the beam widens this much during the flash
@@ -259,6 +261,17 @@ end
 -- 0 = normal, 1 = peak of the flash; recharge scales the normal beam after a flash
 local flashAmt, recharge, lastFlash = 0, 1, -99
 local lastPress = -99
+-- the street shop's flashlight tier (player attribute GearFlash, 1 = the starting torch)
+local function tierExtra()
+	return math.max(0, (player:GetAttribute("GearFlash") or 1) - 1)
+end
+local function cooldown()
+	return FLASH_COOLDOWN - FLASH_TIER_SPEEDUP * tierExtra()
+end
+-- a battery (LootTools) recharges the flash at once
+player:GetAttributeChangedSignal("FlashRefillAt"):Connect(function()
+	lastPress = -99
+end)
 local charging = false
 local updateMeter -- (defined below, with the charge meter)
 local rng = Random.new()
@@ -287,8 +300,9 @@ RunService.RenderStepped:Connect(function(dt)
 			recharge *= rng:NextNumber() < 0.5 and rng:NextNumber(0.05, 0.35) or 1
 		end
 	end
-	spot.Brightness = BRIGHTNESS * recharge + (FLASH_BRIGHTNESS - BRIGHTNESS) * k
-	core.Brightness = CORE_BRIGHTNESS * recharge + (FLASH_BRIGHTNESS - CORE_BRIGHTNESS) * k
+	local tierLight = 1 + TIER_BRIGHTER * tierExtra()
+	spot.Brightness = BRIGHTNESS * tierLight * recharge + (FLASH_BRIGHTNESS - BRIGHTNESS) * k
+	core.Brightness = CORE_BRIGHTNESS * tierLight * recharge + (FLASH_BRIGHTNESS - CORE_BRIGHTNESS) * k
 	spill.Brightness = SPILL_BRIGHTNESS * recharge + 4 * k
 	bounce.Brightness = BOUNCE_BRIGHTNESS * bounceAmt * (recharge + 6 * k)
 	spot.Angle = ANGLE + (FLASH_ANGLE - ANGLE) * k
@@ -383,7 +397,7 @@ updateMeter = function(dt)
 	local menuOpen = not UIState.gameplay()
 	holder.Visible = not menuOpen and isAlive()
 	meterT += dt
-	local charge = math.clamp((os.clock() - lastPress) / FLASH_COOLDOWN, 0, 1)
+	local charge = math.clamp((os.clock() - lastPress) / cooldown(), 0, 1)
 	local ready = charge >= 1 and not charging
 	local eased = 1 - (1 - charge) ^ 2
 	fill.Size = UDim2.fromScale(charging and 0 or math.max(eased, 0.001), 1)
@@ -416,7 +430,7 @@ updateMeter = function(dt)
 end
 
 local function flash()
-	if charging or os.clock() - lastPress < FLASH_COOLDOWN then
+	if charging or os.clock() - lastPress < cooldown() then
 		return
 	end
 	lastPress = os.clock()

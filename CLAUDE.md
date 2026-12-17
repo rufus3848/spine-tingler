@@ -283,6 +283,45 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   Hell, Economy sandbox (5 Iron on Hell 240 vs 60; Story x0.54), lobby START writes the host entry; earlier:  Nightmare solo: WallCrawler 72, Mimic limbs 35.2/44.8,
   Mimic chase 15.21, stamina 80 max; Hard: regen 0.9/s, revive 45 HP, Scout 108, Brawler guard intact.
 
+## The quota loop and Le Dormeur (17 Dec 2026)
+- Every number is in `ReplicatedStorage.QuotaConfig` (quotas, team/difficulty scale, LOOT, SHOP, boreholes, nests,
+  weight; self-check asserts at the bottom). A DIVE = one server. `ServerScriptService.QuotaService` (ModuleScript):
+  3 dives per quota (£1500/3000/5000 then x1.6, x TEAM_SCALE for 1-4 players, x DIFFICULTY_SCALE). When every player
+  is out or dead, SpinetinglerSession calls `QuotaService.endDive(toMenu)`: `decide()` gives wipe (nobody got out),
+  next, passed (surplus paid to everyone x rewards, streak +1) or dismissed; fires `DiveReport` (drawn by
+  `SpinetinglerDiveReport`), sets `DiveResult` + `AllDeadCountdown` 12..1, then teleports the team to a reserved
+  server of this place (live only; Studio just prints and ends the run). State crosses over in MemoryStore
+  `SpinetinglerQuota_v1` (key UserId, matched by the `quotaParty` teleport data, TTL 15 min, deleted on read).
+  ReplicatedStorage attributes: QuotaIndex/Target/Haul/Dive/Dives/Streak. The profile keeps `bestStreak`.
+- Boreholes (TombGenerator `buildBorehole`): every BOREHOLE_EVERY (15) rooms, in any room but Narrow Passages and the
+  maze/mansion (halls included: skipping them pushed it many rooms back). Hold E on `ExtractPrompt` (2.5 s):
+  `extractAt` banks carried loot (`LootTools.carried`) + ore (`OreAxe:Invoke("extract", plr)`, Studio-only OreSystem:
+  sells the satchel, returns its worth x oreValue) x `DepthMult`, hauls downed teammates within HAUL_RANGE, sets the
+  player's `Extracted`, pulls the body up and destroys it (Died does NOT fire; SpinetinglerSpectate/Progress watch
+  `Extracted`). Dying drops what you carry (QuotaService.note "death" records it for MOST GREEDY).
+- Loot + toys: `ServerScriptService.LootTools` builds every carryable as a part-built Tool tagged `PickupItem`
+  (loot also `LootItem` with Value/Weight). Noisy ones fire `ServerStorage.CreatureNoise`. Carry weight slows you
+  (SpinetinglerSprint). Hotbar slots = BASE_SLOTS 4 + GearSatchel.
+- Shop (gear bench on the street, StagingService HANDLERS.buy -> `ShopService.buy`, SHOP tab in StagingClient): spends
+  via Economy only. Gear tiers saved in profile `gear` and published as GearAxe/GearFlash/GearSatchel (axe: chop
+  power in TombGenerator, fewer ore hits in OreSystem; flash: BruteAI + SpinetinglerFlashlight cooldown). Bought medkits
+  also count in `BoughtMedkits`, which ClassService adds back if you change class. Flare/camera call
+  `ServerStorage.BruteFlare` (BruteAI: blinds the Brute if chasing, in range, line of sight); battery sets `FlashRefillAt`.
+- Le Dormeur: TombGenerator builds bone walls (tag `DormeurNest`, from room NEST_FROM 8, NEST_GAP 10, NEST_CHANCE) with
+  grave goods. `DormeurAI` fills each wall's Stir from sprint/walk near it (crouch silent), CreatureNoise and voice
+  (`DormeurVoice` remote: the client's own mic PeakLevel via AudioAnalyzer, validated + rate-limited; a cheater can
+  only hide themself). At 1 it wakes: an invisible anchored `DormeurRoot` (tag `Dormeur`) hunts the loudest player for
+  HUNT_TIME, LEASH from the wall; a catch = KilledBy "Dormeur" + Health 0 (downed). `DormeurClient` breathes the walls
+  and draws `DormeurModel` (part-built centipede, BulkMoveTo). Luau gotcha that broke the hunt: `a and f()` keeps only
+  f's FIRST return value (use `select`). Entity Index entry `Dormeur` (CASE 11); preview baked into EntityModels in
+  Studio from `DormeurModel.rest()`, NOT yet in the repo's EntityModels.rbxm (re-export it, then copy registry +
+  EntityModels into the lobby place).
+- Studio-only edits (not in the repo): OreSystem (`"extract"` command, axe tier on hits), OreConfig STATIONS.firstRoom
+  = math.huge (the ore sale stations are gone: ore pays at the borehole).
+- Testing solo: `ServerStorage.AdminTeleportToCave:Invoke(p, 16)` reaches the first borehole; hold its prompt from the
+  client (camera aimed at the Harness, `InputHoldBegin`, 3 s). Wake a wall with `CreatureNoise:Fire(p, hole, 140)`.
+  Give the body MaxHealth 1e6 first, or the Brute (out by then) downs you.
+
 ## Horror UI
 - `ReplicatedStorage.HorrorUI` (ModuleScript): palette (`Colors`), fonts (Oswald, SpecialElite,
   RobotoMono), uploaded textures (grain 92290643447953, scratches 115715235297516, scanlines

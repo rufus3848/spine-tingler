@@ -144,6 +144,7 @@ local FLASHES_TO_BLIND = 1 -- F flashes (into its face, within FLASH_WINDOW seco
 local FLASH_WINDOW = 10 -- seconds; the flash counter resets if you wait longer
 local BLIND_TIME = 2
 local FLASH_RANGE = 60 -- studs (the flashlight beam reaches 60)
+local FLASH_TIER_SPEEDUP = 2 -- seconds off the flash recharge for each flashlight tier bought at the street shop
 local FLASH_CONE = 35 -- degrees either side of where you are looking
 
 local ATTACK_DAMAGE = 34
@@ -1887,8 +1888,13 @@ flashRemote.OnServerEvent:Connect(function(plr, look, chargeTime)
 	if typeof(look) ~= "Vector3" or look.Magnitude ~= look.Magnitude or look.Magnitude < 0.1 then
 		return
 	end
-	local now = os.clock()
-	if now - (lastFlash[plr] or 0) < 9.5 then -- the flash recharges for 10 s (a little slack for lag)
+	-- the flash recharges for 10 s (a little slack for lag); each flashlight tier bought at the street
+	-- shop takes FLASH_TIER_SPEEDUP off, and a battery (LootTools: FlashRefillAt) recharges it at once
+	local now = workspace:GetServerTimeNow()
+	local gap = 9.5 - FLASH_TIER_SPEEDUP * math.max(0, (plr:GetAttribute("GearFlash") or 1) - 1)
+	local refill = plr:GetAttribute("FlashRefillAt")
+	local last = lastFlash[plr] or -math.huge
+	if now - last < gap and not (typeof(refill) == "number" and refill > last) then
 		return
 	end
 	lastFlash[plr] = now
@@ -1938,6 +1944,33 @@ end)
 Players.PlayerRemoving:Connect(function(plr)
 	lastFlash[plr] = nil
 end)
+
+-- FLARES AND THE CAMERA (LootTools): a burst of light at `pos` blinds it on the spot if it's within
+-- `range` and nothing solid is in between (only while it's chasing, and not during its grace)
+local flareFn = Instance.new("BindableFunction")
+flareFn.Name = "BruteFlare"
+flareFn.OnInvoke = function(plr, pos, range)
+	local m = M
+	if not (m and m.model.Parent) or cycle ~= "Chasing" or m.state == "Blinded" or m.state == "Grace"
+		or typeof(pos) ~= "Vector3" or typeof(range) ~= "number" then
+		return false
+	end
+	local to = m.torso.Position - pos
+	if to.Magnitude > range then
+		return false
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { m.model, plr and plr.Character }
+	params.RespectCanCollide = true
+	if workspace:Raycast(pos, to, params) then
+		return false
+	end
+	dprint("a flare blinded it")
+	blind(m)
+	return true
+end
+flareFn.Parent = game:GetService("ServerStorage")
 
 --// CRAWLING UNDER LOW CEILINGS --------------------------------
 -- In the tight passages the ceiling is low, so it drops onto all fours and crawls.

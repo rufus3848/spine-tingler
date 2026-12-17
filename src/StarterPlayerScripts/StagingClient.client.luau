@@ -44,6 +44,7 @@ local ClassConfig = require(ReplicatedStorage:WaitForChild("ClassConfig"))
 local ClassUI = require(ReplicatedStorage:WaitForChild("ClassUI"))
 local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
 local DifficultyConfig = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
+local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 local make, tween, label = HorrorUI.make, HorrorUI.tween, HorrorUI.label
 
@@ -59,6 +60,7 @@ local FADE_AFTER_ALL_READY = 2.2 -- seconds after THE TEAM IS READY before the s
 local TABS = {
 	{ id = "class", label = "CLASS" },
 	{ id = "gear", label = "GEAR" },
+	{ id = "shop", label = "SHOP" },
 	{ id = "difficulty", label = "DIFFICULTY" },
 }
 
@@ -604,6 +606,59 @@ local function run()
 		end
 	end
 
+	--// SHOP tab (the gear bench: QuotaConfig.SHOP, bought with FUNDS through ShopService)
+	local function money(n)
+		local str = tostring(math.floor(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse()
+		return "£" .. (str:sub(1, 1) == "," and str:sub(2) or str)
+	end
+	local SHOP_HEADS = { supply = "// SUPPLIES  (FOR THIS DIVE)", gear = "// GEAR  (YOURS FOR GOOD)", fun = "// FUN STUFF  (FOR THIS DIVE)" }
+	builders.shop = function(page)
+		local head = label(page, "", F.heading, 18, C.text, { Size = UDim2.new(1, -8, 0, 24), LayoutOrder = 0, ZIndex = 12 })
+		local cards, order, lastKind = {}, 1, nil
+		for _, def in ipairs(QuotaConfig.SHOP) do
+			if def.kind ~= lastKind then
+				lastKind = def.kind
+				order += 1
+				HorrorUI.tag(page, SHOP_HEADS[def.kind], { Size = UDim2.new(1, -8, 0, 14), LayoutOrder = order, TextColor3 = C.bloodBright, ZIndex = 12 })
+			end
+			order += 1
+			local b, stroke = card(page, 56, order)
+			label(b, def.name, F.title, 20, C.text, { Position = UDim2.fromOffset(14, 6), Size = UDim2.new(1, -150, 0, 24), ZIndex = 13 })
+			label(b, def.blurb, F.body, 12, C.muted, { Position = UDim2.fromOffset(14, 32), Size = UDim2.new(1, -150, 0, 16), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 13 })
+			local price = label(b, "", F.title, 20, C.text, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 6), Size = UDim2.fromOffset(130, 24), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
+			local status = label(b, "", F.techBold, 10, C.muted, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 34), Size = UDim2.fromOffset(130, 14), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
+			b.Activated:Connect(function()
+				if b.Active then
+					send("buy", def.id)
+				end
+			end)
+			cards[def.id] = { b = b, stroke = stroke, price = price, status = status, def = def }
+		end
+		return function()
+			local funds = player:GetAttribute("Money") or 0
+			head.Text = "FUNDS:  " .. money(funds)
+			for id, c in pairs(cards) do
+				local def = c.def
+				local cost, note
+				if def.kind == "gear" then
+					local tier = id == "satchel" and (player:GetAttribute("GearSatchel") or 0) + 1 or (player:GetAttribute(id == "axe" and "GearAxe" or "GearFlash") or 1)
+					cost = QuotaConfig.gearPrice(id, tier)
+					note = cost and ("TIER " .. (tier + 1)) or "MAXED"
+				else
+					cost = def.price
+					note = id == "medkit" and ("YOU HAVE " .. (player:GetAttribute("Medkits") or 0)) or "BUY"
+				end
+				c.price.Text = cost and money(cost) or "-"
+				local can = cost ~= nil and funds >= cost
+				c.status.Text = note
+				c.status.TextColor3 = can and C.bloodBright or C.dim
+				c.stroke.Color = can and C.charcoalLight or C.charcoal
+				c.b.Active = can
+				c.price.TextTransparency = can and 0 or 0.55
+			end
+		end
+	end
+
 	--// DIFFICULTY tab (the host picks; everyone sees the pick)
 	local function pct(x)
 		return ("x%g"):format(x)
@@ -927,6 +982,14 @@ local function run()
 								row.Text = ""
 							end
 						end
+					end
+					-- the quota: "QUOTA 2  £1,840 / £3,000  DIVE 2/3" (QuotaService)
+					local tl = sg:FindFirstChild("Title")
+					local q = ReplicatedStorage:GetAttribute("QuotaIndex")
+					if tl and q then
+						tl.Text = ("QUOTA %d   %s / %s   DIVE %d/%d"):format(q, money(ReplicatedStorage:GetAttribute("QuotaHaul") or 0),
+							money(ReplicatedStorage:GetAttribute("QuotaTarget") or 0), ReplicatedStorage:GetAttribute("QuotaDive") or 1,
+							ReplicatedStorage:GetAttribute("QuotaDives") or 3)
 					end
 					-- the difficulty the host picked (and who that is)
 					local dl = sg:FindFirstChild("Difficulty")

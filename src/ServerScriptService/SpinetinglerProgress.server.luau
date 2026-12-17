@@ -7,7 +7,7 @@
 	Remembers the deepest room each player reaches. When they die, they are paid
 	XP for it (deeper = more), they may level up, the profile is saved, and their
 	screen is sent the results (RunResults remote, shown by SpinetinglerRunResults).
-	XP is only ever paid on death, x the run's difficulty rewards (DifficultyConfig.xp:
+	XP is paid when you die or get pulled up a borehole (the player's Extracted), x the run's difficulty rewards (DifficultyConfig.xp:
 	Story x0.75 ... Hell x2.2).
 ]]
 
@@ -38,7 +38,7 @@ local function onCharacter(plr, char)
 		return
 	end
 	local paid = false
-	hum.Died:Connect(function()
+	local function settle()
 		if paid then
 			return
 		end
@@ -67,7 +67,16 @@ local function onCharacter(plr, char)
 			result.rewards = tier.mult.rewards or 1
 			resultsRemote:FireClient(plr, result)
 		end
-		print(("[Progress] %s died in room %d: +%d XP, now level %d"):format(plr.Name, best, xp, result and result.level or 0))
+		print(("[Progress] %s finished in room %d: +%d XP, now level %d"):format(plr.Name, best, xp, result and result.level or 0))
+	end
+	hum.Died:Connect(settle)
+	local conn
+	conn = plr:GetAttributeChangedSignal("Extracted"):Connect(function()
+		if plr.Character ~= char then
+			conn:Disconnect()
+		elseif plr:GetAttribute("Extracted") then
+			settle()
+		end
 	end)
 end
 

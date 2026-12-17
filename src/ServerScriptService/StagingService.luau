@@ -25,6 +25,7 @@
 	  ("ready", true | false)       ready / not ready (class and gear can't change while ready)
 	  ("toggleGear", pathId)        take that modification, or put it back
 	  ("toggleReady")               ready <-> not ready
+	  ("buy", shopId)               the gear bench's SHOP (ShopService: QuotaConfig.SHOP, paid in FUNDS)
 	  ("difficulty", tierId)        the HOST picks the difficulty (DifficultyService; anyone else is told
 	                                only the host can; changeable until the team is ready, even while ready)
 	The street's prompts (area.prompts) ask the same things: each carries StagingAction / StagingValue.
@@ -50,6 +51,8 @@ local ModService = require(ServerScriptService:WaitForChild("ModService"))
 local Profile = require(ServerScriptService:WaitForChild("PlayerProfile"))
 local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
 local DifficultyService = require(ServerScriptService:WaitForChild("DifficultyService"))
+local ShopService = require(ServerScriptService:WaitForChild("ShopService"))
+local QuotaService = require(ServerScriptService:WaitForChild("QuotaService"))
 
 --// CONFIG ------------------------------------------------------
 local TIME_LIMIT = 300 -- seconds: after this anyone not ready is made ready (an AFK player can't hold the team forever). 0 = no limit
@@ -289,6 +292,17 @@ HANDLERS.difficulty = function(plr, m, id)
 	end
 end
 
+-- the gear bench's SHOP: supplies and toys for this dive, gear for good (ShopService checks the money)
+HANDLERS.buy = function(plr, m, id)
+	if type(id) ~= "string" then
+		return
+	end
+	local ok, why = ShopService.buy(plr, id)
+	if not ok and why then
+		notice(plr, why)
+	end
+end
+
 HANDLERS.toggleReady = function(plr, m)
 	HANDLERS.ready(plr, m, not m.ready)
 end
@@ -418,6 +432,7 @@ function StagingService.run(stagingArea, list)
 	phase = "AllReady"
 	ClassService.lock()
 	DifficultyService.lock() -- (the host's pick; nobody picked = Normal)
+	QuotaService.diveStarted() -- (this quota's target is fixed now: players and difficulty are known)
 	for _, c in ipairs(promptConns) do
 		c:Disconnect()
 	end
