@@ -120,7 +120,7 @@ local function sound(kind, pos, r, volume, speed)
 	s.RollOffMode = Enum.RollOffMode.InverseTapered
 	s.RollOffMinDistance = 6
 	s.RollOffMaxDistance = 90
-	s.SoundGroup = SoundService:FindFirstChild("SpinetinglerSFXRoom") -- (the catacomb echo, if it's there)
+	s.SoundGroup = SoundService:FindFirstChild("SpinetinglerSFXRoom", true) -- (the catacomb echo, if it's there; SpinetinglerVolume moves it inside its master group)
 	local holder = ghost(Vector3.one * 0.2, CFrame.new(pos))
 	s.Parent = holder
 	holder.Parent = folder

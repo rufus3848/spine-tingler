@@ -189,8 +189,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   the old respawn revive and are no longer set; harmless, left in place.
 - `StarterCharacterScripts.Health` (Studio only) is a custom regen that never heals at 0 HP. Keep it.
 - LocalScripts directly in StarterGui re-run on every spawn.
-- BruteAI sets `ReplicatedStorage.RoundStartedAt` (server time) when the game starts running;
-  `SpinetinglerRoundWarning` shows "RUN. DON'T LET IT CATCH YOU." once per value of it.
+- BruteAI sets `ReplicatedStorage.RoundStartedAt` (server time) when the game starts running. (The
+  "RUN. DON'T LET IT CATCH YOU." warning, `SpinetinglerRoundWarning`, was removed on 17 Dec 2026: file and Studio copy.)
 - The Brute runs a cycle counted in ROOMS, not seconds (see "Brute cycle" below).
 - Studio solo tests: when everyone is dead the round ends after 8 s, so test revives with 2+ players
   (Test tab > Clients and Servers). Holding a revive from execute_luau needs the prompt ON SCREEN for that
@@ -305,6 +305,11 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   ready, and only goes once the intro's `SpinetinglerIntro` black screen exists.
 - `SpinetinglerGlitch` is now the faint red proximity overlay (tint, dark edges, scanlines, pulse when
   very close), tuned in its CONFIG; it never blocks the view.
+- Overall volume (17 Dec 2026): `StarterPlayerScripts.SpinetinglerVolume` puts every Sound with no SoundGroup into
+  `SoundService.SpinetinglerMaster` (MASTER 0.45, a CompressorSoundEffect on it) and any sound set to LOUD_AT (2) or louder,
+  i.e. the jumpscares, into `SpinetinglerLoud` inside it (x0.4 more). It moves `SpinetinglerSFXRoom` inside the master
+  too, so find that group with `SoundService:FindFirstChild("SpinetinglerSFXRoom", true)`. Sounds in any other group are
+  left alone. Tune loudness there, not in each script.
 - `SpinetinglerSFX`: layers may hold `ids` pools (random take, never the same twice running); every sound plays in the
   `SpinetinglerSFXRoom` SoundGroup (catacomb reverb, ROOM) and is muffled/delayed by distance and walls (DISTANCE).
 - `SpinetinglerPrompts` draws every ProximityPrompt (Style set to Custom on the client), touch included.

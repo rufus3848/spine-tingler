@@ -576,7 +576,7 @@ local function startGame()
 		end
 		gameRunning = true
 		ReplicatedStorage:SetAttribute("GameRunning", true)
-		-- (StarterPlayerScripts > SpinetinglerRoundWarning shows "RUN. DON'T LET IT CATCH YOU." once per round)
+		-- (when the round started; the old "RUN. DON'T LET IT CATCH YOU." warning that read this is gone)
 		ReplicatedStorage:SetAttribute("RoundStartedAt", workspace:GetServerTimeNow())
 		dprint("the game is running")
 	end)
