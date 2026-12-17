@@ -21,7 +21,7 @@ local lobbyUpdatedRemote = remotes:WaitForChild("LobbyUpdated")
 local lobbyStatusRemote = remotes:WaitForChild("LobbyStatus")
 local startGameRemote = remotes:WaitForChild("StartGame")
 
-local MAX_PLAYERS_PER_LOBBY = 4
+local MAX_PLAYERS_PER_LOBBY = 5
 
 -- The game needs to know who the host is (the host picks the difficulty on the Paris street).
 -- Before the teleport every member's UserId is written here with the host's UserId; the game's
@@ -141,6 +141,7 @@ local function sendStatusTo(player: Player)
 			name = lobby.name,
 			playerNames = playerNames,
 			isHost = lobby.hostUserId == player.UserId,
+			maxPlayers = MAX_PLAYERS_PER_LOBBY,
 		})
 	else
 		lobbyStatusRemote:FireClient(player, nil)

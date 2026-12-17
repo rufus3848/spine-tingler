@@ -1065,7 +1065,7 @@ local function drawMine()
 		mineInfo.Text = myLobby.isHost and names or (names .. "   ·   waiting for the host")
 		startButton.Visible = myLobby.isHost == true
 		startButton.Text = "START"
-		lobbyHint.Text = ("> IN LOBBY: %s   (%d / 4)"):format(string.upper(myLobby.name), #myLobby.playerNames)
+		lobbyHint.Text = ("> IN LOBBY: %s   (%d / %d)"):format(string.upper(myLobby.name), #myLobby.playerNames, myLobby.maxPlayers or 5)
 		drawClasses()
 		fetchClasses()
 	else
