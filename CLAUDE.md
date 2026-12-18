@@ -398,7 +398,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - The room carries `MazeOpen` (G*G string of "1"/"0",
   index (j-1)*G+i: walkable cell or not), `MazeCells` and `MazePitch` for monsters. Room 199 is forced to exit
   north so the block can't overlap earlier rooms (the path never heads south). The way in lines up with
-  199's doorway; the way out is a plain, unmarked gap in the far wall, and room 201 (catacombs again)
+  200's doorway (the lift); the way out is a plain, unmarked gap in the far wall, and room 202 (the mansion)
   is placed on it through the room entry's `nextC`. Big rooms carry `half` (room table) and `Half`/`Center`
   attributes; `clearItemsIn`/`roomIndexAt` use them. The maze has no `ExitPos`, so
   SpinetinglerExitMarker shows nothing there (it also hides itself whenever the room's `Biome` is "Maze").
