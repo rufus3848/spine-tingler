@@ -34,7 +34,7 @@ local FIRST_WAIT = { 8, 20 } -- seconds in a cave before the first one can come
 local BETWEEN = { 25, 50 } -- seconds between appearances (one Dig at a time, for the whole server)
 local AHEAD = { 34, 38, 30, 40, 26, 22 } -- studs in front of you it tries to burst out (closer only if the tunnel bends)
 local TRIGGER = 9 -- walk closer than this (studs) and it goes for you
-local MIN_HEIGHT, MAX_HEIGHT = 9, 24 -- it fills the tunnel, within these limits
+local MIN_HEIGHT, MAX_HEIGHT = 7, 24 -- it fills the tunnel, within these limits
 -- the floor blowing open when it breaks out (dirt explosions: bang, blast, earth raining down)
 local BURST_SOUNDS = { "rbxassetid://9114086455", "rbxassetid://9114086657", "rbxassetid://9114086583" }
 local SNIFF_SOUND = "rbxassetid://80904932277803"
@@ -275,7 +275,7 @@ local function trySpawn(plr, room, dryRun)
 
 	local dirt = RaycastParams.new()
 	dirt.FilterType = Enum.RaycastFilterType.Include
-	dirt.FilterDescendantsInstances = { workspace.Terrain }
+	dirt.FilterDescendantsInstances = { workspace.Terrain, table.unpack(CollectionService:GetTagged("CaveShell")) }
 	-- straight ahead first, then further round (the tunnels bend)
 	for _, turn in ipairs({ 0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4 }) do
 		local dir = CFrame.Angles(0, turn, 0):VectorToWorldSpace(fwd)

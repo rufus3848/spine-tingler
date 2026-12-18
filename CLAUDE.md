@@ -91,6 +91,16 @@ identical extra ModificationConfig and ModService; all removed. After any Rojo c
   `PillarKit` (base/shaft/capital). Room centrepieces: `TombChest` (long along X), `SepulchralLamp`,
   `BoneBarrel`, `FountainBasin`, `StoneUrn`, `StoneCross`, `CandleStand`, `ExpeditionTable`.
   Missing ones fall back to parts. Old room builders reach these through the `Kit` table.
+- Catacomb kit (18 Dec 2026, the Blender tombs and caves): `ServerScriptService.CatacombKit` (Studio-only ModuleScript that
+  TombGenerator and OreSystem REQUIRE: the map can't build without it) clones `ServerStorage.CatacombKit` (wall bays, props, 12 cave
+  sections) and uses MaterialVariants `CaveEarth`, `CaveFloor`, `CaveStone`, `TombStone`, `TombFlags`.
+  Caves have NO ROOTS (owner's decision). Visible cave earth has no collision; invisible `CaveWall` / `CaveFloorSolid`
+  (tag `CaveShell`) are the solid part, and terrain is packed behind them because Dig, ore and monsters read it.
+  Cave path agents: Demon radius 1.2 / height 5.5 (1.5 found no way through some sections).
+  Old versions of the changed scripts: `ServerStorage.RemovedScripts.*_BeforeCatacombKit`.
+- Glass or Reflectance on blood / water turns pale grey in the flashlight: use SmoothPlastic, Reflectance 0.
+- SpinetinglerTorchLight keeps each flame's range in its `BaseRange` attribute. Don't move it back into the weak table:
+  entries were collected and every torch shrank to nothing.
 - `MaterialService`: PBR variants `CatacombAshlarC` (Limestone, the wall stone, StudsPerTile 12),
   `CatacombFloor` (Cobblestone), and the old wall stone `CatacombLimestone` (unused, kept for reference).
 - Mesh generation refuses prompts about human remains; "carved stone skull ornaments" and
@@ -293,7 +303,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   and what is over / carried counts towards it.
 - Sales pay FUNDS at once (Economy) and call `QuotaService.earned(plr, amount)`. Surplus carries to the next quota.
   ReplicatedStorage attributes QuotaIndex/Target/Haul/Streak/Lift, DiveResult, AllDeadCountdown, LiftFell; player RunEarned, Extracted.
-- `CoffinService`: locked coffins, one every 5-15 TOMB rooms against a clear wall; on the street one per player, exactly 2
+- `CoffinService`: locked coffins, one every 5-15 TOMB rooms, only in the room's burial alcove (`room.alcove`); on the street one per player, exactly 2
   pieces, owner only (`ReservedFor` on the tools). Exactly 10 blows (Hits attribute), remote CoffinFx, tag `Coffin`.
 - `ChuteService.build(parent, cf)`: recovery chute every SELL_EVERY (25) rooms + one by each lift. Place (E at the tray), then
   the button. `ChuteService._test[model] = { place, press }`.

@@ -5,8 +5,8 @@
 	ReplicatedStorage.QuotaConfig (COFFIN, LOOT); the models are ServerStorage.StationKit.Coffin* (Blender:
 	a body, chains, a padlock and a lid already cut into pieces).
 
-	- TombGenerator asks tryRoom() for every tomb room it builds: one coffin every 5-15 rooms, against a wall,
-	  clear of props and doorways. Never in the caves, the maze, the mansion or by a lift.
+	- TombGenerator asks tryRoom() for every tomb room it builds: one coffin every 5-15 rooms, in the burial
+	  alcove TombGenerator lets into one wall of each room (room.alcove). Never in the caves, the maze, the mansion or by a lift.
 	- StagingService asks lobby() for each player on the street: their own coffin, always exactly
 	  COFFIN.lobbyPieces (2) pieces, and only they can open it and take them.
 	- Breaking one: the axe. TombGenerator works out what a swing hit (AxeConfig.findTarget) and calls hit().
@@ -172,67 +172,13 @@ end
 --// THE TOMBS -------------------------------------------------------
 local nextRoom = rng:NextInteger(CONFIG.gap[1], CONFIG.gap[2])
 
--- a clear stretch of wall in `room` (TombGenerator's room table): the coffin's CFrame, or nil
-local function wallSpot(room, DIRS, half, doors)
-	local params = OverlapParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { room.model }
-	local ray = RaycastParams.new()
-	ray.FilterType = Enum.RaycastFilterType.Include
-	ray.FilterDescendantsInstances = { room.model }
-	for _ = 1, 40 do
-		local s = rng:NextInteger(0, 3)
-		if not room.open[s] then
-			local d = DIRS[s]
-			local t = Vector3.new(-d.Z, 0, d.X)
-			local pos = room.C + d * (half - SIZE.X / 2 - rng:NextNumber(0.6, 2.2)) + t * rng:NextNumber(-half + 6, half - 6)
-			local ok = true
-			for _, door in ipairs(doors) do
-				if (Vector3.new(door.X, pos.Y, door.Z) - pos).Magnitude < CONFIG.clearance + SIZE.Z / 2 then
-					ok = false
-				end
-			end
-			local cf = CFrame.lookAt(pos, pos + t) * CFrame.Angles(0, rng:NextNumber(-0.08, 0.08), 0)
-			if ok then
-				-- the coffin itself, and room to stand and swing along its inner side
-				for _, box in ipairs({
-					{ cf * CFrame.new(0, 1.9, 0), Vector3.new(SIZE.X, 3, SIZE.Z) },
-					{ CFrame.new(pos - d * (SIZE.X / 2 + 2.2) + Vector3.new(0, 3, 0)), Vector3.new(4, 5, 5) },
-				}) do
-					for _, p in ipairs(workspace:GetPartBoundsInBox(box[1], box[2], params)) do
-						if p.CanCollide and p.Transparency < 0.95 and p.Name ~= "Floor" then
-							ok = false
-							break
-						end
-					end
-				end
-			end
-			if ok then
-				local hit = workspace:Raycast(pos + Vector3.new(0, 5, 0), Vector3.new(0, -8, 0), ray)
-				if hit and hit.Normal.Y > 0.95 and math.abs(hit.Position.Y - room.C.Y) < 0.6 then
-					return cf + Vector3.new(0, hit.Position.Y - pos.Y, 0)
-				end
-			end
-		end
-	end
-	return nil
-end
-
--- maybe a coffin in tomb room `idx`, just built. DIRS: the four walls' directions; half: middle to wall
-function CoffinService.tryRoom(room, idx, DIRS, half)
-	if idx < nextRoom or Biomes.of(idx) ~= "Tomb" or Biomes.isCave(idx) or room.passage then
+-- maybe a coffin in tomb room `idx`, just built, lying in its alcove
+function CoffinService.tryRoom(room, idx)
+	if idx < nextRoom or Biomes.of(idx) ~= "Tomb" or Biomes.isCave(idx) or room.passage or not room.alcove then -- (no spare wall for an alcove: the next room gets it)
 		return nil
 	end
-	local doors = {}
-	for _, s in ipairs({ room.entranceSide or false, room.exitSide or false }) do
-		if s then
-			table.insert(doors, room.C + DIRS[s] * half)
-		end
-	end
-	local cf = wallSpot(room, DIRS, half, doors)
-	if not cf then
-		return nil -- (no clear wall in here: the next room gets it)
-	end
+	-- (room.alcove: the foot of the wall, +Z into the room; its stone bed is 0.64 high)
+	local cf = room.alcove * CFrame.new(0, 0.64, -0.1) * CFrame.Angles(0, math.rad(90), 0)
 	nextRoom = idx + rng:NextInteger(CONFIG.gap[1], CONFIG.gap[2])
 	local n = QuotaConfig.coffinPieces(math.max(1, #Players:GetPlayers()), rng:NextNumber(), rng:NextNumber())
 	local m = build(room.model, cf, roll(n, idx), nil)

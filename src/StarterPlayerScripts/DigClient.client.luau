@@ -328,7 +328,7 @@ RunService:BindToRenderStep("DigShake", Enum.RenderPriority.Camera.Value + 2, fu
 		local from = at + Vector3.new(math.random(-12, 12), 0, math.random(-12, 12))
 		local params = RaycastParams.new()
 		params.FilterType = Enum.RaycastFilterType.Include
-		params.FilterDescendantsInstances = { workspace.Terrain }
+		params.FilterDescendantsInstances = { workspace.Terrain, table.unpack(CollectionService:GetTagged("CaveShell")) }
 		local roof = workspace:Raycast(from, Vector3.new(0, 40, 0), params)
 		if roof then
 			fxPart.CFrame = CFrame.new(roof.Position - Vector3.new(0, 0.3, 0))

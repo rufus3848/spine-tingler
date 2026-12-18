@@ -283,7 +283,7 @@ end
 
 local function spawnDemon(at)
 	local model = DemonModel.build()
-	local path = PathfindingService:CreatePath({ AgentRadius = 1.6, AgentHeight = 6.5, AgentCanJump = false, AgentCanClimb = false, WaypointSpacing = 6 })
+	local path = PathfindingService:CreatePath({ AgentRadius = 1.2, AgentHeight = 5.5, AgentCanJump = false, AgentCanClimb = false, WaypointSpacing = 6 })
 	D = { model = model, path = path, lastPlan = 0, stuckFor = 0, lastCheck = os.clock(), angeredAt = 0, lastScream = -math.huge, lastSeenTarget = os.clock() }
 	local root = model.PrimaryPart
 	D.growl = sound(GROWL_SOUND, root, true)

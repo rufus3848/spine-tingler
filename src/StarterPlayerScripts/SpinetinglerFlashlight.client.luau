@@ -35,21 +35,25 @@ local FLASH_SCREEN = 0.5 -- how white the screen goes (0 = none, 1 = fully white
 local FLASH_ROOM_LIGHT = 7 -- a burst of light all around you, not only in the beam
 local RECHARGE_DIM = 0.45 -- right after a flash the beam drops to this fraction and recovers
 
-local BRIGHTNESS = 10 -- the main beam
+local BRIGHTNESS = 3.4 -- the main beam (at NEAR_FULL studs and beyond)
 local RANGE = 60 -- how far the beam reaches (studs). 60 is the most Roblox allows for a light.
-local ANGLE = 48 -- cone width in degrees (max 180)
+local ANGLE = 42 -- cone width in degrees (max 180)
 
 -- A tight, very bright hot spot in the middle of the beam (like a real torch's reflector)
-local CORE_BRIGHTNESS = 18
-local CORE_ANGLE = 16
+local CORE_BRIGHTNESS = 2.4
+local CORE_ANGLE = 17
+-- The eye adjusts to a wall right in front of you: the beam eases down to NEAR_DIM as the thing it
+-- lands on comes closer than NEAR_FULL studs, so nearby stone never burns out to white
+local NEAR_FULL = 30
+local NEAR_DIM = 0.3
 -- A wide, dim halo around the beam (the spill light a real torch leaks)
-local SPILL_BRIGHTNESS = 1.4
-local SPILL_ANGLE = 120
+local SPILL_BRIGHTNESS = 2
+local SPILL_ANGLE = 96
 local COLOR = Color3.fromRGB(255, 246, 228) -- neutral white, slightly warm
 
 -- Light bouncing off whatever the beam hits, softly lighting the area around it
 -- (this is what makes it look real instead of a cut-out circle)
-local BOUNCE_BRIGHTNESS = 1.1
+local BOUNCE_BRIGHTNESS = 0.8
 local BOUNCE_RANGE = 16
 
 -- The torch is held in your right hand, below the camera, and aims at your crosshair.
@@ -157,6 +161,7 @@ rayParams.FilterType = Enum.RaycastFilterType.Exclude
 rayParams.RespectCanCollide = false
 local bounceAmt = 0 -- 0..1, how strongly the beam is landing on something close
 local swayT = 0
+local near = 1 -- NEAR_DIM..1, from how far away the beam lands
 
 local clickSound
 if CLICK_SOUND_ID ~= "" then
@@ -211,6 +216,9 @@ RunService:BindToRenderStep("SpinetinglerFlashlight", Enum.RenderPriority.Camera
 	-- bounce light: just in front of where the beam lands, brighter the closer the surface
 	local hit = workspace:Raycast(part.Position, part.CFrame.LookVector * RANGE, rayParams)
 	local want = 0
+	local dist = hit and (hit.Position - part.Position).Magnitude or RANGE
+	local wantNear = NEAR_DIM + (1 - NEAR_DIM) * math.clamp(dist / NEAR_FULL, 0, 1)
+	near += (wantNear - near) * (1 - math.exp(-9 * dt))
 	if hit then
 		local d = (hit.Position - part.Position).Magnitude
 		want = (1 - d / RANGE) ^ 1.5
@@ -301,8 +309,8 @@ RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 	local tierLight = 1 + TIER_BRIGHTER * tierExtra()
-	spot.Brightness = BRIGHTNESS * tierLight * recharge + (FLASH_BRIGHTNESS - BRIGHTNESS) * k
-	core.Brightness = CORE_BRIGHTNESS * tierLight * recharge + (FLASH_BRIGHTNESS - CORE_BRIGHTNESS) * k
+	spot.Brightness = BRIGHTNESS * tierLight * recharge * near + (FLASH_BRIGHTNESS - BRIGHTNESS) * k
+	core.Brightness = CORE_BRIGHTNESS * tierLight * recharge * near + (FLASH_BRIGHTNESS - CORE_BRIGHTNESS) * k
 	spill.Brightness = SPILL_BRIGHTNESS * recharge + 4 * k
 	bounce.Brightness = BOUNCE_BRIGHTNESS * bounceAmt * (recharge + 6 * k)
 	spot.Angle = ANGLE + (FLASH_ANGLE - ANGLE) * k

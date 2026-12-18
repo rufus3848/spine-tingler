@@ -50,6 +50,7 @@ local InventoryService = require(game:GetService("ServerScriptService"):WaitForC
 local CoffinService = require(game:GetService("ServerScriptService"):WaitForChild("CoffinService"))
 local ChuteService = require(game:GetService("ServerScriptService"):WaitForChild("ChuteService"))
 local ElevatorService = require(game:GetService("ServerScriptService"):WaitForChild("ElevatorService"))
+local CatacombKit = require(game:GetService("ServerScriptService"):WaitForChild("CatacombKit")) -- (the Blender walls, props and caves)
 
 if not RunService:IsServer() then
 	warn("[Tomb] This must be a normal Script in ServerScriptService, not a LocalScript (and not inside another script).")
@@ -62,7 +63,7 @@ local ROOMS_AHEAD = 5
 local ROOMS_BEHIND = 5
 
 -- Darkness: the flashlight should be the player's main light source
-local AMBIENT = Color3.fromRGB(3, 3, 5)
+local AMBIENT = Color3.fromRGB(56, 52, 50)
 local FOG_END = 90
 local TORCHES_PER_ROOM = 1
 local TORCH_CHANCE = 0.5
@@ -89,7 +90,6 @@ local PASSAGE_MAX_LENGTH = 3 -- a run of passages is 1..this many rooms long
 local PASSAGE_MIN_WIDTH = 6 -- studs; the narrowest tunnels
 local PASSAGE_MAX_WIDTH = 9
 local PASSAGE_CEILING = 10 -- studs; low ceiling over the passages
-local CAVE_TUNNEL_RADIUS = 4.5 -- studs; the dirt tunnels are about twice this tall at the doorways, widening to about 4x in the middle
 local CAVE_CHAMBER_CHANCE = 0.8 -- chance a cave cell opens into a small chamber halfway (where Dig can come up)
 local BIG_ROOM_CHANCE = 0.2 -- chance that a huge room begins here (long halls and 2x2 grand halls)
 local SYRINGE_CHANCE = 0.06 -- chance each new room (after the first) has a stamina syringe: about 1 room in 16
@@ -130,9 +130,9 @@ local MAZE_STONE_DARK = Color3.fromRGB(58, 58, 62) -- the darkest blocks
 local MAZE_FLOOR = Color3.fromRGB(56, 56, 58)
 local MAZE_VARIANT = "MazeStoneBrick" -- MaterialService variant on Brick (lives in the place file)
 
-local STONE = Color3.fromRGB(150, 138, 114) -- pale catacomb limestone
+local STONE = Color3.fromRGB(215, 206, 190) -- pale catacomb limestone (a tint over the TombStone texture)
 local DARK_STONE = Color3.fromRGB(88, 80, 68)
-local FLOOR = Color3.fromRGB(96, 88, 76)
+local FLOOR = Color3.fromRGB(205, 197, 184) -- (a tint over the TombFlags texture)
 local WALL_MATERIAL = Enum.Material.Limestone
 local BONE = Color3.fromRGB(215, 205, 185)
 local GOLD = Color3.fromRGB(235, 185, 50)
@@ -197,7 +197,7 @@ end
 -- the walls, CatacombFloor on Cobblestone). They live only in the place file; without them parts
 -- just keep their plain material. (The wall stone's block size is its StudsPerTile, set to 12 in
 -- MaterialService: bigger = bigger blocks. The old, blockier wall stone is CatacombLimestone.)
-local WALL_STONE = "CatacombAshlarC"
+local WALL_STONE = "TombStone"
 local MaterialService = game:GetService("MaterialService")
 local hasVariant = {}
 local function surface(p, variant)
@@ -247,7 +247,7 @@ local function flame(parent, pos, scale)
 	fire.Parent = f
 
 	local light = Instance.new("PointLight")
-	light.Color = Color3.fromRGB(255, 136, 58)
+	light.Color = Color3.fromRGB(255, 178, 106)
 	light.Range = TORCH_RANGE * math.max(scale, 0.55)
 	light.Brightness = TORCH_BRIGHTNESS * scale
 	light.Shadows = scale >= 1 -- torches and sconces cast real shadows; small candles don't (cheaper)
@@ -291,7 +291,7 @@ local function addSconce(m, C, entrance, exit, open)
 	end
 	local s = sides[rng:NextInteger(1, #sides)]
 	local d, t = DIRS[s], tangentOf(s)
-	local wallPos = C + d * (HALF - 0.2) + t * (rng:NextNumber(-3, 3)) + up(10.5)
+	local wallPos = C + d * (HALF - 1.35) + up(12.4) -- (on the pier in the middle of the wall)
 	mk(m, "SconcePlate", orient(s, 1.2, 1.6, 0.3), CFrame.new(wallPos), IRON, Enum.Material.Metal, { CanCollide = false })
 	mk(m, "SconceArm", orient(s, 0.25, 0.25, 1.6), CFrame.new(wallPos - d * 0.8), IRON, Enum.Material.Metal, { CanCollide = false })
 	mk(m, "SconceCup", Vector3.new(0.9, 0.5, 0.9), CFrame.new(wallPos - d * 1.5 + up(0.1)), IRON, Enum.Material.Metal, { CanCollide = false })
@@ -300,28 +300,36 @@ local function addSconce(m, C, entrance, exit, open)
 end
 
 --// ROOM SHELL --------------------------------------------------
-local function buildShell(model, C, entranceSide, exitSide, open)
-	surface(mk(model, "Floor", Vector3.new(CELL, 2, CELL), CFrame.new(C + up(-1)), FLOOR, Enum.Material.Cobblestone), "CatacombFloor")
-	mk(model, "Ceiling", Vector3.new(CELL, 2, CELL), CFrame.new(C + up(H + 1)), DARK_STONE, Enum.Material.Rock)
+-- (these flat parts are what's solid, and what keeps the void out; CatacombKit.walls covers them in stonework.
+-- Their names matter: the intro, the brute and the decay below look for them)
+local function buildShell(model, C, entranceSide, exitSide, open, alcove)
+	surface(mk(model, "Floor", Vector3.new(CELL, 2, CELL), CFrame.new(C + up(-1)), FLOOR, Enum.Material.Cobblestone), "TombFlags")
+	surface(mk(model, "Ceiling", Vector3.new(CELL, 2, CELL), CFrame.new(C + up(H + 1)), DARK_STONE, WALL_MATERIAL), WALL_STONE)
 
 	for s = 0, 3 do
 		local d = DIRS[s]
 		local t = tangentOf(s)
 		local base = C + d * (CELL / 2 - WALL_T / 2)
 		local len = (s % 2 == 0) and CELL or (CELL - 2 * WALL_T)
+		local function wall(a, b, y0, y1, depth, out)
+			surface(mk(model, "Wall", orient(s, b - a, y1 - y0, depth or WALL_T), CFrame.new(base + d * (out or 0) + t * ((a + b) / 2) + up((y0 + y1) / 2)), STONE, WALL_MATERIAL), WALL_STONE)
+		end
 
 		if open and open[s] then
 			-- joins the next part of a big room: no wall at all
 		elseif s == entranceSide or s == exitSide then
-			local seg = (len - DW) / 2
-			local off = DW / 2 + seg / 2
-			for _, sign in ipairs({ -1, 1 }) do
-				surface(mk(model, "Wall", orient(s, seg, H, WALL_T), CFrame.new(base + t * (off * sign) + up(H / 2)), STONE, WALL_MATERIAL), WALL_STONE)
-			end
-			-- (the lintel is one dressed stone, left plain: inscriptions are cut into it)
-			mk(model, "Lintel", orient(s, DW, H - DH, WALL_T), CFrame.new(base + up(DH + (H - DH) / 2)), STONE, WALL_MATERIAL)
+			wall(-len / 2, -DW / 2, 0, H)
+			wall(DW / 2, len / 2, 0, H)
+			surface(mk(model, "Lintel", orient(s, DW, H - DH - 0.1, WALL_T), CFrame.new(base + up(DH + 0.1 + (H - DH - 0.1) / 2)), STONE, WALL_MATERIAL), WALL_STONE)
+		elseif alcove and alcove.side == s then
+			-- the burial alcove is let into the wall: a hole for it, closed off behind
+			local a, half, top, deep = alcove.at, CatacombKit.ALCOVE_HALF, CatacombKit.ALCOVE_TOP, CatacombKit.ALCOVE_DEPTH
+			wall(-len / 2, a - half, 0, H)
+			wall(a + half, len / 2, 0, H)
+			wall(a - half, a + half, top, H)
+			wall(a - half, a + half, 0, top, WALL_T - deep, deep / 2)
 		else
-			surface(mk(model, "Wall", orient(s, len, H, WALL_T), CFrame.new(base + up(H / 2)), STONE, WALL_MATERIAL), WALL_STONE)
+			wall(-len / 2, len / 2, 0, H)
 		end
 	end
 
@@ -331,6 +339,12 @@ local function buildShell(model, C, entranceSide, exitSide, open)
 	for _, c in ipairs(CORNERS) do
 		surface(mk(model, "CornerPost", Vector3.new(WALL_T, H, WALL_T), CFrame.new(C + Vector3.new(c.X * k, H / 2, c.Z * k)), STONE, WALL_MATERIAL), WALL_STONE)
 	end
+end
+
+-- the foot of wall `s` of the room at C, in its middle, +Z into the room (how CatacombKit's bays stand)
+local function wallBase(C, s)
+	local at = C + DIRS[s] * HALF
+	return CFrame.lookAt(at, at + DIRS[s])
 end
 
 --// ITEMS: AXE, PICKUPS, DROPPING -------------------------------
@@ -747,7 +761,7 @@ local function makeAxeFromParts(handleCF)
 	attach("FlareLow", Vector3.new(0.3, 0.45, 1.0), CFrame.new(0, Y - 0.725, -1.25) * CFrame.Angles(math.pi, 0, 0), RED, Enum.Material.SmoothPlastic, { Shape = Enum.PartType.Wedge, Reflectance = 0.07 })
 	-- the honed edge: a band of bare steel ground back from the paint, bright at the very edge
 	attach("Bevel", Vector3.new(0.2, 1.9, 0.26), CFrame.new(0, Y, -1.83), STEEL, Enum.Material.Metal, { Reflectance = 0.15 })
-	attach("Edge", Vector3.new(0.07, 1.9, 0.12), CFrame.new(0, Y, -2.0), EDGE, Enum.Material.Metal, { Reflectance = 0.35 })
+	attach("Edge", Vector3.new(0.07, 1.9, 0.12), CFrame.new(0, Y, -2.0), EDGE, Enum.Material.Metal, { Transparency = 0.25 })
 
 	-- the pick spike on the back, tapering to a point and dipping slightly
 	attach("SpikeBase", Vector3.new(0.4, 0.56, 0.5), CFrame.new(0, Y, 0.6), RED, Enum.Material.SmoothPlastic, PAINT)
@@ -1096,7 +1110,6 @@ end
 -- Props stay out of the central cross so doorways are never blocked
 
 -- 1. Pillar Hall
-local kitPillar -- (the stone pillar kit, defined with the other kit pieces further down)
 -- The mesh kit's helpers, filled in further down (the room builders here are older than them):
 -- prop, floorProp, skull, femur, piece (a PillarKit piece), memorial, flame
 local Kit = {}
@@ -1109,18 +1122,18 @@ local function pillarHall(m, C)
 		for _, sz in ipairs(coords) do
 			local pos = C + Vector3.new(sx, 0, sz)
 			local broken = rng:NextNumber() < 0.2
-			local hgt = broken and rng:NextNumber(4, 10) or H
 			local clad = math.abs(sx) == 12 and math.abs(sz) == 12
-			if kitPillar(m, pos, hgt, 4.5, broken, clad) then
-				-- (the meshes are just looks: an invisible column keeps people out of them)
-				mk(m, broken and "BrokenPillar" or "Pillar", Vector3.new(3.4, hgt, 3.4), CFrame.new(pos + up(hgt / 2)), STONE, Enum.Material.Slate, { Transparency = 1 })
-			elseif broken then
-				mk(m, "PillarBase", Vector3.new(4.4, 1, 4.4), CFrame.new(pos + up(0.5)), DARK_STONE, Enum.Material.Slate)
-				mk(m, "BrokenPillar", Vector3.new(3, hgt, 3), CFrame.new(pos + up(1 + hgt / 2)) * CFrame.Angles(0, rng:NextNumber(0, 6), 0), STONE, Enum.Material.Slate)
-			else
-				mk(m, "PillarBase", Vector3.new(4.4, 1, 4.4), CFrame.new(pos + up(0.5)), DARK_STONE, Enum.Material.Slate)
-				mk(m, "Pillar", Vector3.new(3, H - 2, 3), CFrame.new(pos + up(1 + (H - 2) / 2)), STONE, Enum.Material.Slate)
-				mk(m, "PillarCap", Vector3.new(4.4, 1, 4.4), CFrame.new(pos + up(H - 0.5)), DARK_STONE, Enum.Material.Slate)
+			local turn = CFrame.new(pos) * CFrame.Angles(0, rng:NextInteger(0, 3) * math.pi / 2, 0)
+			CatacombKit.place(m, broken and "PillarBroken" or rng:NextNumber() < 0.45 and "PillarDry" or "PillarDressed", turn)
+			local hgt = broken and 5 or H
+			mk(m, broken and "BrokenPillar" or "Pillar", Vector3.new(3.4, hgt, 3.4), CFrame.new(pos + up(hgt / 2)), STONE, WALL_MATERIAL, { Transparency = 1 })
+			if clad and not broken then
+				for k = 0, 3 do
+					local dir = CFrame.Angles(0, k * math.pi / 2, 0).LookVector
+					local at = pos + dir * 2.15 + up(4.6)
+					Kit.prop(m, "BoneWallEnds", CFrame.lookAt(at, at - dir), Vector3.new(3.6, 6.4, 0.9)) -- (front, +Z, faces out)
+					Kit.skull(m, pos + dir * 2.25 + up(8.4), dir, 1.1, true, true)
+				end
 			end
 		end
 	end
@@ -1168,30 +1181,7 @@ end
 -- 3. Catacomb Niches (coffin slots stacked along the walls)
 local memorialUrns -- (below)
 local function catacomb(m, C)
-	memorialUrns(m, C)
-	local offs = {}
-	local o = DW / 2 + 4.5
-	while o <= HALF - 2.2 do
-		table.insert(offs, o)
-		table.insert(offs, -o)
-		o += 4.4
-	end
-	for s = 0, 3 do
-		local d, t = DIRS[s], tangentOf(s)
-		for _, off in ipairs(offs) do
-			for row = 0, 2 do
-				local pos = C + d * (HALF - 1) + t * off + up(1.5 + row * 3.6)
-				mk(m, "Niche", orient(s, 4, 2.8, 2), CFrame.new(pos), Color3.fromRGB(28, 23, 20), Enum.Material.Wood)
-				if rng:NextNumber() < 0.5 then
-					local along = (s % 2 == 0) and CFrame.new() or CFrame.Angles(0, math.rad(90), 0)
-					Kit.femur(m, CFrame.new(pos - d * 1.2 + t * rng:NextNumber(-1.2, 1.2) + up(rng:NextNumber(-0.8, 0.8))) * along * CFrame.Angles(0, rng:NextNumber(-0.5, 0.5), 0), rng:NextNumber(1.5, 2.6), 0.4)
-				end
-				if row == 2 and rng:NextNumber() < 0.35 then
-					Kit.skull(m, pos + up(1.95) - d * 0.2, -d, 1, true, rng:NextNumber() < 0.5)
-				end
-			end
-		end
-	end
+	memorialUrns(m, C) -- (the niches themselves are the walls: CatacombKit.walls)
 end
 
 -- (the forgotten memorial room: funerary urns stand about the floor)
@@ -1205,43 +1195,31 @@ end
 
 -- 4. Blood Pool
 local function bloodPool(m, C)
-	mk(m, "PoolRim", Vector3.new(0.6, 28, 28), CFrame.new(C + up(0.3)) * CFrame.Angles(0, 0, math.rad(90)), DARK_STONE, Enum.Material.Slate, {
+	CatacombKit.place(m, "PoolRim", CFrame.new(C))
+	mk(m, "PoolRim", Vector3.new(0.6, 27, 27), CFrame.new(C + up(0.3)) * CFrame.Angles(0, 0, math.rad(90)), DARK_STONE, Enum.Material.Slate, {
 		Shape = Enum.PartType.Cylinder,
 	})
-	mk(m, "Blood", Vector3.new(0.2, 23, 23), CFrame.new(C + up(0.7)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(110, 5, 5), Enum.Material.Glass, {
+	mk(m, "Blood", Vector3.new(0.1, 23.4, 23.4), CFrame.new(C + up(0.66)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(58, 4, 4), Enum.Material.SmoothPlastic, {
 		Shape = Enum.PartType.Cylinder,
-		Reflectance = 0.2,
 		CanCollide = false,
 	})
 	for _ = 1, 10 do
 		local a, r = rng:NextNumber(0, math.pi * 2), rng:NextNumber(16, 31)
 		local dia = rng:NextNumber(2, 6)
-		mk(m, "Splat", Vector3.new(0.05, dia, dia), CFrame.new(C + Vector3.new(math.cos(a) * r, 0.05, math.sin(a) * r)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(80, 4, 4), Enum.Material.SmoothPlastic, {
+		mk(m, "Splat", Vector3.new(0.05, dia, dia), CFrame.new(C + Vector3.new(math.cos(a) * r, 0.05, math.sin(a) * r)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(44, 4, 4), Enum.Material.SmoothPlastic, {
 			Shape = Enum.PartType.Cylinder,
 			CanCollide = false,
 		})
 	end
 	for _ = 1, 8 do
 		local a, r = rng:NextNumber(0, math.pi * 2), rng:NextNumber(15, 30)
-		mk(m, "Bone", Vector3.new(rng:NextNumber(1.2, 2.4), 0.4, 0.4), CFrame.new(C + Vector3.new(math.cos(a) * r, 0.2, math.sin(a) * r)) * CFrame.Angles(0, rng:NextNumber(0, 6), 0), BONE, Enum.Material.Slate, {
-			CanCollide = false,
-		})
+		Kit.femur(m, CFrame.new(C + Vector3.new(math.cos(a) * r, 0.2, math.sin(a) * r)) * CFrame.Angles(0, rng:NextNumber(0, 6), 0), rng:NextNumber(1.6, 2.6), 0.36)
 	end
 end
 
 -- 5. Statue Hall
 local function statue(m, pos, C)
-	local cf = CFrame.lookAt(pos, Vector3.new(C.X, pos.Y, C.Z))
-	local marble = Color3.fromRGB(150, 145, 135)
-	mk(m, "StatuePedestal", Vector3.new(4, 1.6, 4), cf * CFrame.new(0, 0.8, 0), DARK_STONE, Enum.Material.Slate)
-	mk(m, "StatueBody", Vector3.new(2.6, 5, 1.5), cf * CFrame.new(0, 4.1, 0), marble, Enum.Material.Marble)
-	mk(m, "StatueHead", Vector3.new(1.6, 1.8, 1.6), cf * CFrame.new(0, 7.5, 0), marble, Enum.Material.Marble)
-	for _, sgn in ipairs({ -1, 1 }) do
-		mk(m, "StatueArm", Vector3.new(0.8, 4, 0.8), cf * CFrame.new(1.7 * sgn, 4.3, 0) * CFrame.Angles(0, 0, -math.rad(8) * sgn), marble, Enum.Material.Marble)
-		mk(m, "StatueEye", Vector3.new(0.25, 0.25, 0.1), cf * CFrame.new(0.4 * sgn, 7.6, -0.83), Color3.fromRGB(255, 0, 0), Enum.Material.Neon, {
-			CanCollide = false,
-		})
-	end
+	CatacombKit.place(m, "Statue", CFrame.lookAt(pos, Vector3.new(C.X, pos.Y, C.Z)), rng:NextNumber(0.95, 1.1), true)
 end
 
 -- (with the Barrel of Passion in the middle: a great drum of stacked bones banded with skulls)
@@ -1254,40 +1232,20 @@ end
 
 -- 6. Treasure Vault
 local function goldPile(m, pos, radius)
-	local layers = { { 1.0, 1.2 }, { 0.68, 1.2 }, { 0.36, 1.0 } }
-	local y = 0
-	for _, l in ipairs(layers) do
-		mk(m, "GoldMound", Vector3.new(l[2], radius * 2 * l[1], radius * 2 * l[1]), CFrame.new(pos + up(y + l[2] / 2)) * CFrame.Angles(0, 0, math.rad(90)), GOLD, Enum.Material.Metal, {
+	CatacombKit.place(m, "GoldHeap", CFrame.new(pos) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0), radius / 3.9, true)
+	for _ = 1, 8 do
+		local a, r = rng:NextNumber(0, math.pi * 2), rng:NextNumber(radius * 1.05, radius * 1.5)
+		mk(m, "Gold", Vector3.new(0.08, 0.6, 0.6), CFrame.new(pos + Vector3.new(math.cos(a) * r, 0.05, math.sin(a) * r)) * CFrame.Angles(0, 0, math.rad(90)), GOLD:Lerp(Color3.new(0, 0, 0), 0.25), Enum.Material.Metal, {
 			Shape = Enum.PartType.Cylinder,
-		})
-		y += l[2]
-	end
-	for _ = 1, 14 do
-		local a, r = rng:NextNumber(0, math.pi * 2), rng:NextNumber(radius * 0.9, radius * 1.5)
-		local sz = rng:NextNumber(0.5, 1.1)
-		mk(m, "Gold", Vector3.new(sz * 1.5, sz * 0.4, sz * 1.5), CFrame.new(pos + Vector3.new(math.cos(a) * r, sz * 0.2, math.sin(a) * r)) * CFrame.Angles(0, rng:NextNumber(0, 6), 0), GOLD, Enum.Material.Metal, {
 			CanCollide = false,
 		})
 	end
-	local glow = mk(m, "GoldGlow", Vector3.new(0.5, 0.5, 0.5), CFrame.new(pos + up(4)), GOLD, Enum.Material.Neon, {
-		Transparency = 1,
-		CanCollide = false,
-	})
-	local light = Instance.new("PointLight")
-	light.Color = Color3.fromRGB(255, 200, 100)
-	light.Range = 12
-	light.Brightness = 0.25
-	light.Shadows = false
-	light.Parent = glow
 end
 
 local function chest(m, pos)
 	local cf = CFrame.new(pos) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0)
-	mk(m, "ChestBody", Vector3.new(4, 2, 2.6), cf * CFrame.new(0, 1, 0), WOOD, Enum.Material.Wood)
-	mk(m, "ChestLid", Vector3.new(4.1, 1, 2.7), cf * CFrame.new(0, 2.5, 0), WOOD, Enum.Material.Wood)
-	for _, sgn in ipairs({ -1, 1 }) do
-		mk(m, "ChestBand", Vector3.new(0.5, 3.1, 2.8), cf * CFrame.new(1.4 * sgn, 1.55, 0), IRON, Enum.Material.Metal)
-	end
+	CatacombKit.place(m, "Chest", cf, nil, true)
+	CatacombKit.place(m, "ChestBands", cf)
 end
 
 local function treasureVault(m, C)
@@ -1311,16 +1269,18 @@ local function altar(m, C, info)
 	local s = free[rng:NextInteger(1, #free)]
 	local d, t = DIRS[s], tangentOf(s)
 
-	mk(m, "AltarBase", orient(s, 14, 3.5, 6), CFrame.new(C + d * (HALF - 3) + up(1.75)), STONE, Enum.Material.Slate)
-	mk(m, "AltarTop", orient(s, 15, 0.8, 7), CFrame.new(C + d * (HALF - 3.5) + up(3.9)), DARK_STONE, Enum.Material.Slate)
+	local altarAt = C + d * (HALF - 4.8)
+	CatacombKit.place(m, "Altar", CFrame.lookAt(altarAt, altarAt - d))
+	mk(m, "AltarBase", orient(s, 14, 7.2, 6.4), CFrame.new(altarAt + up(3.6)), STONE, WALL_MATERIAL, { Transparency = 1 })
 	for _, sign in ipairs({ -1, 1 }) do
-		candle(m, C + d * (HALF - 3.5) + t * (6.5 * sign) + up(4.3), 2.6, 0.7)
+		candle(m, C + d * (HALF - 4.8) + t * (6.5 * sign) + up(4.3), 2.2, 0.6)
 	end
 
 	-- benches facing the altar, with an aisle down the middle
 	for _, dist in ipairs({ 14, 22 }) do
 		for _, sign in ipairs({ -1, 1 }) do
-			mk(m, "Bench", orient(s, 10, 1.6, 1.8), CFrame.new(C + d * (HALF - dist) + t * (10.5 * sign) + up(0.8)), WOOD, Enum.Material.Wood)
+			local at = C + d * (HALF - dist) + t * (10.5 * sign)
+			CatacombKit.place(m, "Pew", CFrame.lookAt(at, at + d), 0.95, true)
 		end
 	end
 
@@ -1330,24 +1290,6 @@ local function altar(m, C, info)
 		flame(m, C + up(lamp.Size.Y + 0.3), 1) -- (just above the rim, so the bowl doesn't shade the room)
 	end
 
-	-- glowing eye on the wall
-	local eyeBase = C + d * (HALF - 0.2) + up(14)
-	local rot = (s % 2 == 0) and CFrame.Angles(0, math.rad(90), 0) or CFrame.new()
-	local function disc(name, dia, depth, color, mat)
-		return mk(m, name, Vector3.new(0.3, dia, dia), CFrame.new(eyeBase - d * depth) * rot, color, mat, {
-			Shape = Enum.PartType.Cylinder,
-			CanCollide = false,
-		})
-	end
-	local outer = disc("EyeOuter", 9, 0, Color3.fromRGB(200, 0, 0), Enum.Material.Neon)
-	disc("EyeMid", 6.3, 0.15, Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
-	disc("EyePupil", 3.3, 0.3, Color3.fromRGB(255, 20, 20), Enum.Material.Neon)
-	local light = Instance.new("PointLight")
-	light.Color = Color3.fromRGB(255, 40, 40)
-	light.Range = 14
-	light.Brightness = 0.5
-	light.Shadows = false
-	light.Parent = outer
 end
 
 -- 8. Collapsed Rubble
@@ -1355,24 +1297,14 @@ local function rubble(m, C)
 	local corners = shuffled(CORNERS)
 	for i = 1, 3 do
 		local c = corners[i]
-		for _ = 1, rng:NextInteger(10, 14) do
-			local sz = Vector3.new(rng:NextNumber(3, 7), rng:NextNumber(2, 5), rng:NextNumber(3, 7))
-			local x = math.clamp(c.X * A + rng:NextNumber(-8, 8), -33, 33)
-			local z = math.clamp(c.Z * A + rng:NextNumber(-8, 8), -33, 33)
-			local g = rng:NextInteger(65, 100)
-			local cf = CFrame.new(C + Vector3.new(x, sz.Y * 0.35, z)) * CFrame.Angles(rng:NextNumber(0, 6), rng:NextNumber(0, 6), rng:NextNumber(0, 6))
-			if not Kit.prop(m, "CaveRock", cf, math.max(sz.X, sz.Y, sz.Z), true) then
-				mk(m, "Rock", sz, cf, Color3.fromRGB(g, g - 4, g - 8), Enum.Material.Slate)
-			end
-		end
+		local at = C + Vector3.new(c.X * A, 0, c.Z * A)
+		CatacombKit.place(m, "RubbleA", CFrame.new(at) * CFrame.Angles(0, rnd(0, 6.28), 0), Vector3.new(1.35, rnd(1.2, 1.7), 1.35), true)
+		CatacombKit.place(m, "RubbleB", CFrame.new(at + Vector3.new(-c.X * rnd(5, 8), 0, rnd(-3, 3))) * CFrame.Angles(0, rnd(0, 6.28), 0), rnd(0.8, 1.1), true)
 	end
 	local c = corners[4]
 	local fallen = CFrame.new(C + Vector3.new(c.X * A, 1.5, c.Z * A)) * CFrame.Angles(0, 0, math.rad(90)) * CFrame.Angles(0, rng:NextNumber(-0.3, 0.3), 0)
-	if Kit.piece(m, "shaft", fallen, Vector3.new(3.4, 18, 3.4)) then
-		mk(m, "FallenPillar", Vector3.new(3, 18, 3), fallen, STONE, Enum.Material.Slate, { Transparency = 1 })
-	else
-		mk(m, "FallenPillar", Vector3.new(3, 18, 3), fallen, STONE, Enum.Material.Slate)
-	end
+	CatacombKit.place(m, "PillarDressed", fallen * CFrame.new(0, -9, 0), Vector3.new(0.9, 0.7, 0.9))
+	mk(m, "FallenPillar", Vector3.new(3, 18, 3), fallen, STONE, WALL_MATERIAL, { Transparency = 1 })
 
 	-- someone was here before: a table of papers and a map, a lantern still guttering, crates
 	local spot = C + Vector3.new(-c.X * 12, 0, c.Z * 26)
@@ -1398,21 +1330,16 @@ local function wellRoom(m, C, info)
 	local fpos = C + fd * (HALF - 6.5)
 	local basin = Kit.floorProp(m, "FountainBasin", fpos, CFrame.lookAt(fpos, fpos - fd).Rotation, 12, true)
 	if basin then
-		mk(m, "FountainWater", Vector3.new(basin.Size.X * 0.7, 0.1, basin.Size.Z * 0.6), CFrame.lookAt(fpos, fpos - fd) + up(basin.Size.Y * 0.62), Color3.fromRGB(10, 22, 30), Enum.Material.Glass, {
+		mk(m, "FountainWater", Vector3.new(basin.Size.X * 0.7, 0.1, basin.Size.Z * 0.6), CFrame.lookAt(fpos, fpos - fd) + up(basin.Size.Y * 0.62), Color3.fromRGB(10, 22, 30), Enum.Material.SmoothPlastic, {
 			Transparency = 0.25,
-			Reflectance = 0.2,
+			Reflectance = 0,
 			CanCollide = false,
 		})
 		Kit.memorial(m, C, fs, 0, 11, "FONTAINE DE LA SAMARITAINE")
 	end
 
-	local n, R = 14, 6
-	for i = 0, n - 1 do
-		local a = i * (math.pi * 2 / n)
-		local pos = C + Vector3.new(math.cos(a) * R, 1.75, math.sin(a) * R)
-		mk(m, "WellStone", Vector3.new(3.2, 3.5, 1.8), CFrame.lookAt(pos, Vector3.new(C.X, pos.Y, C.Z)), STONE, Enum.Material.Slate)
-	end
-	mk(m, "WellWater", Vector3.new(0.3, 9, 9), CFrame.new(C + up(2.4)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(6, 18, 28), Enum.Material.Glass, {
+	CatacombKit.place(m, "WellHead", CFrame.new(C), nil, true)
+	mk(m, "WellWater", Vector3.new(0.3, 10.6, 10.6), CFrame.new(C + up(2.2)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(6, 18, 28), Enum.Material.SmoothPlastic, {
 		Shape = Enum.PartType.Cylinder,
 		Transparency = 0.3,
 		CanCollide = false,
@@ -1423,19 +1350,16 @@ local function wellRoom(m, C, info)
 	})
 	local light = Instance.new("PointLight")
 	light.Color = Color3.fromRGB(80, 160, 200)
-	light.Range = 18
-	light.Brightness = 0.4
+	light.Range = 14
+	light.Brightness = 0.2
 	light.Shadows = false
 	light.Parent = glow
 
+	CatacombKit.place(m, "WellFrame", CFrame.new(C))
 	for _, sx in ipairs({ -8.2, 8.2 }) do
-		mk(m, "WellPost", Vector3.new(0.8, 10, 0.8), CFrame.new(C + Vector3.new(sx, 5, 0)), WOOD, Enum.Material.Wood)
+		mk(m, "WellPost", Vector3.new(0.9, 10, 0.9), CFrame.new(C + Vector3.new(sx, 5, 0)), WOOD, Enum.Material.Wood, { Transparency = 1 })
 	end
-	mk(m, "WellBeam", Vector3.new(17.2, 0.8, 0.8), CFrame.new(C + up(10)), WOOD, Enum.Material.Wood)
 	mk(m, "WellRope", Vector3.new(0.2, 5, 0.2), CFrame.new(C + up(7.4)), Color3.fromRGB(120, 100, 70), Enum.Material.Fabric, {
-		CanCollide = false,
-	})
-	mk(m, "WellBucket", Vector3.new(1.4, 1.2, 1.4), CFrame.new(C + up(4.3)), WOOD, Enum.Material.Wood, {
 		CanCollide = false,
 	})
 end
@@ -1445,23 +1369,15 @@ local function cages(m, C)
 	for _, p in ipairs(RING) do
 		if rng:NextNumber() < 0.75 then
 			local pos = C + p
-			mk(m, "CageChain", Vector3.new(0.3, H - 9, 0.3), CFrame.new(pos + up(9 + (H - 9) / 2)), IRON, Enum.Material.Metal, {
-				CanCollide = false,
-			})
-			mk(m, "CageTop", Vector3.new(3.2, 0.3, 3.2), CFrame.new(pos + up(9)), IRON, Enum.Material.Metal)
-			mk(m, "CageBottom", Vector3.new(3.2, 0.3, 3.2), CFrame.new(pos + up(5.2)), IRON, Enum.Material.Metal)
-			for ix = -1, 1 do
-				for iz = -1, 1 do
-					if not (ix == 0 and iz == 0) then
-						mk(m, "CageBar", Vector3.new(0.2, 3.7, 0.2), CFrame.new(pos + Vector3.new(ix * 1.45, 7.1, iz * 1.45)), IRON, Enum.Material.Metal)
-					end
-				end
+			local hang = CFrame.new(pos + up(rnd(4.8, 6))) * CFrame.Angles(rnd(-0.05, 0.05), rnd(0, 6.28), rnd(-0.05, 0.05))
+			CatacombKit.place(m, "Cage", hang, nil, true)
+			local top = hang.Position.Y - C.Y + 4.1
+			mk(m, "CageChain", Vector3.new(0.22, H - top, 0.22), CFrame.new(pos + up((H + top) / 2)), IRON, Enum.Material.CorrodedMetal, { CanCollide = false })
+			-- whoever was in it
+			Kit.skull(m, (hang * CFrame.new(0.3, 0.75, 0.2)).Position, Vector3.new(rnd(-1, 1), 0.1, rnd(-1, 1)).Unit, 1, true, true)
+			for _ = 1, 4 do
+				Kit.femur(m, hang * CFrame.new(rnd(-0.5, 0.5), rnd(0.3, 0.5), rnd(-0.5, 0.5)) * CFrame.Angles(rnd(-0.3, 0.3), rnd(0, 6.28), 0), rnd(1.4, 1.9), 0.32)
 			end
-			mk(m, "CageRibs", Vector3.new(1.4, 1.3, 0.8), CFrame.new(pos + up(6.1)), BONE, Enum.Material.Slate, { CanCollide = false })
-			mk(m, "CageSkull", Vector3.new(1, 1, 1), CFrame.new(pos + up(7.1)), BONE, Enum.Material.Slate, {
-				Shape = Enum.PartType.Ball,
-				CanCollide = false,
-			})
 		end
 	end
 end
@@ -1497,13 +1413,6 @@ local INSCRIPTIONS = {
 	"ICI REPOSENT SIX MILLIONS D'AMES",
 	"NE LES REVEILLE PAS",
 }
-
--- Each wall has a bone panel either side of its middle, between the doorway arch (which reaches
--- 10.5 studs out from the middle) and the corner column (which starts 32.6 studs out), with a
--- little stone showing at each end so nothing overlaps.
-local PANEL_SPAN = 21 -- length of each bone panel along a wall
-local PANEL_CENTER = 21.7 -- distance from the wall's middle to the centre of each panel
-local PANEL_SKULLS = math.floor(PANEL_SPAN / 1.52) -- skulls in a row across a panel
 
 local function deco(parent, name, size, cf, color, material, extra)
 	local e = { CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false }
@@ -1627,10 +1536,6 @@ local function stain(parent, name, size, cf, color, transparency)
 	return p
 end
 
-local function alongRot(s)
-	return (s % 2 == 0) and CFrame.new() or CFrame.Angles(0, math.rad(90), 0)
-end
-
 -- ---------------------------------------------------------------- bone wall panels
 -- The bones themselves don't collide (there are hundreds), so each panel gets one
 -- invisible solid slab over the depth they stick out from the wall. Players bump
@@ -1639,9 +1544,9 @@ local PhysicsService = game:GetService("PhysicsService")
 if not PhysicsService:IsCollisionGroupRegistered("BoneWall") then
 	PhysicsService:RegisterCollisionGroup("BoneWall")
 end
-local function panelCollider(m, C, s, tCenter)
+local function panelCollider(m, C, s, tCenter, span, depth)
 	local d, t = DIRS[s], tangentOf(s)
-	local slab = mk(m, "BoneWallCollider", orient(s, PANEL_SPAN, 9.5, 1.8), CFrame.new(C + d * (HALF - 0.9) + t * tCenter + up(4.75)), STONE, WALL_MATERIAL, {
+	local slab = mk(m, "BoneWallCollider", orient(s, span, 9.5, depth), CFrame.new(C + d * (HALF - depth / 2) + t * tCenter + up(4.75)), STONE, WALL_MATERIAL, {
 		Transparency = 1,
 		CanQuery = false,
 		CanTouch = false,
@@ -1652,162 +1557,6 @@ local function panelCollider(m, C, s, tCenter)
 	mod.PassThrough = true
 	mod.Parent = slab
 end
-
--- Rows of stacked femurs topped by a band of skulls on a stone shelf
-local function panelStack(m, C, s, tCenter)
-	local d, t = DIRS[s], tangentOf(s)
-	panelCollider(m, C, s, tCenter)
-	local rot = alongRot(s)
-	for r = 0, 4 do
-		local y = 0.7 + r * 0.9
-		local x = -PANEL_SPAN / 2 + ((r % 2 == 0) and 0 or -R(2, 4))
-		while x < PANEL_SPAN / 2 do
-			local len = R(4.5, 7)
-			local a, b = math.max(x, -PANEL_SPAN / 2), math.min(x + len, PANEL_SPAN / 2)
-			if b - a > 1.5 then
-				local pos = C + d * (HALF - 0.8 - R(0, 0.5)) + t * (tCenter + (a + b) / 2) + up(y + R(-0.05, 0.05))
-				femur(m, CFrame.new(pos) * rot, b - a, 0.85)
-			end
-			x += len
-		end
-	end
-	-- shelf + skull band
-	mk(m, "BoneShelf", orient(s, PANEL_SPAN + 0.4, 0.5, 2), CFrame.new(C + d * (HALF - 1) + t * tCenter + up(5.35)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
-	for i = 0, PANEL_SKULLS - 1 do
-		local x = -PANEL_SPAN / 2 + 0.9 + i * 1.52
-		skull(m, C + d * (HALF - 1.1) + t * (tCenter + x) + up(6.1), -d, 1.05, true)
-	end
-	if rng:NextNumber() < 0.5 then
-		for i = 0, PANEL_SKULLS - 2 do
-			local x = -PANEL_SPAN / 2 + 1.6 + i * 1.52
-			skull(m, C + d * (HALF - 0.9) + t * (tCenter + x) + up(7.15), -d, 0.95, false)
-		end
-	end
-end
-
--- A solid wall of skulls
-local function panelSkulls(m, C, s, tCenter)
-	local d, t = DIRS[s], tangentOf(s)
-	panelCollider(m, C, s, tCenter)
-	deco(m, "BoneBacking", orient(s, PANEL_SPAN, 9.5, 1.2), CFrame.new(C + d * (HALF - 0.6) + t * tCenter + up(4.75)), Color3.fromRGB(22, 18, 14), Enum.Material.Slate)
-	for r = 0, 5 do
-		local y = 0.9 + r * 1.5
-		for i = 0, PANEL_SKULLS do
-			local x = -PANEL_SPAN / 2 + 0.8 + i * 1.62 + (r % 2) * 0.8
-			if x < PANEL_SPAN / 2 - 0.4 then
-				skull(m, C + d * (HALF - 1 - R(0, 0.3)) + t * (tCenter + x) + up(y), -d + t * R(-0.25, 0.25), 1.0, rng:NextNumber() < 0.4)
-			end
-		end
-	end
-end
-
--- Crosses and rows of bone pressed into a dark wall
-local function panelCross(m, C, s, tCenter)
-	local d, t = DIRS[s], tangentOf(s)
-	panelCollider(m, C, s, tCenter)
-	local rot = alongRot(s)
-	deco(m, "BoneBacking", orient(s, PANEL_SPAN, 9.5, 1.2), CFrame.new(C + d * (HALF - 0.6) + t * tCenter + up(4.75)), Color3.fromRGB(18, 14, 11), Enum.Material.Slate)
-	for _, y in ipairs({ 0.7, 1.6, 8.0, 8.9 }) do
-		local x = -PANEL_SPAN / 2
-		while x < PANEL_SPAN / 2 - 1 do
-			local len = math.min(R(5, 7), PANEL_SPAN / 2 - x)
-			femur(m, CFrame.new(C + d * (HALF - 1.1) + t * (tCenter + x + len / 2) + up(y)) * rot, len, 0.7)
-			x += len
-		end
-	end
-	for _, cx in ipairs({ -9, 0, 9 }) do
-		for k = 0, 4 do
-			skull(m, C + d * (HALF - 1.2) + t * (tCenter + cx) + up(2.6 + k * 1.25), -d, 1.0, true)
-		end
-		for _, off in ipairs({ -1.3, 1.3 }) do
-			skull(m, C + d * (HALF - 1.2) + t * (tCenter + cx + off) + up(6.0), -d, 1.0, true)
-		end
-	end
-end
-
-local PANEL_BUILDERS = { panelStack, panelStack, panelSkulls, panelCross }
-
--- ---------------------------------------------------------------- the ossuary kit
--- Custom meshes in ServerStorage > PropModels (place file only): bone-wall tiles
--- (BoneWallEnds: rows of stacked long bones; BoneWallCross: a cross of skulls on bones;
--- CarvedArcade: a carved gothic stone panel), DoorArch, MemorialFrame and PillarKit
--- (base, shaft, capital). Each wall panel is put together from tiles, mixed differently
--- every time, with real skulls laid on top. Without the meshes the old builders are used.
-local TILES = 3 -- tiles across each panel (3 keeps the bone-stack mesh at its own proportions)
-local TILE_W = PANEL_SPAN / TILES
-local ARCH_SIZE = Vector3.new(21, 20, 2.5) -- (its opening clears the 12 x 14 doorway)
-
--- one kit tile against wall `s`, `along` the wall from the middle, centred at height y
-local function tile(m, name, C, s, along, y, w, h, out)
-	local d = DIRS[s]
-	local pos = C + d * (HALF - 0.8 - (out or 0)) + tangentOf(s) * along + up(y)
-	-- (the meshes face +Z: turn +Z into the room)
-	return prop(m, name, CFrame.lookAt(pos, pos + d), Vector3.new(w, h, 1.6))
-end
-
--- a row of `n` skulls across a panel at height y, a little uneven, some without jaws
-local function skullBand(m, C, s, tCenter, y, n, scale)
-	local d, t = DIRS[s], tangentOf(s)
-	for i = 0, n - 1 do
-		local x = -PANEL_SPAN / 2 + (i + 0.5) * PANEL_SPAN / n
-		skull(m, C + d * (HALF - 1.7) + t * (tCenter + x + R(-0.1, 0.1)) + up(y + R(-0.08, 0.08)), -d + t * R(-0.12, 0.12), scale * R(0.94, 1.06), true, rng:NextNumber() < 0.3)
-	end
-end
-
--- the panel's tiles side by side. Copies of the same bone stack would read as one picture
--- repeated, so each is randomly turned upside down (a stack of bones looks right either way) and
--- set a slightly different depth into the wall, so no two neighbours look or sit the same.
-local function boneTiles(m, C, s, tCenter, names)
-	for i = 0, TILES - 1 do
-		local name = names and names[i + 1] or "BoneWallEnds"
-		local stack = name == "BoneWallEnds"
-		local t = tile(m, name, C, s, tCenter - PANEL_SPAN / 2 + (i + 0.5) * TILE_W, 4.75, TILE_W, 9.5, stack and R(-0.12, 0.12) or 0)
-		if t and stack and rng:NextNumber() < 0.5 then
-			t.CFrame *= CFrame.Angles(0, 0, math.pi)
-		end
-	end
-end
-
-local function shelf(m, C, s, tCenter, y)
-	local d, t = DIRS[s], tangentOf(s)
-	surface(mk(m, "BoneShelf", orient(s, PANEL_SPAN + 0.4, 0.5, 2.2), CFrame.new(C + d * (HALF - 1.2) + t * tCenter + up(y)), STONE, Enum.Material.Limestone, { CanCollide = false, CanQuery = false }), WALL_STONE)
-end
-
--- stacked long bones, a stone shelf and a band of skulls (the classic Paris arrangement)
-local function meshPanelStack(m, C, s, tCenter)
-	panelCollider(m, C, s, tCenter)
-	boneTiles(m, C, s, tCenter)
-	shelf(m, C, s, tCenter, 5.35)
-	skullBand(m, C, s, tCenter, 6.1, PANEL_SKULLS, 1.05)
-end
-
--- low band of skulls, and a crown of skulls along the top of the stack
-local function meshPanelCrown(m, C, s, tCenter)
-	panelCollider(m, C, s, tCenter)
-	boneTiles(m, C, s, tCenter)
-	shelf(m, C, s, tCenter, 2.4)
-	skullBand(m, C, s, tCenter, 3.15, PANEL_SKULLS - 1, 1)
-	skullBand(m, C, s, tCenter, 10.1, PANEL_SKULLS, 1.05)
-end
-
--- a cross of skulls set into the bones
-local function meshPanelCross(m, C, s, tCenter)
-	panelCollider(m, C, s, tCenter)
-	boneTiles(m, C, s, tCenter)
-	tile(m, "BoneWallCross", C, s, tCenter, 4.9, 6.4, 6.6, 0.5)
-	if rng:NextNumber() < 0.5 then
-		skullBand(m, C, s, tCenter, 10.1, PANEL_SKULLS, 1)
-	end
-end
-
--- carved stone in the middle, bones either side, skulls along the top
-local function meshPanelArcade(m, C, s, tCenter)
-	panelCollider(m, C, s, tCenter)
-	boneTiles(m, C, s, tCenter, { "BoneWallEnds", "CarvedArcade", "BoneWallEnds" })
-	skullBand(m, C, s, tCenter, 10.1, PANEL_SKULLS, 1)
-end
-
-local MESH_PANELS = { meshPanelStack, meshPanelStack, meshPanelCrown, meshPanelCross, meshPanelArcade }
 
 -- letters cut into the front face of `part`
 local function engrave(part, text, color)
@@ -1836,7 +1585,7 @@ end
 -- a carved memorial frame on wall `s` with `text` cut into it, centred at height y
 local function memorial(m, C, s, along, y, text)
 	local d = DIRS[s]
-	local at = C + d * (HALF - 0.4) + tangentOf(s) * along + up(y)
+	local at = C + d * (HALF - 1) + tangentOf(s) * along + up(y)
 	if prop(m, "MemorialFrame", CFrame.lookAt(at, at + d), Vector3.new(7.4, 5.55, 0.8)) then
 		engrave(deco(m, "Plaque", Vector3.new(5.3, 3.1, 0.05), CFrame.lookAt(at - d * 0.42, at - d), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1 }), text, Color3.fromRGB(38, 32, 26))
 	end
@@ -1844,181 +1593,41 @@ end
 
 Kit.prop, Kit.floorProp, Kit.skull, Kit.femur, Kit.memorial = prop, floorProp, skull, femur, memorial
 
--- one piece of PillarKit ("base", "shaft" or "capital"), or nil if it is missing
-local function kitPiece(m, piece, cf, size)
-	local kit = PROP_FOLDER and PROP_FOLDER:FindFirstChild("PillarKit")
-	local src = kit and kit:FindFirstChild(piece)
-	if not src then
-		return nil
-	end
-	local p = src:Clone()
-	p.Name = "Pillar" .. piece:sub(1, 1):upper() .. piece:sub(2)
-	p.Size = size
-	p.CFrame = cf
-	p.Anchored = true
-	p.CanCollide = false
-	p.CanQuery = false
-	p.CanTouch = false
-	p.Parent = m
-	return p
-end
-
--- a stone pillar from the kit standing at `pos`, `height` tall (just base and a stump if
--- `broken`, its capital lying on the floor beside it; `clad`: bones packed round its foot
--- under a ring of skulls). Looks only: the caller adds the collider. false if the kit is missing.
-Kit.piece = function(m, piece, cf, size)
-	return kitPiece(m, piece, cf, size)
-end
-
-kitPillar = function(m, pos, height, width, broken, clad)
-	local turn = function()
-		return CFrame.Angles(0, rng:NextInteger(0, 3) * math.pi / 2, 0)
-	end
-	local w = width or 4.5
-	if not kitPiece(m, "base", CFrame.new(pos + up(0.8)) * turn(), Vector3.new(w, 1.6, w)) then
-		return false
-	end
-	local shaftH = broken and height or height - 3
-	kitPiece(m, "shaft", CFrame.new(pos + up(1.5 + shaftH / 2)) * turn(), Vector3.new(w * 0.76, shaftH, w * 0.76))
-	if broken then
-		local fall = pos + Vector3.new(R(-1, 1), 0, R(-1, 1)).Unit * R(3, 4.5)
-		kitPiece(m, "capital", CFrame.new(fall + up(w * 0.45)) * CFrame.Angles(R(1.3, 1.8), R(0, 6.28), 0), Vector3.new(w * 0.92, 1.5, w * 0.92))
-	else
-		kitPiece(m, "capital", CFrame.new(pos + up(height - 0.75)) * turn(), Vector3.new(w * 0.92, 1.5, w * 0.92))
-	end
-	if clad and not broken then
-		for k = 0, 3 do
-			local dir = CFrame.Angles(0, k * math.pi / 2, 0).LookVector
-			local at = pos + dir * (w * 0.38 + 0.45) + up(4.6)
-			prop(m, "BoneWallEnds", CFrame.lookAt(at, at - dir), Vector3.new(w * 0.8, 6.4, 0.9)) -- (front, +Z, faces out)
-			skull(m, pos + dir * (w * 0.38 + 0.55) + up(8.4), dir, 1.1, true, true)
-		end
-	end
-	return true
-end
-
 -- ---------------------------------------------------------------- structure
 -- `first`: the very first room, whose exit carries the catacombs' famous entrance warning
-local function wallStructure(m, C, entrance, exit, noPanels, open, first)
-	local panels = propSource("BoneWallEnds") and MESH_PANELS or PANEL_BUILDERS
-	local arches = propSource("DoorArch") ~= nil
+local function wallStructure(m, C, entrance, exit, niches, open, first, alcove, decay)
+	CatacombKit.walls(m, function(s)
+		return wallBase(C, s)
+	end, entrance, exit, open, alcove, niches, decay, function(s, along, span, depth)
+		-- (a bay's "along" runs to its own right; tangentOf always runs the same way)
+		panelCollider(m, C, s, wallBase(C, s).RightVector:Dot(tangentOf(s)) * along, span, depth)
+	end)
 	for s = 0, 3 do
 		if open and open[s] then
 			continue
 		end
-		local d, t = DIRS[s], tangentOf(s)
-		local isDoor = (s == entrance or s == exit)
-
-		-- skirting and cornice
-		local function strip(y, h, depth, off, len, color)
-			deco(m, "Trim", orient(s, len, h, depth), CFrame.new(C + d * (HALF - depth / 2) + t * off + up(y)), color, Enum.Material.Slate)
-		end
-		if isDoor then
-			local len = HALF - DW / 2
-			for _, sg in ipairs({ -1, 1 }) do
-				strip(0.6, 1.2, 0.9, sg * (DW / 2 + len / 2), len, DARK_STONE)
-			end
-		else
-			strip(0.6, 1.2, 0.9, 0, HALF * 2, DARK_STONE)
-		end
-		strip(H - 2.2, 1.2, 1.4, 0, HALF * 2, DARK_STONE)
-		strip(H - 3.2, 0.5, 0.9, 0, HALF * 2, STONE)
-
-		-- pilasters framing every doorway-width gap (and a couple more along the wall);
-		-- a doorway with a carved arch round it doesn't need them
-		for _, sg in ipairs({ -1, 1 }) do
-			if isDoor and arches then
-				continue
-			end
-			local pos = C + d * (HALF - 1.2) + t * (sg * 7.8)
-			surface(mk(m, "Pilaster", orient(s, 2.2, H - 3.2, 2.4), CFrame.new(pos + up((H - 3.2) / 2)), STONE, WALL_MATERIAL, { CanCollide = false, CanQuery = false }), WALL_STONE)
-			mk(m, "PilasterBase", orient(s, 3, 1.4, 3), CFrame.new(pos - d * 0.1 + up(0.7)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
-			mk(m, "PilasterCap", orient(s, 3, 1.2, 3), CFrame.new(pos - d * 0.1 + up(H - 3.8)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
-		end
-
-		-- bone panels, either side of the middle
-		for _, sg in ipairs({ -1, 1 }) do
-			if not noPanels and rng:NextNumber() > 0.35 then
-				panels[rng:NextInteger(1, #panels)](m, C, s, sg * PANEL_CENTER)
-			end
-		end
-
-		-- doorway: a carved stone arch round it (or, without the mesh, a frieze of skulls)
-		if isDoor and arches then
-			local pos = C + d * (HALF - ARCH_SIZE.Z / 2) + up(ARCH_SIZE.Y / 2)
-			prop(m, "DoorArch", CFrame.lookAt(pos, pos + d), ARCH_SIZE)
-		elseif isDoor then
-			for i = 0, 8 do
-				skull(m, C + d * (HALF - 0.6) + t * (-5.4 + i * 1.35) + up(DH + 1.0), -d, 0.95, true)
-			end
-			for i = 0, 7 do
-				skull(m, C + d * (HALF - 0.5) + t * (-4.7 + i * 1.35) + up(DH + 2.3), -d, 0.85, false)
-			end
-			skull(m, C + d * (HALF - 0.8) + t * 0 + up(DH + 4.1), -d, 2.3, true, true)
-		end
-
-		-- carved inscription: over every exit, and sometimes in the middle of a plain wall
-		local text
-		local at
+		local d = DIRS[s]
+		-- carved inscription: cut into the lintel over every exit, and sometimes a framed memorial high on a wall
 		if s == exit then
-			text = first and "ARRÊTE ! C'EST ICI L'EMPIRE DE LA MORT" or INSCRIPTIONS[rng:NextInteger(1, #INSCRIPTIONS)]
-			at = C + d * (HALF - 0.3) + up(DH + 7.8)
-		elseif not isDoor and rng:NextNumber() < 0.5 then
-			text = INSCRIPTIONS[rng:NextInteger(1, #INSCRIPTIONS)]
-			at = C + d * (HALF - 0.3) + up(10)
-		end
-		if text then
-			-- over a doorway the words are cut straight into the lintel inside the arch (as over the
-			-- real entrance); on a plain wall they sit in a carved memorial frame; else a plain slab
-			local framed, plaque
-			if isDoor and arches then
-				framed = true
-				at = C + d * (HALF - 0.05) + up(DH + 1.9)
-				-- (narrow enough to clear the arch's curve)
-				plaque = deco(m, "Plaque", Vector3.new(DW - 2.5, 3.8, 0.05), CFrame.lookAt(at, at - d), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1 })
-			else
-				framed = prop(m, "MemorialFrame", CFrame.lookAt(at, at + d), Vector3.new(7.4, 5.55, 0.8))
-			end
-			if plaque then
-				-- (cut into the lintel above)
-			elseif framed then
-				plaque = deco(m, "Plaque", Vector3.new(7.4 * 0.72, 7.4 * 0.42, 0.05), CFrame.lookAt(at - d * 0.42, at - d), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1 })
-			else
-				plaque = deco(m, "Plaque", Vector3.new(11, 3.4, 0.5), CFrame.lookAt(at, at - d), Color3.fromRGB(34, 31, 27), Enum.Material.Slate)
-			end
-			-- (cut into pale stone the letters read dark; on the old dark slab, pale)
-			engrave(plaque, text, framed and Color3.fromRGB(38, 32, 26) or Color3.fromRGB(205, 195, 170))
+			local text = first and "ARRÊTE ! C'EST ICI L'EMPIRE DE LA MORT" or INSCRIPTIONS[rng:NextInteger(1, #INSCRIPTIONS)]
+			local at = C + d * (HALF - 1.5) + up(DH + 2.25)
+			engrave(deco(m, "Plaque", Vector3.new(DW + 5, 2.9, 0.05), CFrame.lookAt(at, at - d), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1 }), text, Color3.fromRGB(30, 25, 20))
+		elseif s ~= entrance and rng:NextNumber() < 0.5 then
+			memorial(m, C, s, 10.25 * (rng:NextNumber() < 0.5 and -1 or 1), 17, INSCRIPTIONS[rng:NextInteger(1, #INSCRIPTIONS)])
 		end
 	end
 
-	-- corner columns wrapped in skull rings
+	-- dry-stone quarry pillars ("piliers a bras") in the corners
 	for _, c in ipairs(CORNERS) do
-		if open and (open[c.X > 0 and 1 or 3] or open[c.Z > 0 and 2 or 0]) then
-			continue
-		end
-		local pos = C + Vector3.new(c.X * (HALF - 1.5), 0, c.Z * (HALF - 1.5))
-		local kit = kitPillar(m, pos, H - 3, 3.8)
-		if not kit then
-			mk(m, "CornerColumn", Vector3.new(3, H - 3, 3), CFrame.new(pos + up((H - 3) / 2)), STONE, WALL_MATERIAL, { CanCollide = false, CanQuery = false })
-			mk(m, "CornerBase", Vector3.new(3.8, 1.2, 3.8), CFrame.new(pos + up(0.6)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
-			mk(m, "CornerCap", Vector3.new(3.8, 1.2, 3.8), CFrame.new(pos + up(H - 3.6)), DARK_STONE, Enum.Material.Slate, { CanCollide = false, CanQuery = false })
-		end
-		for _, y in ipairs(kit and { 11 } or { 5, 11, 17 }) do
-			for _, off in ipairs({ -0.75, 0.75 }) do
-				skull(m, pos + Vector3.new(-c.X * 1.6, 0, off) + up(y), Vector3.new(-c.X, 0, 0), 1.0, true)
-				skull(m, pos + Vector3.new(off, 0, -c.Z * 1.6) + up(y), Vector3.new(0, 0, -c.Z), 1.0, true)
-			end
+		if not (open and (open[c.X > 0 and 1 or 3] or open[c.Z > 0 and 2 or 0])) then
+			CatacombKit.place(m, "PillarDry", CFrame.new(C + Vector3.new(c.X * (HALF - 1.5), 0, c.Z * (HALF - 1.5))) * CFrame.Angles(0, rng:NextInteger(0, 3) * math.pi / 2, 0))
 		end
 	end
 end
 
 -- ---------------------------------------------------------------- ceiling and air
-local function ceilingAndAir(m, C)
-	local span = CELL - 2 * WALL_T
-	for _, off in ipairs({ -27, -9, 9, 27 }) do
-		deco(m, "CeilingRib", Vector3.new(span, 2.2, 2.6), CFrame.new(C + Vector3.new(0, H - 1.1, off)), DARK_STONE, Enum.Material.Slate)
-		deco(m, "CeilingRib", Vector3.new(2.6, 2.2, span), CFrame.new(C + Vector3.new(off, H - 1.1, 0)), DARK_STONE, Enum.Material.Slate)
-	end
+local function ceilingAndAir(m, C, first)
+	CatacombKit.ceiling(m, C, H, first)
 
 	-- hanging chains, some with a skull or a hook
 	for _ = 1, 7 do
@@ -2129,7 +1738,12 @@ local function floorDressing(m, C)
 	-- puddles, moss, cracks, pebbles
 	for _ = 1, 3 do
 		local dia = R(3, 7)
-		deco(m, "Puddle", Vector3.new(0.05, dia, dia), CFrame.new(randSpot(C) + up(0.06)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(12, 18, 20), Enum.Material.SmoothPlastic, { Shape = Enum.PartType.Cylinder, Reflectance = 0.35 })
+		deco(m, "Puddle", Vector3.new(0.05, dia, dia), CFrame.new(randSpot(C) + up(0.06)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(12, 18, 20), Enum.Material.SmoothPlastic, { Shape = Enum.PartType.Cylinder, Transparency = 0.25 })
+	end
+	-- rubble and dust gathered along the foot of the walls
+	for _ = 1, 5 do
+		local s = rng:NextInteger(0, 3)
+		CatacombKit.place(m, "Drift", wallBase(C, s) * CFrame.new(R(13, 33) * (rng:NextNumber() < 0.5 and -1 or 1), 0, 0.9), Vector3.new(R(0.7, 1.2), R(0.7, 1.3), 1))
 	end
 	for _ = 1, 4 do
 		local dia = R(3, 6)
@@ -2144,21 +1758,6 @@ local function floorDressing(m, C)
 	end
 end
 
-local function wallDressing(m, C)
-	for _ = 1, 8 do
-		local s = rng:NextInteger(0, 3)
-		local d, t = DIRS[s], tangentOf(s)
-		local off = R(10, 37) * (rng:NextNumber() < 0.5 and -1 or 1)
-		deco(m, "Crack", orient(s, 0.14, R(3, 9), 0.05), CFrame.new(C + d * (HALF - 0.03) + t * off + up(R(3, 20))) * CFrame.fromAxisAngle(d, R(-0.5, 0.5)), Color3.fromRGB(8, 7, 6), Enum.Material.SmoothPlastic)
-	end
-	for _ = 1, 6 do
-		local s = rng:NextInteger(0, 3)
-		local d, t = DIRS[s], tangentOf(s)
-		local off = R(10, 36) * (rng:NextNumber() < 0.5 and -1 or 1)
-		local green = rng:NextNumber() < 0.5
-		stain(m, "Damp", orient(s, R(4, 9), R(3, 8), 0.04), CFrame.new(C + d * (HALF - 0.04) + t * off + up(R(10, 22))), green and Color3.fromRGB(28, 40, 26) or Color3.fromRGB(22, 20, 18), 0.25)
-	end
-end
 
 -- Real props: crates and barrels stacked against the walls, a coffin, candle
 -- clusters, hanging lanterns, rubble, a broken chair, now and then a sarcophagus.
@@ -2240,13 +1839,12 @@ local function propDressing(m, C, open)
 	end
 end
 
-local function detailRoom(model, C, entrance, exit, typeIdx, open, first)
+local function detailRoom(model, C, entrance, exit, typeIdx, open, first, alcove, decay)
 	local det = Instance.new("Model")
 	det.Name = "Detail"
-	wallStructure(det, C, entrance, exit, typeIdx == 3, open, first) -- the catacomb-niche room already has bone walls
-	ceilingAndAir(det, C)
+	wallStructure(det, C, entrance, exit, typeIdx == 3, open, first, alcove, decay)
+	ceilingAndAir(det, C, first)
 	floorDressing(det, C)
-	wallDressing(det, C)
 	propDressing(det, C, open)
 	det.Parent = model
 end
@@ -2285,21 +1883,23 @@ local function buildPassage(m, C, entrance, exit, W)
 				-- hollow attic above the lane, open through the top of the 14-stud doorways, and
 				-- players who got up there were trapped.)
 				local fill = H - PASSAGE_CEILING
-				mk(m, "LowCeiling", Vector3.new(x1 - x0, fill, z1 - z0), CFrame.new(C + Vector3.new(cx, PASSAGE_CEILING + fill / 2, cz)), DARK_STONE, Enum.Material.Slate)
+				surface(mk(m, "LowCeiling", Vector3.new(x1 - x0, fill, z1 - z0), CFrame.new(C + Vector3.new(cx, PASSAGE_CEILING + fill / 2, cz)), DARK_STONE, WALL_MATERIAL), WALL_STONE)
 			else
-				mk(m, "PassageStone", Vector3.new(x1 - x0, H, z1 - z0), CFrame.new(C + Vector3.new(cx, H / 2, cz)), STONE, WALL_MATERIAL)
+				surface(mk(m, "PassageStone", Vector3.new(x1 - x0, H, z1 - z0), CFrame.new(C + Vector3.new(cx, H / 2, cz)), STONE, WALL_MATERIAL), WALL_STONE)
 			end
 		end
 	end
 
 	-- bone-lined walls along the long lane faces
-	local function face(i, j, d, point, tCenter, len)
-		if len < 20 or rng:NextNumber() < 0.15 then
-			return
-		end
+	local function face(_, _, d, point, tCenter, len)
 		local s = (d.X > 0.5 and 1) or (d.X < -0.5 and 3) or (d.Z > 0.5 and 2) or 0
-		local dist = d:Dot(point)
-		PANEL_BUILDERS[rng:NextInteger(1, #PANEL_BUILDERS)](m, C + d * (dist - HALF), s, tCenter)
+		local n = math.max(1, math.round(len / 18.5))
+		for k = 1, n do
+			local at = C + d * d:Dot(point) + tangentOf(s) * (tCenter - len / 2 + (k - 0.5) * len / n)
+			-- (half as deep as in a room: the lanes are only 6-9 studs wide)
+			CatacombKit.place(m, rng:NextNumber() < 0.65 and "PassBones" or "PassStone", CFrame.lookAt(at, at + d), Vector3.new(len / n / 18.5, 1, 0.5))
+		end
+		panelCollider(m, C + d * (d:Dot(point) - HALF), s, tCenter, len, 0.7)
 	end
 	for i = 1, 3 do
 		for j = 1, 3 do
@@ -2321,6 +1921,14 @@ local function buildPassage(m, C, entrance, exit, W)
 		end
 	end
 
+	-- stone arches holding the roof up, across each arm of the lane
+	for _, arm in ipairs({ { de, te }, { dx, tx } }) do
+		for _, dist in ipairs({ 12, 30 }) do
+			local at = C + arm[1] * dist
+			CatacombKit.place(m, "PassArch", CFrame.lookAt(at, at + arm[1]), Vector3.new((W + 0.4) / 8.6, 1, 1))
+		end
+	end
+
 	-- things on the floor of the lane
 	local function laneSpot()
 		local cell = lanes[rng:NextInteger(1, #lanes)]
@@ -2338,7 +1946,7 @@ local function buildPassage(m, C, entrance, exit, W)
 	end
 	for _ = 1, 3 do
 		local dia = R(2, 4)
-		deco(m, "Puddle", Vector3.new(0.05, dia, dia), CFrame.new(laneSpot() + up(0.06)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(12, 18, 20), Enum.Material.SmoothPlastic, { Shape = Enum.PartType.Cylinder, Reflectance = 0.35 })
+		deco(m, "Puddle", Vector3.new(0.05, dia, dia), CFrame.new(laneSpot() + up(0.06)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(12, 18, 20), Enum.Material.SmoothPlastic, { Shape = Enum.PartType.Cylinder, Reflectance = 0 })
 	end
 	for _ = 1, 5 do
 		deco(m, "FloorCrack", Vector3.new(R(3, 7), 0.05, R(0.12, 0.22)), CFrame.new(laneSpot() + up(0.05)) * CFrame.Angles(0, R(0, 6.28), 0), Color3.fromRGB(10, 9, 8), Enum.Material.SmoothPlastic)
@@ -2372,9 +1980,10 @@ end
 -- The centrepiece of a 2x2 grand hall: a stepped mound of stone covered in skulls
 local function ossuaryMound(m, center)
 	local tiers = { { 12, 1.6 }, { 9.6, 3.2 }, { 7.2, 4.8 }, { 4.8, 6.4 }, { 2.6, 8 } }
+	CatacombKit.place(m, "MoundTiers", CFrame.new(center))
 	for i, tier in ipairs(tiers) do
 		local radius, top = tier[1], tier[2]
-		mk(m, "MoundTier", Vector3.new(top, radius * 2, radius * 2), CFrame.new(center + up(top / 2)) * CFrame.Angles(0, 0, math.rad(90)), i % 2 == 0 and DARK_STONE or STONE, Enum.Material.Slate, { Shape = Enum.PartType.Cylinder })
+		mk(m, "MoundTier", Vector3.new(top, radius * 2, radius * 2), CFrame.new(center + up(top / 2)) * CFrame.Angles(0, 0, math.rad(90)), STONE, WALL_MATERIAL, { Shape = Enum.PartType.Cylinder, Transparency = 1 })
 		local count = math.floor(radius * 2 * math.pi / 1.45)
 		for k = 0, count - 1 do
 			local a = k / count * math.pi * 2
@@ -2459,11 +2068,9 @@ end
 
 -- A heap of dirt (and stone) where the ceiling or a wall gave way
 local function caveIn(m, p, size)
-	mk(m, "DirtMound", Vector3.new(size, size * 0.38, size * 0.9), CFrame.new(p + up(size * 0.08)) * CFrame.Angles(0, R(0, 6.28), 0), MUD, Enum.Material.Ground, { Shape = Enum.PartType.Ball })
-	for _ = 1, rng:NextInteger(5, 10) do
-		local s = R(1, 3.2)
-		mk(m, "FallenStone", Vector3.new(s, s * R(0.5, 0.9), s * R(0.7, 1.2)), CFrame.new(p + Vector3.new(R(-size, size) * 0.4, R(0.3, size * 0.25), R(-size, size) * 0.4)) * CFrame.Angles(R(0, 3), R(0, 6), R(0, 3)), DARK_STONE:Lerp(MUD, 0.4), Enum.Material.Slate)
-	end
+	local turn = CFrame.new(p) * CFrame.Angles(0, R(0, 6.28), 0)
+	CatacombKit.place(m, "Mound", turn, size / 11, true)
+	CatacombKit.place(m, "RubbleB", turn * CFrame.new(R(-1, 1), size * 0.06, R(-1, 1)), size / 8, true)
 	for _ = 1, rng:NextInteger(2, 4) do
 		skull(m, p + Vector3.new(R(-size, size) * 0.35, size * 0.2, R(-size, size) * 0.35), Vector3.new(R(-1, 1), R(-0.2, 0.6), R(-1, 1)).Unit, 1, true, true)
 	end
@@ -2484,11 +2091,12 @@ local function decayRoom(model, C, d, open, tintOnly)
 			if n == "Wall" or n == "Lintel" or n == "CornerPost" or n == "Ceiling" or n == "Floor" or n == "PassageStone" or n == "LowCeiling" then
 				p.Color = p.Color:Lerp(MUD, 0.55 * d)
 				if n == "Floor" and d > 0.55 then
-					p.Material = Enum.Material.Mud
-				elseif (n == "Wall" or n == "CornerPost" or n == "PassageStone") and d > 0.7 then
-					p.Material = Enum.Material.Rock
+					p.Material = Enum.Material.Ground -- (the caves are close: their earth has got in)
+					surface(p, "CaveFloor")
 				end
 			end
+		elseif p:IsA("SurfaceAppearance") and (p.Parent.Name:find("^Wall") or p.Parent.Name:find("^Pass") or p.Parent.Name == "CeilTile") then
+			p.Color = Color3.new(1, 1, 1):Lerp(Color3.fromRGB(148, 118, 88), 0.75 * d)
 		end
 	end
 	-- fewer flames still burning
@@ -2505,10 +2113,6 @@ local function decayRoom(model, C, d, open, tintOnly)
 	for _ = 1, math.round(8 * d) do
 		local dia = R(4, 11)
 		deco(det, "Mud", Vector3.new(0.08, dia, dia * R(0.6, 1)), CFrame.new(randSpot(C) + up(0.05)) * CFrame.Angles(0, R(0, 6.28), math.rad(90)), MUD, Enum.Material.Mud, { Shape = Enum.PartType.Cylinder })
-	end
-	for _ = 1, math.round(10 * d) do
-		local p, s = wallFoot(C, 0.03)
-		stain(det, "Grime", orient(s, R(1.5, 4), R(6, 18), 0.05), CFrame.new(p + up(R(5, 14))), Color3.fromRGB(34, 27, 19), 0.2)
 	end
 	-- roots pushing through the ceiling
 	for _ = 1, math.round(10 * d) do
@@ -2530,7 +2134,6 @@ local function decayRoom(model, C, d, open, tintOnly)
 		if rng:NextNumber() < 0.35 + 0.5 * b then
 			local p = randSpot(C)
 			caveIn(det, p, R(7, 11))
-			deco(det, "CeilingHole", Vector3.new(R(7, 10), 0.1, R(7, 10)), CFrame.new(p + up(H - 0.06)) * CFrame.Angles(0, R(0, 6.28), 0), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
 			local dust = deco(det, "DirtFall", Vector3.new(5, 0.2, 5), CFrame.new(p + up(H - 0.3)), MUD, Enum.Material.SmoothPlastic, { Transparency = 1 })
 			local e = Instance.new("ParticleEmitter")
 			e.Rate = 14
@@ -2546,8 +2149,6 @@ local function decayRoom(model, C, d, open, tintOnly)
 		for _ = 1, math.round(1 + 2 * b * rng:NextNumber()) do
 			local p, s, dd = wallFoot(C, 0.02)
 			if not (open and open[s]) then
-				local w, h = R(4, 8), R(3, 7)
-				deco(det, "Breach", orient(s, w, h, 0.1), CFrame.new(p + up(h / 2 + R(0, 2))), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
 				caveIn(det, p - dd * 3, R(4, 6))
 			end
 		end
@@ -2564,25 +2165,10 @@ end
 -- doorway-sized at each end and widening in the middle. Most cells open out halfway into
 -- a chamber (roots, a cave-in, mud, or abandoned diggings).
 local TUNNEL_BLOCK = Vector3.new(CELL, H + 8, CELL)
-local CHAMBERS = { "Root Chamber", "Collapsed Chamber", "Mud Chamber", "Buried Chamber" }
-local WATER = Color3.fromRGB(26, 25, 23)
-
-local CAVE_RAY = RaycastParams.new()
-CAVE_RAY.FilterType = Enum.RaycastFilterType.Include
-CAVE_RAY.FilterDescendantsInstances = { terrain }
-
 local function clearTunnel(C)
 	terrain:FillBlock(CFrame.new(C + up(H / 2)), TUNNEL_BLOCK, Enum.Material.Air)
 end
 
--- where a ray from `from` along `dir` meets the dirt (position, normal), or nil
-local function caveHit(from, dir)
-	local r = workspace:Raycast(from, dir, CAVE_RAY)
-	if r then
-		return r.Position, r.Normal
-	end
-	return nil
-end
 
 -- an invisible holder with a particle emitter
 local function emitter(m, name, cf, size, props)
@@ -2621,115 +2207,7 @@ local function drip(m, at)
 	})
 end
 
--- ---- cave roots: thin, dry and hair-like, each one a single tapering curve (a Beam) that
--- leaves the soil at an angle and sags under its own weight, often splitting into finer
--- rootlets. They're scattered by a noise pattern (rootPatch), so there are bare stretches
--- and loose sprinklings rather than clumps, and most are short with the odd long one.
-local ROOT_DRY = { Color3.fromRGB(104, 86, 66), Color3.fromRGB(86, 70, 54), Color3.fromRGB(122, 106, 88), Color3.fromRGB(70, 57, 45) }
-local ROOT_WIDTH = { 0.05, 0.14 } -- how thick a root is where it leaves the soil (studs)
-local ROOT_DENSITY = -0.15 -- -1..1: higher = more of the cave left bare of roots
-
-local function bezier(a, b, c, d, t)
-	local u = 1 - t
-	return a * (u * u * u) + b * (3 * u * u * t) + c * (3 * u * t * t) + d * (t * t * t)
-end
-
--- a frame at `p` whose X axis points along `dir` (a beam curves along its attachments' X axes)
-local function alongX(p, dir)
-	return CFrame.lookAt(p, p + dir + Vector3.new(1e-3, 0, 1e-3)) * CFrame.Angles(0, math.rad(90), 0)
-end
-
--- one strand from `a`, leaving along `da`, to `b`, arriving along `db`; returns its curve
-local function strand(m, a, da, b, db, w0, w1)
-	local holder = m:FindFirstChild("Roots")
-	if not holder then
-		holder = deco(m, "Roots", Vector3.new(0.2, 0.2, 0.2), CFrame.new(a), ROOT, Enum.Material.Wood, { Transparency = 1 })
-	end
-	local len = (b - a).Magnitude
-	local c0, c1 = len * R(0.3, 0.55), len * R(0.2, 0.45)
-	local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
-	a0.Parent, a1.Parent = holder, holder
-	a0.WorldCFrame, a1.WorldCFrame = alongX(a, da), alongX(b, db)
-	local beam = Instance.new("Beam")
-	beam.Attachment0, beam.Attachment1 = a0, a1
-	beam.CurveSize0, beam.CurveSize1 = c0, c1
-	beam.Width0, beam.Width1 = w0, w1
-	beam.Color = ColorSequence.new(ROOT_DRY[rng:NextInteger(1, #ROOT_DRY)])
-	beam.Segments = math.clamp(math.round(len * 2), 6, 20)
-	beam.FaceCamera = true
-	beam.Parent = holder
-	return { a, a + da * c0, b - db * c1, b }
-end
-
--- hair-fine rootlets splitting off a strand partway along it and drooping
-local function rootlets(m, curve, len, w, n)
-	for _ = 1, n do
-		local at = bezier(curve[1], curve[2], curve[3], curve[4], R(0.3, 0.85))
-		local l = len * R(0.15, 0.45)
-		local dir = (Vector3.new(R(-1, 1), R(-0.6, 0.2), R(-1, 1))).Unit
-		local tip = at + dir * l * 0.5 + up(-l * R(0.5, 1))
-		strand(m, at, dir, tip, (up(-1) + dir * 0.4).Unit, w * 0.4, 0.012)
-	end
-end
-
--- how long a root is: mostly short, the odd one long (k = the tunnel's size against the usual)
-local function rootLength(k)
-	return k * (0.7 + 5 * rng:NextNumber() ^ 3)
-end
-
--- whether roots grow at `p`: patches of the cave are bare, others have a few
-local function rootPatch(p)
-	return math.noise(p.X / 13, p.Y / 13, p.Z / 13) > ROOT_DENSITY and rng:NextNumber() < 0.85
-end
-
--- a root hanging out of the roof (or out of the top of a wall) at `top`, the soil facing `normal`
-local function hangingStrand(m, top, normal, len)
-	local da = (normal * R(0.4, 0.8) + Vector3.new(R(-1, 1), 0, R(-1, 1)) * 0.6).Unit
-	local tip = top + normal * R(0.1, 0.5) + Vector3.new(R(-1, 1), 0, R(-1, 1)) * len * 0.3 + up(-len)
-	local w = R(ROOT_WIDTH[1], ROOT_WIDTH[2])
-	local curve = strand(m, top, da, tip, (up(-1) + Vector3.new(R(-0.5, 0.5), 0, R(-0.5, 0.5))).Unit, w, w * 0.15)
-	rootlets(m, curve, len, w, rng:NextInteger(0, len > 2 and 3 or 1))
-end
-
--- a root pushing out of the wall at `at` and drooping
-local function wallStrand(m, at, normal, len)
-	local da = (normal + up(R(-0.2, 0.5))).Unit
-	local tip = at + normal * len * R(0.2, 0.45) + up(-len * R(0.5, 0.9))
-	local w = R(ROOT_WIDTH[1], ROOT_WIDTH[2]) * 0.8
-	local curve = strand(m, at, da, tip, (up(-1) + normal * 0.3).Unit, w, w * 0.15)
-	rootlets(m, curve, len, w, rng:NextInteger(0, 2))
-end
-
--- a root running through the soil: it surfaces at `at`, arches out and dives back in nearby
-local function archStrand(m, at, normal, k)
-	local along = normal:Cross(Vector3.new(R(-1, 1), R(-1, 1), R(-1, 1))).Unit
-	local b, nb = caveHit(at + normal * 1.2 + along * R(1.5, 4.5) * k + up(R(-1, 0.5)), -normal * 4)
-	if not b or (b - at).Magnitude < 1 then
-		return
-	end
-	local dir = (b - at).Unit
-	local w = R(ROOT_WIDTH[1], ROOT_WIDTH[2])
-	strand(m, at, (dir + normal * R(0.5, 1)).Unit, b, (dir - nb * R(0.5, 1)).Unit, w, w * R(0.6, 1))
-end
-
--- a stone bedded in the dirt at `pos` (normal: out of the dirt): real rock in the terrain, so it
--- grows out of the soil (the old CaveRock mesh sat on top of it, pale and low-poly)
-local function caveRock(_m, pos, normal, size)
-	terrain:FillBall(pos - normal * size * 0.2, size * 0.45, Enum.Material.Rock)
-end
-
--- an old timber frame propping the roof up, standing on `at`, across the burrow
-local function timberFrame(m, at, across, w, h, lean)
-	local cf = CFrame.fromMatrix(at, across, Vector3.yAxis) * CFrame.Angles(0, 0, lean)
-	local t = 0.7 * math.max(1, w / 8) -- (thicker timbers in the bigger tunnels)
-	for _, sx in ipairs({ -1, 1 }) do
-		deco(m, "Timber", Vector3.new(t, h, t), cf * CFrame.new(sx * (w / 2 - t / 2), h / 2, 0) * CFrame.Angles(0, 0, sx * R(0, 0.12)), WOOD, Enum.Material.WoodPlanks)
-		-- the crossbeam has snapped in the middle and sags
-		deco(m, "Timber", Vector3.new(w / 2, t, t), cf * CFrame.new(sx * w / 4, h - t / 2 - 0.4, 0) * CFrame.Angles(0, 0, sx * R(0.08, 0.22)), WOOD, Enum.Material.WoodPlanks)
-	end
-end
-
--- Fills the cell with earth, minus `holes` ({ c = centre, r = radius } balls), voxel by
+-- Fills the cell with earth, minus `holes` ({ c = centre, r = radius, ry = half height } lumps), voxel by
 -- voxel. (terrain:FillBall rounds small holes down to the 4-stud grid, so a burrow meant
 -- to be 7 studs tall came out 4 or 9; writing how far each voxel is from the nearest hole
 -- puts the dirt surface exactly where it should be.) The earth is layered: mostly
@@ -2767,7 +2245,8 @@ local function carveCell(C, holes)
 						local d = 99
 						if list then
 							for _, h in ipairs(list) do
-								d = math.min(d, (v - h.c).Magnitude - h.r)
+								local o = v - h.c
+								d = math.min(d, (math.sqrt((o.X * o.X + o.Z * o.Z) / (h.r * h.r) + o.Y * o.Y / (h.ry * h.ry)) - 1) * math.min(h.r, h.ry))
 							end
 						end
 						-- (smooth terrain draws the surface about 2.5 studs further in than half-full; measured)
@@ -2789,327 +2268,9 @@ end
 
 -- station: the last room of the caves, with the ore machine: a chamber with an alcove dug into one side for it
 local function buildTunnel(m, C, entrance, exit, station)
-	local seed = R(0, 1000)
-	local points = {}
-	-- each half: from the mouth on the edge of the cell to the middle, wandering and lumpy
-	for _, s in ipairs({ entrance, exit }) do
-		if s then
-			local mouth = C + DIRS[s] * (CELL / 2)
-			local perp = tangentOf(s)
-			local wobble, lift = R(-4, 4), R(-1.2, 1.2)
-			for k = 0, 24 do
-				local a = k / 24
-				local bend = math.sin(a * math.pi)
-				local p = mouth:Lerp(C, a) + perp * (bend * wobble + math.noise(seed, a * 4) * 2 * bend) + up(bend * lift)
-				-- a doorway-sized mouth, widening into a rough, uneven tube
-				local r = CAVE_TUNNEL_RADIUS + math.clamp(a * 3, 0, 1) * (2 + 2.5 * (math.noise(seed + 7, a * 3) + 0.5))
-				table.insert(points, { p = p, r = r, perp = perp, a = a, side = math.noise(seed + 3, a * 3) * r * 0.6 })
-			end
-		end
-	end
-
-	-- the middle: a chamber, or just a knot where the tunnel turns
-	local chamber = not station and rng:NextNumber() < CAVE_CHAMBER_CHANCE and CHAMBERS[rng:NextInteger(1, #CHAMBERS)] or nil
-	local cr = chamber == "Buried Chamber" and R(11.5, 12.5) or chamber == "Collapsed Chamber" and R(10, 11) or chamber and R(10.5, 11.5) or station and 11 or R(8.5, 9.5)
-	local ck = cr / 7.2 -- (the chamber dressing below scales with its size)
-	m:SetAttribute("Chamber", chamber)
-	local middle = { { c = C + up(cr - 0.6), r = cr } }
-	for _ = 1, chamber and 3 or 1 do
-		local off = Vector3.new(R(-1, 1), 0, R(-1, 1)).Unit * cr * R(0.4, 0.6)
-		table.insert(middle, { c = C + off + up(cr * 0.7 - 1.6 + R(0, 1)), r = cr * R(0.55, 0.7) })
-	end
-	-- the buried chamber has more burrows leading off it, all dead ends
-	if chamber == "Buried Chamber" then
-		for _ = 1, rng:NextInteger(2, 3) do
-			local dir
-			for _ = 1, 10 do
-				local ang = R(0, math.pi * 2)
-				local d = Vector3.new(math.cos(ang), 0, math.sin(ang))
-				if (not entrance or d:Dot(DIRS[entrance]) < 0.6) and d:Dot(DIRS[exit]) < 0.6 then
-					dir = d
-					break
-				end
-			end
-			if dir then
-				for k = 0, 6 do
-					local r = R(5.2, 5.8) - k * 0.15
-					table.insert(middle, { c = C + dir * (cr - 1 + k * 2.6) + up(r - 0.7 + k * 0.15), r = r })
-				end
-			end
-		end
-	end
-
-	-- dig it (never a clean tube: always a second lump off to one side), then make sure a
-	-- player fits everywhere: wherever it came out too tight, dig that bit wider and redo it
-	local extra = {}
-	for _ = 1, 3 do
-		local holes = table.clone(middle)
-		for i, pt in ipairs(points) do
-			local r = pt.r + (extra[i] or 0)
-			local c = pt.p + up(r - 0.7)
-			table.insert(holes, { c = c, r = r })
-			table.insert(holes, { c = c + pt.perp * pt.side + up(r * 0.1), r = r * 0.75 })
-		end
-		carveCell(C, holes)
-		task.wait() -- (the dirt has to settle for a moment before rays can feel it)
-		local tight = false
-		for i, pt in ipairs(points) do
-			local mid = pt.p + up(2.5)
-			local u, d = caveHit(mid, up(30)), caveHit(mid, up(-6))
-			local l, r = caveHit(mid, pt.perp * 25), caveHit(mid, pt.perp * -25)
-			if not (u and d and l and r) or (u - d).Magnitude < 6.2 or (l - r).Magnitude < 4.2 then
-				extra[i] = (extra[i] or 0) + 0.6
-				tight = true
-			end
-		end
-		if not tight then
-			break
-		end
-	end
-
-	-- a flat floor in the middle
-	terrain:FillBlock(CFrame.new(C + up(-2)), Vector3.new(cr * 2.2, 4, cr * 2.2), Enum.Material.Ground)
-	if station then
-		-- the ore machine stands in a dug-out on a side with no burrow (OreSystem puts it at OreStationCF)
-		local side = DIRS[0]
-		for s = 0, 3 do
-			if s ~= entrance and s ~= exit then
-				side = DIRS[s]
-				break
-			end
-		end
-		local size = math.abs(side.X) > 0.5 and Vector3.new(16, 16, 20) or Vector3.new(20, 16, 16)
-		terrain:FillBlock(CFrame.new(C + side * 10 + up(8)), size, Enum.Material.Air)
-		terrain:FillBlock(CFrame.new(C + side * 10 + up(-2)), Vector3.new(size.X + 4, 4, size.Z + 4), Enum.Material.Ground)
-		local at = C + side * 12.5
-		m:SetAttribute("OreStationCF", CFrame.lookAt(at, at - side))
-	end
-	-- the collapsed chamber is half full of fallen earth
-	if chamber == "Collapsed Chamber" then
-		for _ = 1, 3 do
-			local off = Vector3.new(R(-1, 1), 0, R(-1, 1)).Unit * cr * R(0.45, 0.75)
-			terrain:FillBall(C + off + up(-R(0.5, 1.5)), R(2.5, 4) * ck, Enum.Material.Ground)
-		end
-	end
-	-- the mud chamber's floor is wet mud
-	if chamber == "Mud Chamber" then
-		terrain:FillBlock(CFrame.new(C + up(-0.6)), Vector3.new(cr * 2, 1.2, cr * 2), Enum.Material.Mud)
-	end
-	-- a rough floor along the burrows: lumps of dirt and stone, patches of mud
-	for _ = 1, 60 do
-		local pt = points[rng:NextInteger(1, #points)]
-		local spot = pt.p + pt.perp * R(-pt.r * 0.5, pt.r * 0.5)
-		local mat = rng:NextNumber() < 0.2 and Enum.Material.Rock or (rng:NextNumber() < 0.4 and Enum.Material.Mud or Enum.Material.Ground)
-		terrain:FillBall(spot + up(-R(0.6, 1)), R(0.8, 1.5), mat)
-	end
-	task.wait()
-
-	-- ---- dressing (all placed by feeling for the actual dirt, so it fits whatever got dug)
-	local function tubePoint(from, to)
-		local pt
-		repeat
-			pt = points[rng:NextInteger(1, #points)]
-		until pt.a >= (from or 0) and pt.a <= (to or 1)
-		return pt
-	end
-	local function aside(pt, spread)
-		return pt.p + pt.perp * R(-spread, spread) * pt.r
-	end
-	local function chamberSpot(inner)
-		local ang = R(0, math.pi * 2)
-		return C + Vector3.new(math.cos(ang), 0, math.sin(ang)) * cr * R(0, inner)
-	end
-
-	-- (k: how big the tunnel is here, against the size this dressing was tuned for)
-	-- thin dry roots hanging out of the roof
-	for _ = 1, 60 do
-		local pt = tubePoint()
-		local k = pt.r / 3.9
-		local top, normal = caveHit(aside(pt, 0.45) + up(1.5), up(40))
-		if top and rootPatch(top) then
-			hangingStrand(m, top, normal, math.min(rootLength(k), 6 * k))
-		end
-	end
-	-- roots out of the walls: drooping, or arching out of the soil and back in; stones bedded in them
-	for i = 1, 50 do
-		local pt = tubePoint()
-		local k = pt.r / 3.9
-		local side = rng:NextNumber() < 0.5 and -1 or 1
-		local dir = (pt.perp * side + up(R(-0.3, 0.5))).Unit
-		local at, normal = caveHit(pt.p + up(R(1, 5.5) * k), dir * 30)
-		if at then
-			if i <= 9 then
-				caveRock(m, at, normal, R(1.2, 2.6) * k)
-			elseif rootPatch(at) then
-				if rng:NextNumber() < 0.4 then
-					archStrand(m, at, normal, k)
-				else
-					wallStrand(m, at, normal, rootLength(k) * 0.7)
-				end
-			end
-		end
-	end
-	-- thin black cracks in the earth
-	for _ = 1, 9 do
-		local pt = tubePoint()
-		local k = pt.r / 3.9
-		local at, normal = caveHit(pt.p + up(R(2, 5) * k), (pt.perp * (rng:NextNumber() < 0.5 and -1 or 1)) * 30)
-		if at then
-			deco(m, "Crack", Vector3.new(R(0.12, 0.3) * k, R(2, 5) * k, 0.05), CFrame.lookAt(at + normal * 0.03, at + normal * 2) * CFrame.Angles(0, 0, R(-0.6, 0.6)), Color3.fromRGB(8, 6, 4), Enum.Material.SmoothPlastic)
-		end
-	end
-	-- old timber frames that someone put in to stop it caving in (some are leaning)
-	for _ = 1, rng:NextInteger(1, 2) do
-		local pt = tubePoint(0.2, 0.7)
-		local floor = caveHit(pt.p + up(2), up(-6))
-		if floor then
-			timberFrame(m, floor, pt.perp, pt.r * 1.9, pt.r * 2 - 1.6, rng:NextNumber() < 0.3 and R(-0.3, 0.3) or R(-0.06, 0.06))
-		end
-	end
-	-- dirt sifting down
-	for _ = 1, rng:NextInteger(1, 2) do
-		local top = caveHit(tubePoint().p + up(1.5), up(40))
-		if top then
-			dirtFall(m, top, R(2, 6))
-		end
-	end
-	-- bones half buried in the floor, and sticking out of the walls
-	for _ = 1, bones(10) do
-		local pt = tubePoint()
-		local spot = aside(pt, 0.5)
-		if rng:NextNumber() < 0.6 then
-			femur(m, CFrame.new(spot + up(-0.1)) * CFrame.Angles(R(-0.5, 0.5), R(0, 6.28), R(-0.3, 0.3)), R(1.8, 3), 0.4)
-		else
-			skull(m, spot + up(0.1), Vector3.new(R(-1, 1), R(0.2, 1), R(-1, 1)).Unit, 1, true, false)
-		end
-	end
-	for _ = 1, bones(14) do
-		local pt = tubePoint()
-		local at, normal = caveHit(pt.p + up(R(2, 5) * pt.r / 3.9), (pt.perp * (rng:NextNumber() < 0.5 and -1 or 1) + up(R(-0.2, 0.6))).Unit * 30)
-		if at then
-			if rng:NextNumber() < 0.55 then
-				femur(m, CFrame.lookAt(at, at + normal) * CFrame.Angles(0, math.rad(90), 0) * CFrame.Angles(R(-0.4, 0.4), 0, 0), R(2, 3.2), 0.42)
-			else
-				skull(m, at - normal * 0.2, normal + Vector3.new(R(-0.4, 0.4), R(-0.3, 0.3), R(-0.4, 0.4)), 1.05, true, false)
-			end
-		end
-	end
-	-- now and then an old candle someone left on the floor (the only light down here)
-	if rng:NextNumber() < 0.2 then
-		local pt = tubePoint(0.15, 0.85)
-		local spot = aside(pt, 0.45)
-		local c = floorProp(m, "Candles", spot, CFrame.Angles(0, R(0, 6.28), 0), 1.4)
-		if c then
-			flame(m, spot + up(c.Size.Y + 0.15), 0.3)
-		end
-	end
-
-	-- ---- the chamber
-	if not chamber then
-		return
-	end
-	-- fine dust hanging in the air
-	emitter(m, "Dust", CFrame.new(C + up(cr * 0.6)), Vector3.new(cr * 1.6, cr * 0.9, cr * 1.6), {
-		Shape = Enum.ParticleEmitterShape.Box,
-		ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume,
-		Rate = 5,
-		Lifetime = NumberRange.new(6, 9),
-		Speed = NumberRange.new(0.05, 0.25),
-		SpreadAngle = Vector2.new(180, 180),
-		Drag = 1,
-		Size = NumberSequence.new(0.06),
-		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0.55), NumberSequenceKeypoint.new(1, 1) }),
-		Color = ColorSequence.new(Color3.fromRGB(150, 128, 100)),
-	})
-	for _ = 1, chamber == "Collapsed Chamber" and 3 or 1 do
-		local top = caveHit(chamberSpot(0.7) + up(2), up(40))
-		if top then
-			dirtFall(m, top, R(3, 8))
-		end
-	end
-	local roofRoots = ({ ["Root Chamber"] = 90, ["Collapsed Chamber"] = 15, ["Mud Chamber"] = 25, ["Buried Chamber"] = 45 })[chamber]
-	for _ = 1, roofRoots do
-		local top, normal = caveHit(chamberSpot(0.85) + up(2), up(40))
-		if top and (chamber == "Root Chamber" or rootPatch(top)) then
-			hangingStrand(m, top, normal, math.min(rootLength(ck) * (chamber == "Root Chamber" and 1.4 or 1), 7 * ck))
-		end
-	end
-	local wallBits = chamber == "Root Chamber" and 60 or 24
-	for i = 1, wallBits do
-		local ang = R(0, math.pi * 2)
-		local dir = Vector3.new(math.cos(ang), R(-0.3, 0.6), math.sin(ang)).Unit
-		local at, normal = caveHit(C + up(R(1, 6) * ck), dir * 35)
-		if at then
-			if chamber ~= "Root Chamber" and i % 3 == 0 then
-				caveRock(m, at, normal, R(1.5, 3) * ck)
-			elseif chamber == "Root Chamber" or rootPatch(at) then
-				if rng:NextNumber() < 0.4 then
-					archStrand(m, at, normal, ck)
-				else
-					wallStrand(m, at, normal, rootLength(ck) * 0.8)
-				end
-			end
-		end
-	end
-
-	if chamber == "Collapsed Chamber" then
-		-- stones that came down with it
-		for _ = 1, 6 do
-			local floor = caveHit(chamberSpot(0.8) + up(4), up(-10))
-			if floor then
-				caveRock(m, floor, Vector3.yAxis, R(1.5, 3.5) * ck)
-			end
-		end
-	elseif chamber == "Mud Chamber" then
-		-- puddles, with water dripping into them
-		for _ = 1, rng:NextInteger(3, 5) do
-			local spot = chamberSpot(0.7)
-			local floor = caveHit(spot + up(4), up(-10))
-			if floor then
-				local dia = R(2, 5) * ck
-				deco(m, "Puddle", Vector3.new(0.06, dia, dia * R(0.6, 1)), CFrame.new(floor + up(0.04)) * CFrame.Angles(0, R(0, 6.28), math.rad(90)), WATER, Enum.Material.Glass, {
-					Shape = Enum.PartType.Cylinder,
-					Reflectance = 0.25,
-					Transparency = 0.15,
-				})
-				local top = caveHit(floor + up(1), up(40))
-				if top then
-					drip(m, top)
-				end
-			end
-		end
-	elseif chamber == "Buried Chamber" then
-		-- what's left of whoever was digging down here
-		local function onFloor(inner)
-			return caveHit(chamberSpot(inner) + up(4), up(-10))
-		end
-		local f = onFloor(0.7)
-		if f then
-			local l = floorProp(m, "Lantern", f, CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-1.4, 1.4)), 1.6)
-			if l and rng:NextNumber() < 0.5 then
-				flame(m, f + up(0.6), 0.25) -- still guttering
-			end
-		end
-		for _, name in ipairs({ "Crate", "Barrel", "Crate" }) do
-			f = onFloor(0.75)
-			if f then
-				floorProp(m, name, f + up(-R(0.3, 0.8)), CFrame.Angles(R(-0.25, 0.25), R(0, 6.28), R(-0.25, 0.25)), R(2.5, 3.2), true)
-			end
-		end
-		local ang = R(0, math.pi * 2)
-		local at, normal = caveHit(C + up(1.5), Vector3.new(math.cos(ang), 0, math.sin(ang)) * 35)
-		if at then
-			-- an old spade left leaning against the wall
-			prop(m, "CaveShovel", CFrame.lookAt(at + normal * 0.9 + up(1.6), at + normal * 0.9 + up(1.6) + normal) * CFrame.Angles(0.35, 0, 0), 4)
-		end
-		for _ = 1, bones(8) do
-			f = onFloor(0.8)
-			if f then
-				skull(m, f + up(0.2), Vector3.new(R(-1, 1), R(-0.2, 0.6), R(-1, 1)).Unit, 1, true, rng:NextNumber() < 0.5)
-			end
-		end
-	end
+	return CatacombKit.cave(m, C, entrance, exit, station, CAVE_CHAMBER_CHANCE, carveCell, container)
 end
+CatacombKit.use({ deco = deco, prop = prop, floorProp = floorProp, skull = skull, femur = femur, flame = flame, up = up, R = R, rng = rng, emitter = emitter, dirtFall = dirtFall, drip = drip, bones = bones })
 
 -- ---------------------------------------------------------------- rooms that only turn up as it falls apart
 -- (each one keeps the lines through the doorways clear)
@@ -3127,7 +2288,7 @@ end
 local function massGrave(m, C)
 	for _, p in ipairs(quadrantSpots(C, 4, 13, 26)) do
 		local size = R(10, 14)
-		mk(m, "GraveMound", Vector3.new(size, size * 0.32, size * 0.85), CFrame.new(p + up(size * 0.05)) * CFrame.Angles(0, R(0, 6.28), 0), MUD, Enum.Material.Ground, { Shape = Enum.PartType.Ball })
+		CatacombKit.place(m, "Mound", CFrame.new(p) * CFrame.Angles(0, R(0, 6.28), 0), size / 12, true)
 		for _ = 1, bones(10) do
 			local q = p + Vector3.new(R(-size, size) * 0.32, 0, R(-size, size) * 0.3)
 			local hgt = size * 0.2 * (1 - ((q - p).Magnitude / (size * 0.5)) ^ 2)
@@ -3185,12 +2346,7 @@ local function rootCellar(m, C)
 	for _, p in ipairs(quadrantSpots(C, 6, 10, 30)) do
 		local top = p + up(H)
 		local foot = p + Vector3.new(R(-4, 4), 0, R(-4, 4))
-		local mid = (top + foot) / 2 + Vector3.new(R(-3, 3), R(-2, 2), R(-3, 3))
-		local thick = R(1.4, 2.4)
-		for _, seg in ipairs({ { top, mid, thick }, { mid, foot, thick * 0.75 } }) do
-			local a, b2 = seg[1], seg[2]
-			mk(m, "GreatRoot", Vector3.new((b2 - a).Magnitude + 1, seg[3], seg[3]), CFrame.lookAt((a + b2) / 2, b2) * CFrame.Angles(0, math.rad(90), 0), ROOT, Enum.Material.Wood, { Shape = Enum.PartType.Cylinder })
-		end
+		CatacombKit.place(m, "GreatRoot", CFrame.new(p) * CFrame.Angles(0, R(0, 6.28), 0), nil, true)
 		caveIn(m, foot, R(4, 6))
 		for _ = 1, 4 do
 			hangingRoot(m, top + Vector3.new(R(-4, 4), 0, R(-4, 4)), R(3, 8))
@@ -3210,21 +2366,19 @@ local function boneChapel(m, C, info)
 	local d, t = DIRS[side], tangentOf(side)
 	-- the altar against the plain wall
 	local altarPos = C + d * (HALF - 4)
-	mk(m, "BoneAltar", orient(side, 9, 3.5, 3.5), CFrame.new(altarPos + up(1.75)), DARK_STONE:Lerp(MUD, 0.3), Enum.Material.Slate)
+	CatacombKit.place(m, "Altar", CFrame.lookAt(altarPos - d * 0.8, altarPos - d * 2))
+	mk(m, "BoneAltar", orient(side, 14, 7.2, 6.4), CFrame.new(altarPos - d * 0.8 + up(3.6)), STONE, WALL_MATERIAL, { Transparency = 1 })
 	for i = -3, 3 do
-		skull(m, altarPos + t * (i * 1.25) + up(4), -d, 1.05, true, false)
+		skull(m, altarPos - d * 2.6 + t * (i * 1.25) + up(4.85), -d, 1.05, true, false)
 	end
-	floorProp(m, "Candles", altarPos + t * 3.5 + up(3.5), CFrame.new().Rotation, 1.4)
-	flame(m, altarPos + t * 3.5 + up(5), 0.35)
+	floorProp(m, "Candles", altarPos - d * 2.4 + t * 5.8 + up(4.3), CFrame.new().Rotation, 1.4)
+	flame(m, altarPos - d * 2.4 + t * 5.8 + up(5.8), 0.35)
 	-- pews, some knocked over, in two rows either side of the aisle
 	for row = 1, 4 do
 		for _, sgn in ipairs({ -1, 1 }) do
 			local p = altarPos - d * (6 + row * 5) + t * sgn * 12
 			local tipped = rng:NextNumber() < 0.35
-			mk(m, "Pew", orient(side, 11, 1.2, 2.2), CFrame.new(p + up(tipped and 1.1 or 1.8)) * CFrame.fromAxisAngle(t, tipped and 1.3 or 0) * CFrame.Angles(0, R(-0.1, 0.1), 0), WOOD, Enum.Material.Wood)
-			if not tipped then
-				mk(m, "PewBack", orient(side, 11, 2.4, 0.4), CFrame.new(p + up(3.2) - d * 0.9), WOOD, Enum.Material.Wood)
-			end
+			CatacombKit.place(m, "Pew", CFrame.lookAt(p, p + d) * (tipped and CFrame.new(0, 0.9, 0) * CFrame.Angles(-1.45, R(-0.2, 0.2), 0) or CFrame.Angles(0, R(-0.1, 0.1), 0)), nil, true)
 		end
 	end
 	-- the chandelier: a ring of skulls on chains
@@ -4456,7 +3610,7 @@ local NEST_W, NEST_H = 24, 15
 local function buildNest(room, idx, entrance, exit, open)
 	local sides = {}
 	for s = 0, 3 do
-		if s ~= entrance and s ~= exit and not (open and open[s]) then
+		if s ~= entrance and s ~= exit and not (open and open[s]) and not (room.alcove and -room.alcove.LookVector:Dot(DIRS[s]) < -0.9) then
 			table.insert(sides, s)
 		end
 	end
@@ -4465,12 +3619,12 @@ local function buildNest(room, idx, entrance, exit, open)
 	end
 	local side = sides[rng:NextInteger(1, #sides)]
 	local front = -DIRS[side] -- (into the room)
-	local base = room.C + DIRS[side] * (CELL / 2 - WALL_T) -- the wall's inner face, on the floor
+	local base = room.C + DIRS[side] * (HALF - 1.9) -- (just proud of the stonework, on the floor)
 	local face = CFrame.lookAt(base, base + front)
 	local m = Instance.new("Model")
 	m.Name = "DormeurNest"
 	local deco = { CanCollide = false, CanQuery = false, CanTouch = false }
-	mk(m, "Backing", Vector3.new(NEST_W + 2, NEST_H + 1, 1), face * CFrame.new(0, NEST_H / 2, -0.4), Color3.fromRGB(34, 26, 20), Enum.Material.Slate, deco)
+	mk(m, "Backing", Vector3.new(NEST_W + 2, NEST_H + 1, 2.6), face * CFrame.new(0, NEST_H / 2, 0.4), Color3.fromRGB(34, 26, 20), Enum.Material.Slate, deco)
 	local bones = Instance.new("Model")
 	bones.Name = "Bones"
 	bones.Parent = m
@@ -4609,6 +3763,17 @@ local function generateNext()
 		end
 	end
 
+	-- the burial alcove, let into a wall with no doorway: the only place a coffin ever stands (CoffinService)
+	local alcove
+	if typeIdx > 0 then
+		local kindName = ROOM_TYPES[typeIdx].name
+		alcove = CatacombKit.pickAlcove(entrance, exit, open, kindName == "Altar Room" or kindName == "Well Room" or kindName == "Bone Chapel")
+		if alcove then
+			alcove.foot = wallBase(C, alcove.side) * CFrame.new(alcove.along, 0, 0)
+			alcove.at = (alcove.foot.Position - C):Dot(tangentOf(alcove.side))
+		end
+	end
+
 	local model = Instance.new("Model")
 	model.Name = "Room_" .. lastIndex
 	model:SetAttribute("RoomType", typeName)
@@ -4683,9 +3848,9 @@ local function generateNext()
 		model:SetAttribute("ExitPos", nil) -- (the way on is through the lift: ElevatorService sets it when the gates open)
 		model:SetAttribute("OpenExit", nil)
 	elseif spec.kind == "tunnel" then
-		buildTunnel(model, C, entrance, exit, Biomes.isCaveEnd(lastIndex))
+		mazeInfo = { safe = buildTunnel(model, C, entrance, exit, Biomes.isCaveEnd(lastIndex)) }
 	else
-		buildShell(model, C, entrance, exit, open)
+		buildShell(model, C, entrance, exit, open, alcove)
 	end
 	if spec.kind == "tunnel" or bigRoom then
 		-- (dug out / built above)
@@ -4696,12 +3861,25 @@ local function generateNext()
 		ROOM_TYPES[typeIdx].build(model, C, { entranceSide = entrance, exitSide = exit })
 		addTorches(model, C)
 		addSconce(model, C, entrance, exit, open)
-		detailRoom(model, C, entrance, exit, typeIdx, open, lastIndex == 1)
+		detailRoom(model, C, entrance, exit, typeIdx, open, lastIndex == 1, alcove, decay)
 		if spec.moundDir then
 			-- middle of the 2x2 block (this cell is its north-west/north-east corner)
 			ossuaryMound(model, C + DIRS[2] * (CELL / 2) + DIRS[spec.moundDir] * (CELL / 2))
 		end
 		decayRoom(model, C, decay, open)
+		if alcove then
+			-- nothing may stand in the alcove or in front of it
+			local KEEP = { Floor = true, Wall = true, CornerPost = true, Ceiling = true, Alcove = true, BoneWallCollider = true, Dust = true }
+			local inRoom = OverlapParams.new()
+			inRoom.FilterType = Enum.RaycastFilterType.Include
+			inRoom.FilterDescendantsInstances = { model }
+			model.Parent = container
+			for _, p in ipairs(workspace:GetPartBoundsInBox(alcove.foot * CFrame.new(0, 5.2, 3.2), Vector3.new(11.5, 9.5, 11), inRoom)) do
+				if not KEEP[p.Name] and not p.Name:find("^Wall") and p.Size.Magnitude < 22 then
+					p:Destroy()
+				end
+			end
+		end
 	end
 	if not spec.openExit and spec.kind ~= "passage" and spec.kind ~= "tunnel" and not bigRoom then -- (no barricades in the tight passages, the caves, the maze or the mansion)
 		buildPlanks(model, C, exit)
@@ -4717,6 +3895,7 @@ local function generateNext()
 		sealed = false,
 		openEntrance = spec.openEntrance and true or false,
 		open = open,
+		alcove = alcove and alcove.foot,
 		passage = spec.kind == "passage",
 		tunnel = spec.kind == "tunnel",
 		maze = spec.kind == "maze",
@@ -4741,7 +3920,10 @@ local function generateNext()
 			nextChute = lastIndex + QuotaConfig.SELL_EVERY
 			model:SetAttribute("Chute", true)
 		end
-		CoffinService.tryRoom(built, lastIndex, DIRS, HALF)
+		local coffin = CoffinService.tryRoom(built, lastIndex)
+		if alcove then
+			CatacombKit.dressAlcove(model, alcove.foot, coffin ~= nil)
+		end
 	elseif spec.kind == "extraction" then
 		nextChute = lastIndex + QuotaConfig.SELL_EVERY -- (there's one by the lift)
 	end
@@ -4778,10 +3960,10 @@ local function sealEntrance(room)
 	if room.openEntrance then
 		-- the whole side is open (part of a big room), so close all of it
 		local len = (s % 2 == 0) and CELL or (CELL - 2 * WALL_T)
-		mk(room.model, "Seal", orient(s, len, H, WALL_T), CFrame.new(room.C + DIRS[s] * (CELL / 2 - WALL_T / 2) + up(H / 2)), STONE, WALL_MATERIAL)
+		surface(mk(room.model, "Seal", orient(s, len, H, WALL_T), CFrame.new(room.C + DIRS[s] * (CELL / 2 - WALL_T / 2) + up(H / 2)), STONE, WALL_MATERIAL), WALL_STONE)
 		return
 	end
-	mk(room.model, "Seal", orient(s, DW, DH, WALL_T), CFrame.new(room.C + DIRS[s] * (CELL / 2 - WALL_T / 2) + up(DH / 2)), STONE, WALL_MATERIAL)
+	surface(mk(room.model, "Seal", orient(s, DW, DH, WALL_T), CFrame.new(room.C + DIRS[s] * (CELL / 2 - WALL_T / 2) + up(DH / 2)), STONE, WALL_MATERIAL), WALL_STONE)
 end
 
 -- Closes a whole open side of a room (used when the room it joined has been deleted,
@@ -4793,7 +3975,7 @@ local function sealSide(room, s)
 	end
 	room.sealedSides[s] = true
 	local len = (s % 2 == 0) and CELL or (CELL - 2 * WALL_T)
-	mk(room.model, "SealWall", orient(s, len, H, WALL_T), CFrame.new(room.C + DIRS[s] * (CELL / 2 - WALL_T / 2) + up(H / 2)), STONE, WALL_MATERIAL)
+	surface(mk(room.model, "SealWall", orient(s, len, H, WALL_T), CFrame.new(room.C + DIRS[s] * (CELL / 2 - WALL_T / 2) + up(H / 2)), STONE, WALL_MATERIAL), WALL_STONE)
 end
 
 -- Removes loose items (dropped axes etc.) lying inside a room about to be deleted
@@ -4829,8 +4011,8 @@ end)
 Lighting.GlobalShadows = true
 Lighting.ShadowSoftness = 0.4
 Lighting.EnvironmentDiffuseScale = 0.15
-Lighting.EnvironmentSpecularScale = 0.2 -- (higher reflects the sky, which makes dark things look grey)
-Lighting.ExposureCompensation = 0.25
+Lighting.EnvironmentSpecularScale = 0.04 -- (higher reflects the sky, which makes dark things look grey)
+Lighting.ExposureCompensation = 0.6
 
 local function effect(className, name, props)
 	local old = Lighting:FindFirstChild(name)
@@ -4855,11 +4037,11 @@ effect("Atmosphere", "TombAtmosphere", {
 	Haze = 2.2,
 })
 -- flames, eyes and the flash glow and bleed
-effect("BloomEffect", "TombBloom", { Intensity = 1, Size = 40, Threshold = 1.2 })
+effect("BloomEffect", "TombBloom", { Intensity = 0.3, Size = 24, Threshold = 2 })
 -- graded like old film: low saturation, crushed blacks, a sickly tint
 effect("ColorCorrectionEffect", "TombGrade", {
 	Brightness = -0.02,
-	Contrast = 0.24,
+	Contrast = 0.12,
 	Saturation = -0.2,
 	TintColor = Color3.fromRGB(232, 234, 238),
 })

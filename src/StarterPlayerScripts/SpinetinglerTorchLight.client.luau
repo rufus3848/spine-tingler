@@ -30,7 +30,11 @@ RunService.RenderStepped:Connect(function(dt)
 		if holder and holder:IsA("BasePart") and (not camPos or (holder.Position - camPos).Magnitude < MAX_DISTANCE) then
 			local seed = seeds[light]
 			if not seed then
-				seed = { math.random() * 1000, light:GetAttribute("Base") or light.Brightness, light.Range, light:GetAttribute("Electric") == true }
+				-- Kept on the light: entries in the weak table get collected, and re-reading the flickered Range shrank every flame to nothing
+				if not light:GetAttribute("BaseRange") then
+					light:SetAttribute("BaseRange", light.Range)
+				end
+				seed = { math.random() * 1000, light:GetAttribute("Base") or light.Brightness, light:GetAttribute("BaseRange"), light:GetAttribute("Electric") == true }
 				seeds[light] = seed
 			end
 			if seed[4] then
