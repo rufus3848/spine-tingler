@@ -304,6 +304,9 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   No monster may enter (Biomes.ONLY.Extraction).
 - `InventoryService`: the 8 slots (`Slot` attribute on each Tool; remote MoveItem). Hotbar (Health+InvUI) and BackpackPage (the B
   screen's second tab; quota bar on both) are views of the same slots. Ore stays in the satchel (24, +6 per GearSatchel tier).
+- Back to the lobby (SpinetinglerSession `sendToMenu`): TeleportAsync returning only means it STARTED. It counts as done when the
+  player is gone; TeleportInitFailed or TELEPORT_WAIT (20 s) = retry, after TELEPORT_RETRIES a kick with a rejoin message.
+  AllDeadCountdown ends at 0 ("RETURNING TO THE LOBBY..."). MAIN MENU stays on screen over the results: never hide it.
 - Screens: `StationClient` (coffins, chutes, notice), `LiftClient` (lift, sign), `SpinetinglerDiveReport` (results + vote).
 - Not in the repo: `ServerStorage.StationKit` {CoffinStone, CoffinWood, CoffinIron, Lift, Room, Chute, OreKit},
   `ReplicatedStorage.StationKit` {Loot* x10, Tile}. Blender sources + README in `assets/ExtractionOverhaul`. Kit fronts face -Z.

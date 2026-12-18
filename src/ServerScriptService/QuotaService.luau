@@ -252,6 +252,7 @@ function QuotaService.finish(result)
 		ReplicatedStorage:SetAttribute("AllDeadCountdown", t)
 		task.wait(1)
 	end
+	ReplicatedStorage:SetAttribute("AllDeadCountdown", 0) -- (the results say "returning")
 	local t0 = os.clock()
 	while waiting > 0 and os.clock() - t0 < SAVE_WAIT do
 		task.wait(0.1)

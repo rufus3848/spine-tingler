@@ -529,17 +529,21 @@ end)
 --// EVERYONE DEAD MESSAGE ---------------------------------------
 local function refreshMessage()
 	local remaining = ReplicatedStorage:GetAttribute("AllDeadCountdown")
+	local results = ReplicatedStorage:GetAttribute("DiveResult") ~= nil
+	if results then
+		-- (the run is over: SpinetinglerDiveReport covers the screen with the results. Only MAIN MENU stays.)
+		for _, g in ipairs({ spectatingLabel, nameLabel, hintLabel, prevBtn, nextBtn }) do
+			g.Visible = false
+		end
+	end
 	if player:GetAttribute("RunOver") then
 		-- (SpinetinglerSession: there was no menu game to send you to, e.g. in Studio)
 		bigLabel.Text = "RUN OVER"
-		bigLabel.Visible = true
+		bigLabel.Visible = not results
 		subLabel.Text = "No main menu to return to here. Stop the test to play again."
-		subLabel.Visible = true
+		subLabel.Visible = not results
 		menuBtn.Text = "RUN OVER"
-		gui.Enabled = spectating
-	elseif ReplicatedStorage:GetAttribute("DiveResult") then
-		-- (the run is over: SpinetinglerDiveReport covers the screen with the results)
-		gui.Enabled = false
+	elseif results then
 		bigLabel.Visible = false
 		subLabel.Visible = false
 	elseif remaining ~= nil then

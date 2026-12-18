@@ -210,9 +210,12 @@ local function show(report)
 	-- the countdown to the surface
 	local function tick()
 		local t = ReplicatedStorage:GetAttribute("AllDeadCountdown")
-		sub.Text = head[2]:format(type(t) == "number" and t or 0)
+		sub.Text = player:GetAttribute("RunOver") and "NO LOBBY TO RETURN TO IN STUDIO. STOP THE TEST TO PLAY AGAIN"
+			or (t == 0 and "RETURNING TO THE LOBBY...")
+			or head[2]:format(type(t) == "number" and t or 0)
 	end
 	tick()
+	table.insert(conns, player:GetAttributeChangedSignal("RunOver"):Connect(tick))
 	table.insert(conns, ReplicatedStorage:GetAttributeChangedSignal("AllDeadCountdown"):Connect(tick))
 end
 

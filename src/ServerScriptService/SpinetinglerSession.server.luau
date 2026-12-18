@@ -39,6 +39,7 @@ end
 local MENU_PLACE_ID = 133133689833350 -- <-- paste the place id of your main menu game here
 local KICK_MESSAGE = "The run is over, but the main menu could not be reached. Rejoin to play again."
 local TELEPORT_RETRIES = 3
+local TELEPORT_WAIT = 20 -- seconds a teleport gets to take everyone away before it counts as failed
 local DEBUG = true
 --// END CONFIG --------------------------------------------------
 
@@ -85,7 +86,22 @@ local function endRun(plr)
 	plr:SetAttribute("RunOver", true)
 end
 
-local function sendToMenu(list)
+-- (TeleportAsync only starts it: if it fails later, Roblox says so here and the player is still with us)
+local sending = {} -- [player] = true while they are being sent, "failed" when that try failed
+TeleportService.TeleportInitFailed:Connect(function(plr, result, message)
+	warn(("[Session] %s's teleport failed: %s %s"):format(plr.Name, result.Name, tostring(message)))
+	if sending[plr] then
+		sending[plr] = "failed"
+	end
+end)
+
+local function sendToMenu(everyone)
+	local list = {}
+	for _, plr in ipairs(everyone) do
+		if plr.Parent and not sending[plr] then -- (the countdown and the MAIN MENU button can overlap)
+			table.insert(list, plr)
+		end
+	end
 	if #list == 0 then
 		return
 	end
@@ -98,22 +114,39 @@ local function sendToMenu(list)
 	end
 
 	for attempt = 1, TELEPORT_RETRIES do
-		local ok, err = pcall(function()
-			if #list == 1 then
-				TeleportService:Teleport(MENU_PLACE_ID, list[1])
-			else
-				TeleportService:TeleportAsync(MENU_PLACE_ID, list)
-			end
-		end)
-		if ok then
-			dprint("teleporting", #list, "player(s) to the main menu")
-			return
+		for _, plr in ipairs(list) do
+			sending[plr] = true
 		end
-		warn("[Session] Teleport failed (attempt " .. attempt .. "): " .. tostring(err))
+		dprint("teleporting", #list, "player(s) to the main menu, attempt", attempt)
+		local ok, err = pcall(TeleportService.TeleportAsync, TeleportService, MENU_PLACE_ID, list)
+		if not ok then
+			warn("[Session] Teleport failed (attempt " .. attempt .. "): " .. tostring(err))
+		end
+		-- gone is the only proof it worked
+		local t0 = os.clock()
+		while true do
+			local onTheWay = false
+			for i = #list, 1, -1 do
+				if not list[i].Parent then
+					sending[list[i]] = nil
+					table.remove(list, i)
+				elseif sending[list[i]] ~= "failed" then
+					onTheWay = true
+				end
+			end
+			if #list == 0 then
+				return
+			end
+			if not ok or not onTheWay or os.clock() - t0 > TELEPORT_WAIT then
+				break
+			end
+			task.wait(0.25)
+		end
 		task.wait(1.5)
 	end
 	-- the menu game can't be reached: end the run properly rather than respawning
 	for _, plr in ipairs(list) do
+		sending[plr] = nil
 		if plr.Parent then
 			plr:Kick(KICK_MESSAGE)
 		end
@@ -197,9 +230,9 @@ Players.PlayerRemoving:Connect(function(plr)
 	end)
 end)
 
--- The MAIN MENU button (only dead players may use it)
+-- The MAIN MENU button (only for players who are dead or out)
 returnRemote.OnServerEvent:Connect(function(plr)
-	if not dead[plr] then
+	if not dead[plr] and not QuotaService.isExtracted(plr) then
 		return
 	end
 	local now = os.clock()
