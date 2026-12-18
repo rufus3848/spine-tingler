@@ -83,21 +83,25 @@ identical extra ModificationConfig and ModService; all removed. After any Rojo c
 - `ServerStorage.CultistRig` (Hood, Robe, ArmL, ArmR, HandL, HandR) and `ServerStorage.DemonRig`
   (Head, Torso, ArmL, Blade, LegL, LegR): generated meshes, feet on the origin, facing -Z. The
   `CultistModel` / `DemonModel` modules add joints, eyes and root in code (the demon falls back to parts).
-- `ServerStorage.PropModels`: prop meshes the generator clones by name (`prop()`); each is
-  Model > `body` MeshPart. Cave ones: `CaveShovel`; no longer used in the caves: `CaveRootMass`,
-  `CaveRootSide` (roots are thin Beams built in code), `TimberFrame`, `CaveRock` (cave stones are
-  terrain rock; the catacombs' Collapsed Rubble room still uses `CaveRock`). Ossuary kit: `BoneWallEnds`,
-  `BoneWallCross`, `CarvedArcade` (wall tiles, front = +Z), `DoorArch`, `MemorialFrame`,
-  `PillarKit` (base/shaft/capital). Room centrepieces: `TombChest` (long along X), `SepulchralLamp`,
-  `BoneBarrel`, `FountainBasin`, `StoneUrn`, `StoneCross`, `CandleStand`, `ExpeditionTable`.
-  Missing ones fall back to parts. Old room builders reach these through the `Kit` table.
-- Catacomb kit (18 Dec 2026, the Blender tombs and caves): `ServerScriptService.CatacombKit` (Studio-only ModuleScript that
+- `ServerStorage.PropModels`: prop meshes the generator clones by name (`prop()`, centred; `floorProp()`, standing); each is
+  Model > `body` MeshPart + SurfaceAppearance. All 35 re-sculpted in Blender on 18 Dec 2026 (the old ones: `ServerStorage.RemovedProps`).
+  Every visible thing in the tombs and caves is a mesh: no part-built fallbacks, so a missing prop is an error. Not redone
+  yet: the Stone Maze's landmarks (well, columns, urn, cave-in), still built from parts.
+  Helpers: `chain(m, top, len)`, `mark(...)` (soft floor stains: never use flat discs), `flame(m, wickTip, scale)` (flipbook 108423111233130).
+- Sources: `assets/CatacombKit/source` (headless bpy 5.x). `models.py all` sculpts (distance fields) and `bake.py` unwraps and bakes
+  colour/normal/roughness; `exp2.py` exports. bake.py refuses an inside-out mesh: the first kit's faces pointed inwards, Roblox hid
+  them and everything looked torn. Uploaded models: 128333265152452, 82536845904949, 90395754720268, 90966461781127, door 121102727215116.
+  After uploading, wait ~2 minutes before inserting: a texture first requested too early stays blank until it is re-encoded.
+- Catacomb kit (18 Dec 2026, the Blender tombs and caves): `ServerScriptService.CatacombKit` (Studio-only ModuleScript, reference copy in `assets/CatacombKit`, that
   TombGenerator and OreSystem REQUIRE: the map can't build without it) clones `ServerStorage.CatacombKit` (wall bays, props, 12 cave
   sections) and uses MaterialVariants `CaveEarth`, `CaveFloor`, `CaveStone`, `TombStone`, `TombFlags`.
   Caves have NO ROOTS (owner's decision). Visible cave earth has no collision; invisible `CaveWall` / `CaveFloorSolid`
   (tag `CaveShell`) are the solid part, and terrain is packed behind them because Dig, ore and monsters read it.
   Cave path agents: Demon radius 1.2 / height 5.5 (1.5 found no way through some sections).
   Old versions of the changed scripts: `ServerStorage.RemovedScripts.*_BeforeCatacombKit`.
+- A held tool's Handle must never be anchored (coffin loot lies anchored): it froze whoever picked it up by touch. `setupItem` unanchors
+  it and turns CanTouch off, so E is the only way to take an item.
+- Dig breaks out in front of the player (`ahead` in DigAI: onward, or where they look if they've turned round), on level floor only.
 - Glass or Reflectance on blood / water turns pale grey in the flashlight: use SmoothPlastic, Reflectance 0.
 - SpinetinglerTorchLight keeps each flame's range in its `BaseRange` attribute. Don't move it back into the weak table:
   entries were collected and every torch shrank to nothing.
@@ -304,7 +308,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Sales pay FUNDS at once (Economy) and call `QuotaService.earned(plr, amount)`. Surplus carries to the next quota.
   ReplicatedStorage attributes QuotaIndex/Target/Haul/Streak/Lift, DiveResult, AllDeadCountdown, LiftFell; player RunEarned, Extracted.
 - `CoffinService`: locked coffins, one every 5-15 TOMB rooms, only in the room's burial alcove (`room.alcove`); on the street one per player, exactly 2
-  pieces, owner only (`ReservedFor` on the tools). Exactly 10 blows (Hits attribute), remote CoffinFx, tag `Coffin`.
+  pieces, owner only (`ReservedFor` on the tools). Exactly 6 blows (`COFFIN.hits`, Hits attribute), remote CoffinFx, tag `Coffin`.
 - `ChuteService.build(parent, cf)`: recovery chute every SELL_EVERY (25) rooms + one by each lift. Place (E at the tray), then
   the button. `ChuteService._test[model] = { place, press }`.
 - Ore machine: last cave room (`OreStationCF`, dug by buildTunnel). Two steps: drop off, then the button (OreSystem).

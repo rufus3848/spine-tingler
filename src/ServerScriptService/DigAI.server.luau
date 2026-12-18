@@ -99,6 +99,15 @@ local function onward(plr, at)
 	return d.Magnitude > 0.1 and d.Unit or nil
 end
 
+-- Which way it comes from: onward, unless the player has turned their back on that way; then it's the way
+-- they're looking. It always breaks out in front of them, never behind.
+local function ahead(plr, hrp)
+	local look = flat(hrp.CFrame.LookVector)
+	look = look.Magnitude > 0.1 and look.Unit or Vector3.new(0, 0, -1)
+	local way = onward(plr, hrp.Position)
+	return way and way:Dot(look) > 0.2 and way or look, look
+end
+
 local function sound(id, parent, volume, speed, looped)
 	local s = Instance.new("Sound")
 	s.SoundId = id
@@ -263,15 +272,7 @@ local function trySpawn(plr, room, dryRun)
 	if not head then
 		return false
 	end
-	-- ahead along the way on (not the way they happen to be looking)
-	local fwd = onward(plr, hrp.Position)
-	if not fwd then
-		fwd = flat(hum.MoveDirection.Magnitude > 0.1 and hum.MoveDirection or hrp.CFrame.LookVector)
-		if fwd.Magnitude < 0.1 then
-			return false
-		end
-		fwd = fwd.Unit
-	end
+	local fwd, look = ahead(plr, hrp)
 
 	local dirt = RaycastParams.new()
 	dirt.FilterType = Enum.RaycastFilterType.Include
@@ -279,6 +280,9 @@ local function trySpawn(plr, room, dryRun)
 	-- straight ahead first, then further round (the tunnels bend)
 	for _, turn in ipairs({ 0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4 }) do
 		local dir = CFrame.Angles(0, turn, 0):VectorToWorldSpace(fwd)
+		if dir:Dot(look) < 0.3 then
+			continue -- (out of their sight)
+		end
 		for _, d in ipairs(AHEAD) do
 			local spot = hrp.Position + dir * d
 			-- it has to be open tunnel all the way there, with floor and roof
@@ -287,7 +291,14 @@ local function trySpawn(plr, room, dryRun)
 				local roof = floor and workspace:Raycast(floor.Position + Vector3.new(0, 1, 0), Vector3.new(0, 40, 0), dirt)
 				if floor and roof and floor.Normal.Y > 0.6 then
 					local H = roof.Position.Y - floor.Position.Y - 0.3
-					if H >= MIN_HEIGHT then
+					-- level enough all round, or its legs end up buried in the slope
+					local level = true
+					for k = 0, 3 do
+						local at = floor.Position + CFrame.Angles(0, k * math.pi / 2, 0).LookVector * 2.2 + Vector3.new(0, 3, 0)
+						local near = workspace:Raycast(at, Vector3.new(0, -6, 0), dirt)
+						level = level and near ~= nil and math.abs(near.Position.Y - floor.Position.Y) < 0.7
+					end
+					if H >= MIN_HEIGHT and level then
 						if dryRun then
 							return floor.Position
 						end
@@ -360,8 +371,7 @@ local function approach(plr)
 			break
 		end
 		local u = (os.clock() - start) / T.approach
-		local fwd = onward(plr, hrp.Position) or flat(hrp.CFrame.LookVector)
-		fwd = fwd.Magnitude > 0.1 and fwd.Unit or Vector3.new(0, 0, -1)
+		local fwd = ahead(plr, hrp)
 		local side = Vector3.new(-fwd.Z, 0, fwd.X) * math.noise(wobble, u * 3) * 14
 		local goal = hrp.Position + fwd * (APPROACH_FROM + (AHEAD[1] - APPROACH_FROM) * u) + side - Vector3.new(0, 4, 0)
 		pos = pos and pos:Lerp(goal, 0.15) or goal

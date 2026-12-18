@@ -10,7 +10,7 @@
 	- StagingService asks lobby() for each player on the street: their own coffin, always exactly
 	  COFFIN.lobbyPieces (2) pieces, and only they can open it and take them.
 	- Breaking one: the axe. TombGenerator works out what a swing hit (AxeConfig.findTarget) and calls hit().
-	  Exactly COFFIN.hits (10) blows, whoever lands them. The server counts; the clients draw the damage
+	  Exactly COFFIN.hits (6) blows, whoever lands them. The server counts; the clients draw the damage
 	  from the model's Hits attribute and the CoffinFx remote (StationClient).
 	Model attributes: Hits, HitsMax, Kind ("stone" / "wood"), State ("Locked", "Opening", "Open"), Owner (UserId).
 ]]
