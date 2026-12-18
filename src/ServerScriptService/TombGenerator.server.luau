@@ -11,6 +11,9 @@
 	- Every room's exit is boarded up with planks.
 	- There is always exactly ONE axe per player lying near the spawn.
 	  (More players joining = more axes. A player can only carry one.)
+	- Locked coffins in the catacombs hold the loot (CoffinService), recovery chutes buy it
+	  (ChuteService), ore grows in the caves only (OreSystem), and every major biome ends at a
+	  lift (ElevatorService).
 	- Stamina Syringes are scattered randomly through the tomb. Equip one and
 	  click: it refills your stamina and gives a short speed boost.
 	- Walk up to an item and press E to pick it up (a prompt shows its
@@ -40,9 +43,13 @@ local AxeConfig = require(ReplicatedStorage:WaitForChild("AxeConfig"))
 local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig")) -- (Improved Strike: faster swings)
 local ClassService = require(game:GetService("ServerScriptService"):WaitForChild("ClassService")) -- (the Carpenter chops harder)
 local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig")) -- (resources: how often stamina syringes turn up)
-local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig")) -- (loot, extraction boreholes)
+local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig")) -- (loot, chutes, bone walls)
 local LootTools = require(game:GetService("ServerScriptService"):WaitForChild("LootTools"))
 local QuotaService = require(game:GetService("ServerScriptService"):WaitForChild("QuotaService"))
+local InventoryService = require(game:GetService("ServerScriptService"):WaitForChild("InventoryService")) -- (the 8 slots)
+local CoffinService = require(game:GetService("ServerScriptService"):WaitForChild("CoffinService"))
+local ChuteService = require(game:GetService("ServerScriptService"):WaitForChild("ChuteService"))
+local ElevatorService = require(game:GetService("ServerScriptService"):WaitForChild("ElevatorService"))
 
 if not RunService:IsServer() then
 	warn("[Tomb] This must be a normal Script in ServerScriptService, not a LocalScript (and not inside another script).")
@@ -75,7 +82,6 @@ local PLANK_HITS = 3 -- axe hits needed to clear a doorway
 local AXE_TIER_POWER = 0.5 -- each axe tier bought at the street shop adds this to every blow (tier 3: two blows a doorway)
 local CHOP_COOLDOWN = 0.2
 local CHOP_NOISE = 45 -- studs: how far monsters hear an axe blow on a plank or ore
-local MAX_ITEMS = QuotaConfig.BASE_SLOTS -- hotbar slots before the satchel gear (the HUD reads the same: player attribute GearSatchel adds more)
 
 -- Room variety
 local PASSAGE_CHANCE = 0.2 -- chance that a stretch of tight passages begins here
@@ -333,26 +339,6 @@ local function isHeld(tool)
 	return p ~= nil and (p:IsA("Backpack") or Players:GetPlayerFromCharacter(p) ~= nil)
 end
 
-local function countTools(plr)
-	local n = 0
-	local backpack = plr:FindFirstChildOfClass("Backpack")
-	if backpack then
-		for _, c in ipairs(backpack:GetChildren()) do
-			if c:IsA("Tool") then
-				n += 1
-			end
-		end
-	end
-	if plr.Character then
-		for _, c in ipairs(plr.Character:GetChildren()) do
-			if c:IsA("Tool") then
-				n += 1
-			end
-		end
-	end
-	return n
-end
-
 local function hasAxe(plr)
 	local backpack = plr:FindFirstChildOfClass("Backpack")
 	return (backpack ~= nil and backpack:FindFirstChild("Axe") ~= nil)
@@ -388,7 +374,11 @@ local function setupItem(tool)
 	refresh()
 
 	prompt.Triggered:Connect(function(plr)
-		if isHeld(tool) or countTools(plr) >= MAX_ITEMS + (plr:GetAttribute("GearSatchel") or 0) then
+		if isHeld(tool) or InventoryService.isFull(plr) then
+			return
+		end
+		local reserved = tool:GetAttribute("ReservedFor") -- (out of somebody's own coffin on the street)
+		if reserved and reserved ~= plr.UserId and Players:GetPlayerByUserId(reserved) then
 			return
 		end
 		if tool.Name == "Axe" and hasAxe(plr) then
@@ -399,6 +389,8 @@ local function setupItem(tool)
 		if not backpack or not hum or hum.Health <= 0 then
 			return
 		end
+		tool:SetAttribute("ReservedFor", nil)
+		handle.Anchored = false -- (loot lies anchored in its coffin)
 		tool.Parent = backpack
 	end)
 end
@@ -911,8 +903,8 @@ swingRemote.OnServerEvent:Connect(function(plr, hint)
 		if tool.Parent ~= char or hum.Health <= 0 or char:GetAttribute("Downed") then
 			return
 		end
-		local kind, target = AxeConfig.findTarget(hrp.CFrame, CollectionService:GetTagged(BARRIER_TAG), CollectionService:GetTagged("OreDeposit"), hint)
-		if kind then
+		local kind, target = AxeConfig.findTarget(hrp.CFrame, CollectionService:GetTagged(BARRIER_TAG), CollectionService:GetTagged("OreDeposit"), hint, CollectionService:GetTagged("Coffin"))
+		if kind and not plr:GetAttribute("InStaging") then
 			-- chopping and mining are loud (the Brute and Le Dormeur hear it)
 			local noise = game:GetService("ServerStorage"):FindFirstChild("CreatureNoise")
 			if noise then
@@ -926,6 +918,8 @@ swingRemote.OnServerEvent:Connect(function(plr, hint)
 			if oreAxe then
 				oreAxe:Invoke("hit", plr, target)
 			end
+		elseif kind == "coffin" then
+			CoffinService.hit(plr, target)
 		end
 	end)
 end)
@@ -2420,7 +2414,7 @@ local LEVEL = {
 	name = "The Ossuary",
 	dirtyFrom = 12, -- (within each stretch of catacombs) grime, mud and roots start creeping in
 	brokenFrom = 30, -- walls split open, ceilings cave in
-	tunnelFrom = 50, -- length of each stretch: catacombs, then this many rooms of tunnels, then back
+	tunnelFrom = Biomes.CAVE_STRETCH, -- length of each stretch: catacombs, then this many rooms of tunnels, then back
 }
 
 local MUD = Color3.fromRGB(62, 50, 38)
@@ -2428,7 +2422,7 @@ local ROOT = Color3.fromRGB(56, 40, 26)
 
 -- is room `idx` in a stretch of dirt tunnels?
 local function isTunnel(idx)
-	return math.floor(idx / LEVEL.tunnelFrom) % 2 == 1
+	return Biomes.isCave(idx)
 end
 
 -- 0 at the start of each stretch of catacombs, rising to 1 where the tunnels begin
@@ -2793,7 +2787,8 @@ local function carveCell(C, holes)
 	terrain:WriteVoxels(region, 4, mats, occ)
 end
 
-local function buildTunnel(m, C, entrance, exit)
+-- station: the last room of the caves, with the ore machine: a chamber with an alcove dug into one side for it
+local function buildTunnel(m, C, entrance, exit, station)
 	local seed = R(0, 1000)
 	local points = {}
 	-- each half: from the mouth on the edge of the cell to the middle, wandering and lumpy
@@ -2814,8 +2809,8 @@ local function buildTunnel(m, C, entrance, exit)
 	end
 
 	-- the middle: a chamber, or just a knot where the tunnel turns
-	local chamber = rng:NextNumber() < CAVE_CHAMBER_CHANCE and CHAMBERS[rng:NextInteger(1, #CHAMBERS)] or nil
-	local cr = chamber == "Buried Chamber" and R(11.5, 12.5) or chamber == "Collapsed Chamber" and R(10, 11) or chamber and R(10.5, 11.5) or R(8.5, 9.5)
+	local chamber = not station and rng:NextNumber() < CAVE_CHAMBER_CHANCE and CHAMBERS[rng:NextInteger(1, #CHAMBERS)] or nil
+	local cr = chamber == "Buried Chamber" and R(11.5, 12.5) or chamber == "Collapsed Chamber" and R(10, 11) or chamber and R(10.5, 11.5) or station and 11 or R(8.5, 9.5)
 	local ck = cr / 7.2 -- (the chamber dressing below scales with its size)
 	m:SetAttribute("Chamber", chamber)
 	local middle = { { c = C + up(cr - 0.6), r = cr } }
@@ -2874,6 +2869,21 @@ local function buildTunnel(m, C, entrance, exit)
 
 	-- a flat floor in the middle
 	terrain:FillBlock(CFrame.new(C + up(-2)), Vector3.new(cr * 2.2, 4, cr * 2.2), Enum.Material.Ground)
+	if station then
+		-- the ore machine stands in a dug-out on a side with no burrow (OreSystem puts it at OreStationCF)
+		local side = DIRS[0]
+		for s = 0, 3 do
+			if s ~= entrance and s ~= exit then
+				side = DIRS[s]
+				break
+			end
+		end
+		local size = math.abs(side.X) > 0.5 and Vector3.new(16, 16, 20) or Vector3.new(20, 16, 16)
+		terrain:FillBlock(CFrame.new(C + side * 10 + up(8)), size, Enum.Material.Air)
+		terrain:FillBlock(CFrame.new(C + side * 10 + up(-2)), Vector3.new(size.X + 4, 4, size.Z + 4), Enum.Material.Ground)
+		local at = C + side * 12.5
+		m:SetAttribute("OreStationCF", CFrame.lookAt(at, at - side))
+	end
 	-- the collapsed chamber is half full of fallen earth
 	if chamber == "Collapsed Chamber" then
 		for _ = 1, 3 do
@@ -4436,27 +4446,8 @@ local function planStructure(prev)
 	end
 end
 
---// LOOT AND EXTRACTION BOREHOLES (the quota loop) ----------------
-local extractAt -- (below)
--- Loot (LootTools) lies on the clear lines through the doorways, like the syringes, so it's never inside a prop.
-local function spawnLoot(room, idx)
-	if rng:NextNumber() >= Difficulty.lootChance(QuotaConfig.LOOT_ROOM_CHANCE) then
-		return
-	end
-	local n = rng:NextNumber() < QuotaConfig.LOOT_SECOND_CHANCE and 2 or 1
-	local half = (room.half or CELL / 2) - 6
-	for _ = 1, n do
-		local id = QuotaConfig.pickLoot(idx, rng)
-		if id then
-			local side = rng:NextInteger(0, 3)
-			local pos = room.C + DIRS[side] * rng:NextNumber(14, math.min(30, half)) + tangentOf(side) * rng:NextNumber(-4, 4) + up(1)
-			local tool = LootTools.loot(id, QuotaConfig.rollValue(id, idx, rng), CFrame.new(pos) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0))
-			tool.Parent = room.model
-		end
-	end
-end
-
-local nextBorehole = QuotaConfig.BOREHOLE_EVERY
+--// RECOVERY CHUTES AND BONE WALLS ------------------------------
+local nextChute = QuotaConfig.SELL_EVERY
 local lastNest = -math.huge
 
 -- LE DORMEUR'S BONE WALL: a wall of stacked bone ends on one side wall of the room (not a doorway),
@@ -4507,181 +4498,59 @@ local function buildNest(room, idx, entrance, exit, open)
 	m.Parent = room.model
 	-- the grave goods at its foot
 	for _ = 1, rng:NextInteger(QuotaConfig.GRAVE_GOODS[1], QuotaConfig.GRAVE_GOODS[2]) do
-		local id = QuotaConfig.GRAVE[rng:NextInteger(1, #QuotaConfig.GRAVE)]
+		local id = QuotaConfig.pickLoot(rng, "Ancient Jewellery")
 		local pos = base + front * rng:NextNumber(2.5, 6) + face.RightVector * rng:NextNumber(-NEST_W / 2 + 2, NEST_W / 2 - 2) + up(0.6)
-		LootTools.loot(id, QuotaConfig.rollValue(id, idx, rng), CFrame.new(pos) * CFrame.Angles(0, rng:NextNumber(0, 6.28), math.rad(90))).Parent = room.model
+		LootTools.loot(id, QuotaConfig.valueOf(id, idx), CFrame.new(pos) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0)).Parent = room.model
 	end
 	return true
 end
-local BOREHOLE_TAG = "Borehole"
 
--- a free spot on the floor of `room` for the borehole: the corners first (props stand in the middle)
-local function boreholeSpot(room)
+-- a recovery chute against a clear side wall of `room` (not a doorway): true if it fitted
+local function buildChute(room)
 	local params = OverlapParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
 	params.FilterDescendantsInstances = { room.model }
-	local k = CELL / 2 - 13
-	local tries = {}
-	for _, c in ipairs(shuffled({ Vector3.new(k, 0, k), Vector3.new(-k, 0, k), Vector3.new(k, 0, -k), Vector3.new(-k, 0, -k) })) do
-		table.insert(tries, room.C + c)
-	end
-	table.insert(tries, room.C)
-	for _, pos in ipairs(tries) do
-		local blocked = false
-		for _, p in ipairs(workspace:GetPartBoundsInBox(CFrame.new(pos + up(5)), Vector3.new(8, 8, 8), params)) do
-			if p.CanCollide and p.Transparency < 0.9 then
-				blocked = true
-				break
+	for _, s in ipairs(shuffled({ 0, 1, 2, 3 })) do
+		if not room.open[s] then
+			local tries = (s == room.entranceSide or s == room.exitSide) and { -24, 24 } or { 0, -14, 14, -24, 24 }
+			for _, along in ipairs(tries) do
+				local pos = room.C + DIRS[s] * (HALF - 4.2) + tangentOf(s) * along
+				local blocked = false
+				for _, p in ipairs(workspace:GetPartBoundsInBox(CFrame.lookAt(pos, pos - DIRS[s]) * CFrame.new(-0.9, 5, -2), Vector3.new(9.5, 8, 10), params)) do
+					if p.CanCollide and p.Transparency < 0.95 then
+						blocked = true
+						break
+					end
+				end
+				if not blocked then
+					ChuteService.build(room.model, CFrame.lookAt(pos, pos - DIRS[s]))
+					return true
+				end
 			end
 		end
-		if not blocked then
-			return pos
-		end
 	end
-	return room.tunnel and room.C or nil
-end
-
-local function buildBorehole(room, idx)
-	local pos = boreholeSpot(room)
-	if not pos then
-		return false
-	end
-	local mult = QuotaConfig.depthMult(idx)
-	local m = Instance.new("Model")
-	m.Name = "Borehole"
-	local steel, rope = Color3.fromRGB(70, 66, 60), Color3.fromRGB(120, 96, 62)
-	local deco = { CanCollide = false, CanQuery = false, CanTouch = false }
-	-- the steel collar the rope comes down through, and the drill's tripod over it
-	local collar = mk(m, "Collar", Vector3.new(0.6, 7, 7), CFrame.new(pos + up(0.3)) * CFrame.Angles(0, 0, math.rad(90)), steel, Enum.Material.DiamondPlate, deco)
-	collar.Shape = Enum.PartType.Cylinder
-	for i = 0, 2 do
-		local a = i * math.pi * 2 / 3
-		local foot = pos + Vector3.new(math.cos(a) * 4.2, 0, math.sin(a) * 4.2)
-		local top = pos + up(H - 2)
-		local mid = (foot + top) / 2
-		mk(m, "Leg", Vector3.new(0.5, (top - foot).Magnitude, 0.5), CFrame.lookAt(mid, top) * CFrame.Angles(math.rad(90), 0, 0), steel, Enum.Material.Metal, deco)
-	end
-	-- the rope, the harness at its end and a cold work light shining down the hole above
-	mk(m, "Rope", Vector3.new(0.25, H - 4, 0.25), CFrame.new(pos + up(H / 2 + 1)), rope, Enum.Material.Fabric, deco)
-	local harness = mk(m, "Harness", Vector3.new(1.4, 1, 1.4), CFrame.new(pos + up(3.5)), Color3.fromRGB(170, 120, 30), Enum.Material.Fabric, { CanCollide = false, CanTouch = false })
-	local lamp = mk(m, "Lamp", Vector3.new(1.2, 0.4, 1.2), CFrame.new(pos + up(H - 1.5)), Color3.fromRGB(230, 236, 255), Enum.Material.Neon, deco)
-	local spot = Instance.new("SpotLight")
-	spot.Face = Enum.NormalId.Bottom
-	spot.Angle = 70
-	spot.Range = 34
-	spot.Brightness = 2.2
-	spot.Color = Color3.fromRGB(200, 214, 255)
-	spot.Shadows = true
-	spot.Parent = lamp
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "ExtractPrompt"
-	prompt.ObjectText = ("EXTRACTION  x%g"):format(mult)
-	prompt.ActionText = "Get pulled up"
-	prompt.HoldDuration = QuotaConfig.EXTRACT_HOLD
-	prompt.KeyboardKeyCode = Enum.KeyCode.E
-	prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
-	prompt.MaxActivationDistance = 9
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = harness
-	local winch = Instance.new("Sound")
-	winch.Name = "Winch"
-	winch.SoundId = QuotaConfig.SOUNDS.winch.id
-	winch.Volume = QuotaConfig.SOUNDS.winch.volume
-	winch.RollOffMaxDistance = 90
-	winch.Parent = harness
-	m:SetAttribute("Room", idx)
-	m:SetAttribute("DepthMult", mult)
-	CollectionService:AddTag(m, BOREHOLE_TAG)
-	m.Parent = room.model
-	room.model:SetAttribute("BoreholePos", pos)
-	prompt.Triggered:Connect(function(plr)
-		extractAt(plr, m, pos, mult)
-	end)
-	return true
-end
-
--- Up the rope with everything you carry (and any downed teammate lying close by): it all counts towards
--- the quota (x this borehole's depth bonus), and you're out of this dive.
-local extracting = {}
-extractAt = function(plr, borehole, pos, mult)
-	local char = plr.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not (hum and hrp) or hum.Health <= 0 or char:GetAttribute("Downed") or extracting[plr] or plr:GetAttribute("Extracted") then
-		return
-	end
-	if not borehole.Parent or (hrp.Position - pos).Magnitude > 14 then
-		return
-	end
-	local list = { plr }
-	for _, other in ipairs(Players:GetPlayers()) do
-		local oc = other.Character
-		local ohrp = oc and oc:FindFirstChild("HumanoidRootPart")
-		if other ~= plr and ohrp and oc:GetAttribute("Downed") and not other:GetAttribute("Extracted") and not extracting[other]
-			and (ohrp.Position - pos).Magnitude <= QuotaConfig.HAUL_RANGE then
-			table.insert(list, other)
-		end
-	end
-	local winch = borehole:FindFirstChild("Winch", true)
-	if winch then
-		winch:Play()
-	end
-	local oreAxe = game:GetService("ServerStorage"):FindFirstChild("OreAxe") -- (OreSystem: the satchel's worth)
-	for _, p in ipairs(list) do
-		extracting[p] = true
-		local lootValue, tools = LootTools.carried(p)
-		local oreValue = 0
-		if oreAxe then
-			local ok, v = pcall(oreAxe.Invoke, oreAxe, "extract", p)
-			oreValue = ok and type(v) == "number" and v or 0
-		end
-		for _, t in ipairs(tools) do
-			t:Destroy()
-		end
-		local amount = math.floor((lootValue + oreValue) * mult + 0.5)
-		QuotaService.extracted(p, amount)
-		print(("[Tomb] %s extracted in room %d with %d FUNDS (loot %d, ore %d, x%g)"):format(p.Name, borehole:GetAttribute("Room") or 0, amount, lootValue, oreValue, mult))
-		-- up the shaft, then gone from the dive (they watch the rest: SpinetinglerSpectate)
-		local pc = p.Character
-		local phrp = pc and pc:FindFirstChild("HumanoidRootPart")
-		if phrp then
-			phrp.Anchored = true
-			local from = CFrame.new(pos + up(3)) * (phrp.CFrame - phrp.Position)
-			local t0 = os.clock()
-			task.spawn(function()
-				while pc.Parent and os.clock() - t0 < 2.2 do
-					local a = (os.clock() - t0) / 2.2
-					pc:PivotTo(from + up(a * a * (H - 4)))
-					task.wait()
-				end
-				if p.Character == pc then
-					pc:Destroy()
-				end
-				extracting[p] = nil
-			end)
-		else
-			extracting[p] = nil
-		end
-	end
+	return false
 end
 
 local function generateNext()
 	local prev = rooms[lastIndex]
 	local maze = Biomes.isMaze(lastIndex + 1)
 	local mansion = Biomes.isMansion(lastIndex + 1)
-	local deep = not maze and not mansion and isTunnel(lastIndex + 1)
-	if prev and #plan == 0 and not deep and not maze and not mansion then
+	local extraction = Biomes.isExtraction(lastIndex + 1)
+	local deep = isTunnel(lastIndex + 1)
+	if prev and #plan == 0 and not deep and not maze and not mansion and not extraction then
 		planStructure(prev)
 		-- (a passage run or hall that wouldn't finish before the caves, the maze or the mansion
 		-- begin isn't started: its last rooms would be built as brick rooms inside them)
 		local last = lastIndex + #plan
-		if isTunnel(last) or Biomes.isMaze(last) or Biomes.isMansion(last) then
+		if Biomes.of(last) ~= "Tomb" or isTunnel(last) then
 			table.clear(plan)
 		end
 	end
 	local spec = (not mansion and table.remove(plan, 1))
 		or (maze and { kind = "maze" })
 		or (mansion and { kind = "mansion" })
+		or (extraction and { kind = "extraction" })
 		or (deep and { kind = "tunnel", straight = rng:NextNumber() < 0.5 })
 		or { kind = "normal" }
 	local decay = decayAt(lastIndex + 1)
@@ -4703,7 +4572,8 @@ local function generateNext()
 		end
 		-- the room just before the maze leads north into it, and the maze carries straight on,
 		-- so its big footprint lies clear of every room built so far (the path never goes south)
-		if Biomes.isMaze(lastIndex + 2) and not spec.openExit then
+		-- (and a lift's room always runs south to north: in at one end, out at the other)
+		if (Biomes.isMaze(lastIndex + 2) or Biomes.isExtraction(lastIndex + 2) or extraction) and not spec.openExit then
 			exit = 0
 		end
 	end
@@ -4724,8 +4594,8 @@ local function generateNext()
 
 	lastIndex += 1
 	local typeIdx = -1
-	local typeName = (spec.kind == "tunnel" and "Dirt Tunnel") or (spec.kind == "maze" and "Stone Maze") or (spec.kind == "mansion" and "Abandoned Mansion") or "Narrow Passage"
-	local bigRoom = spec.kind == "maze" or spec.kind == "mansion" -- (one huge room built by its own code)
+	local typeName = (spec.kind == "tunnel" and "Dirt Tunnel") or (spec.kind == "maze" and "Stone Maze") or (spec.kind == "mansion" and "Abandoned Mansion") or (spec.kind == "extraction" and "Extraction Lift") or "Narrow Passage"
+	local bigRoom = spec.kind == "maze" or spec.kind == "mansion" or spec.kind == "extraction" -- (built by its own code)
 	if spec.kind ~= "passage" and spec.kind ~= "tunnel" and not bigRoom then
 		-- (the newer room types only turn up once the place has started falling apart)
 		repeat
@@ -4808,8 +4678,12 @@ local function generateNext()
 		model:SetAttribute("SealedExitPos", info.exitPos)
 		model:SetAttribute("SafeSpot", info.safe.Position)
 		mazeInfo = { half = info.half, safe = info.safe, nextC = info.nextC, mansionSeal = info.seal }
+	elseif spec.kind == "extraction" then
+		ElevatorService.build(model, C, lastIndex)
+		model:SetAttribute("ExitPos", nil) -- (the way on is through the lift: ElevatorService sets it when the gates open)
+		model:SetAttribute("OpenExit", nil)
 	elseif spec.kind == "tunnel" then
-		buildTunnel(model, C, entrance, exit)
+		buildTunnel(model, C, entrance, exit, Biomes.isCaveEnd(lastIndex))
 	else
 		buildShell(model, C, entrance, exit, open)
 	end
@@ -4860,20 +4734,20 @@ local function generateNext()
 		spawnSyringe(rooms[lastIndex])
 	end
 
-	-- loot lying about (the quota loop: QuotaConfig.LOOT), and an extraction borehole every BOREHOLE_EVERY rooms
+	-- a recovery chute every SELL_EVERY rooms (or the next room with a clear wall), and the locked coffins
 	local built = rooms[lastIndex]
-	if lastIndex > 1 and spec.kind ~= "passage" and not bigRoom then
-		spawnLoot(built, lastIndex)
-	end
-	-- (any room but the tight passages: halls run for several rooms, and skipping them pushed the borehole far back)
-	if lastIndex >= nextBorehole and spec.kind ~= "passage" and not bigRoom then
-		if buildBorehole(built, lastIndex) then
-			nextBorehole = (math.floor(lastIndex / QuotaConfig.BOREHOLE_EVERY) + 1) * QuotaConfig.BOREHOLE_EVERY
+	if not bigRoom and spec.kind ~= "passage" and spec.kind ~= "tunnel" then
+		if lastIndex >= nextChute and buildChute(built) then
+			nextChute = lastIndex + QuotaConfig.SELL_EVERY
+			model:SetAttribute("Chute", true)
 		end
+		CoffinService.tryRoom(built, lastIndex, DIRS, HALF)
+	elseif spec.kind == "extraction" then
+		nextChute = lastIndex + QuotaConfig.SELL_EVERY -- (there's one by the lift)
 	end
-	-- Le Dormeur's bone wall (DormeurAI): only in plain catacomb rooms, never with a borehole
+	-- Le Dormeur's bone wall (DormeurAI): only in plain catacomb rooms, never with a chute
 	if spec.kind == "normal" and not bigRoom and lastIndex >= QuotaConfig.NEST_FROM and lastIndex - lastNest >= QuotaConfig.NEST_GAP
-		and Biomes.allows("Dormeur", lastIndex) and not built.model:GetAttribute("BoreholePos") and rng:NextNumber() < QuotaConfig.NEST_CHANCE then
+		and Biomes.allows("Dormeur", lastIndex) and not built.model:GetAttribute("Chute") and rng:NextNumber() < QuotaConfig.NEST_CHANCE then
 		if buildNest(built, lastIndex, entrance, exit, open) then
 			lastNest = lastIndex
 		end
@@ -5032,6 +4906,16 @@ local function roomIndexAt(pos)
 end
 
 local function sendToTomb(char, room)
+	if not room then
+		-- (a team that has ridden a lift can't be reached from behind it: start by its open rear gates)
+		for i = lastIndex, firstAlive, -1 do
+			local at = rooms[i] and rooms[i].model:GetAttribute("Passed")
+			if at then
+				char:PivotTo(at)
+				return
+			end
+		end
+	end
 	room = room or rooms[firstAlive]
 	if room then
 		char:PivotTo(safeSpot(room))

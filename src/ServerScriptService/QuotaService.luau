@@ -1,89 +1,64 @@
 --[[
-	SPINETINGLER - The quota across dives (server)
+	SPINETINGLER - The team quota and the end of a run (server)
 	------------------------------------------------------------
 	ModuleScript in ServerScriptService (the game). Every number is in ReplicatedStorage.QuotaConfig.
 
-	A DIVE is one server: the street, the descent, out by an extraction borehole or dead. When every
-	player is out or dead, SpinetinglerSession calls QuotaService.endDive:
-	  - nobody got out (a wipe), or the last dive of a quota missed it: DISMISSED, back to the lobby;
-	  - otherwise the next dive: the whole team is sent to a fresh server (new rooms) of this place.
-	    When the last dive of a quota hits it, everyone is paid what's over it (FUNDS, x the
-	    difficulty's rewards) and the next, bigger quota starts.
-	A report (DiveReport remote) is shown on every screen first.
+	A RUN is one server: the street, then stretch after stretch of rooms with a lift at the end of each
+	(Biomes.isExtraction). Everything sold at a recovery chute (ChuteService) or the ore machine (OreSystem) is
+	paid to the seller at once (Economy) and reported here with earned(): it counts towards the team's quota.
+	ElevatorService asks evaluate() once the gates are shut, and then either nextStretch() (CONTINUE RUN),
+	finish("home") (RETURN TO LOBBY) or lets the fall kill everyone. When nobody is left, SpinetinglerSession
+	calls finish() and everyone goes back to the lobby.
+	What you make over a quota carries on to the next one.
 
-	CARRYING THE STATE TO THE NEXT SERVER: MemoryStore hash map "SpinetinglerQuota_v1", key = each
-	member's UserId, { party, quota, dive, haul, target, streak, diff, at }, TTL 15 min, written just
-	before the teleport. The new server only accepts an entry whose `party` matches the party id in the
-	player's teleport data (so a stale entry never leaks into a fresh run from the lobby), then deletes it.
-	Teleport data alone proves nothing (it can be faked); the MemoryStore entry can't be.
-
-	WHAT THE SCREENS READ (ReplicatedStorage attributes): QuotaIndex, QuotaTarget, QuotaHaul, QuotaDive,
-	QuotaDives, QuotaStreak; DiveResult ("next", "passed", "dismissed", "wipe") and
-	AllDeadCountdown (seconds left on the report: the round is over). Player attribute: Extracted.
+	WHAT THE SCREENS READ (ReplicatedStorage attributes): QuotaIndex, QuotaTarget, QuotaHaul, QuotaStreak (quotas
+	met), QuotaLift (the lift's room number); DiveResult ("home", "wipe", "fell") and AllDeadCountdown (the run is
+	over: BruteAI stops, the spectate screen counts down). Player attributes: RunEarned, Extracted.
+	Remote DiveReport (server -> clients): the results screen (SpinetinglerDiveReport).
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 local ServerStorage = game:GetService("ServerStorage")
-local MemoryStoreService = game:GetService("MemoryStoreService")
-local TeleportService = game:GetService("TeleportService")
-local RunService = game:GetService("RunService")
-local HttpService = game:GetService("HttpService")
 
+local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig"))
-local DifficultyConfig = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local DifficultyService = require(ServerScriptService:WaitForChild("DifficultyService"))
 local Profile = require(ServerScriptService:WaitForChild("PlayerProfile"))
 
---// CONFIG ------------------------------------------------------
-local MAP_NAME = "SpinetinglerQuota_v1"
-local ENTRY_TTL = 900 -- seconds an entry waits for the next server
-local READ_TIMEOUT = 4
-local REPORT_TIME = 12 -- seconds the dive report is shown before the team moves on
-local TELEPORT_RETRIES = 3
---// END CONFIG --------------------------------------------------
+local SAVE_WAIT = 8 -- seconds at most to wait for everyone's profile to save before the teleport
 
 local QuotaService = {}
-
-local map
-pcall(function()
-	map = MemoryStoreService:GetHashMap(MAP_NAME)
-end)
 
 local reportRemote = ReplicatedStorage:FindFirstChild("DiveReport") or Instance.new("RemoteEvent")
 reportRemote.Name = "DiveReport"
 reportRemote.Parent = ReplicatedStorage
 
--- the run (fresh unless a carried-over entry is found)
 local state = {
-	party = HttpService:GenerateGUID(false),
 	quota = 1,
-	dive = 1,
-	haul = 0, -- brought up so far towards this quota
-	target = nil, -- set when this quota's first dive starts (players and difficulty known then)
-	streak = 0, -- quotas hit in a row
-	diff = nil,
+	from = 1, -- this stretch's first room...
+	lift = select(2, Biomes.stretch(1)), -- ...and the lift at its end
+	haul = 0, -- sold so far towards this quota (starts with what was over the last one)
+	target = nil, -- fixed when the run / stretch starts
+	crew = 1, -- players it was worked out for
+	last = 0, -- the last quota
+	inHand = 0,
+	streak = 0, -- quotas met
 }
-local carried = false -- the state came from the previous server
-local stats = {} -- [userId] = { name, brought, extractedAt, diedBy, diedRoom, lost, revives, noise, wakes }
+local stats = {} -- [userId] = { name, brought, diedBy, diedRoom, lost, revives, noise, wakes, out }
 local ending = false
 
-local function playerCount()
-	return math.max(1, #Players:GetPlayers())
-end
-
-local function target()
-	return state.target or QuotaConfig.quotaFor(state.quota, playerCount(), DifficultyService.id())
+local function work(players)
+	return QuotaConfig.quotaFor(state.from, state.lift, players, DifficultyService.id(), state.streak, state.last, state.inHand)
 end
 
 local function publish()
 	ReplicatedStorage:SetAttribute("QuotaIndex", state.quota)
-	ReplicatedStorage:SetAttribute("QuotaTarget", target())
+	ReplicatedStorage:SetAttribute("QuotaTarget", state.target or work(math.max(1, #Players:GetPlayers())))
 	ReplicatedStorage:SetAttribute("QuotaHaul", math.floor(state.haul))
-	ReplicatedStorage:SetAttribute("QuotaDive", state.dive)
-	ReplicatedStorage:SetAttribute("QuotaDives", QuotaConfig.DIVES_PER_QUOTA)
 	ReplicatedStorage:SetAttribute("QuotaStreak", state.streak)
+	ReplicatedStorage:SetAttribute("QuotaLift", state.lift)
 end
 
 local function statsFor(plr)
@@ -95,96 +70,45 @@ local function statsFor(plr)
 	return s
 end
 
---// PICKING UP THE PREVIOUS SERVER'S STATE ----------------------
-local function readEntry(plr)
-	local data = plr:GetJoinData().TeleportData
-	local party = type(data) == "table" and data.quotaParty
-	if type(party) ~= "string" or not map then
-		return nil
-	end
-	local result, done = nil, false
-	task.spawn(function()
-		local ok, v = pcall(function()
-			return map:GetAsync(tostring(plr.UserId))
-		end)
-		if ok and type(v) == "table" and v.party == party then
-			result = v
-			pcall(function()
-				map:RemoveAsync(tostring(plr.UserId))
-			end)
-		elseif not ok then
-			warn("[Quota] MemoryStore read failed: " .. tostring(v))
-		end
-		done = true
-	end)
-	local t0 = os.clock()
-	while not done and os.clock() - t0 < READ_TIMEOUT do
-		task.wait(0.05)
-	end
-	return result
-end
-
-local function num(v, lo, hi)
-	return type(v) == "number" and v == v and math.clamp(math.floor(v), lo, hi) or nil
-end
-
-local function adopt(e)
-	if carried then
-		return
-	end
-	local quota, dive = num(e.quota, 1, 1000), num(e.dive, 1, QuotaConfig.DIVES_PER_QUOTA)
-	if not (quota and dive) then
-		return
-	end
-	carried = true
-	state.party = e.party
-	state.quota, state.dive = quota, dive
-	state.haul = num(e.haul, 0, 1e9) or 0
-	state.target = num(e.target, 1, 1e9)
-	state.streak = num(e.streak, 0, 1000) or 0
-	state.diff = type(e.diff) == "string" and DifficultyConfig.byId[e.diff] and e.diff or nil
-	if state.diff then
-		DifficultyService.force(state.diff) -- (the difficulty holds for the whole quota run)
-	end
-	print(("[Quota] carried over: quota %d, dive %d, haul %d / %s, streak %d"):format(state.quota, state.dive, state.haul, tostring(state.target), state.streak))
-	publish()
-end
-
 local function onPlayer(plr)
 	statsFor(plr)
+	plr:SetAttribute("RunEarned", stats[plr.UserId].brought)
 	publish()
-	task.spawn(function()
-		local e = readEntry(plr)
-		if e and plr.Parent == Players then
-			adopt(e)
-		end
-	end)
 end
 Players.PlayerAdded:Connect(onPlayer)
 for _, plr in ipairs(Players:GetPlayers()) do
 	onPlayer(plr)
 end
+-- someone left: the quota comes down to what the smaller team can be asked for (never back up)
 Players.PlayerRemoving:Connect(function()
-	task.defer(publish)
+	task.defer(function()
+		local n = math.max(1, #Players:GetPlayers())
+		if state.target and n < state.crew and not ending then
+			state.crew = n
+			state.target = math.min(state.target, work(n))
+		end
+		publish()
+	end)
 end)
 
---// DURING THE DIVE ----------------------------------------------
--- the street has closed and the dive starts: this quota's target is fixed now (players, difficulty)
+--// DURING THE RUN ------------------------------------------------
+-- the street has closed: the quota is fixed now (players, difficulty)
 function QuotaService.diveStarted()
-	state.diff = DifficultyService.id()
-	if not state.target then
-		state.target = QuotaConfig.quotaFor(state.quota, playerCount(), state.diff)
-	end
+	state.crew = math.max(1, #Players:GetPlayers())
+	state.target = work(state.crew)
 	publish()
+	print(("[Quota] quota 1: %d FUNDS by room %d (%d player(s), %s)"):format(state.target, state.lift, state.crew, DifficultyService.id()))
 end
 
--- `plr` came up the borehole with `amount` FUNDS worth (already x depth and difficulty)
-function QuotaService.extracted(plr, amount)
+-- `plr` sold something for `amount` FUNDS (already paid to them): it counts towards the quota
+function QuotaService.earned(plr, amount)
+	if type(amount) ~= "number" or amount ~= amount or amount <= 0 then
+		return
+	end
 	local s = statsFor(plr)
 	s.brought += amount
-	s.extractedAt = s.extractedAt or os.clock()
 	state.haul += amount
-	plr:SetAttribute("Extracted", true)
+	plr:SetAttribute("RunEarned", s.brought)
 	publish()
 end
 
@@ -220,189 +144,121 @@ function QuotaService.isExtracted(plr)
 	return plr:GetAttribute("Extracted") == true
 end
 
---// THE END OF A DIVE ---------------------------------------------
--- what happens after dive `dive` with `haul` brought up towards `goal` (anyOut: someone got out)
-local function decide(dive, haul, goal, anyOut)
-	if not anyOut then
-		return "wipe"
-	elseif dive < QuotaConfig.DIVES_PER_QUOTA then
-		return "next"
-	end
-	return haul >= goal and "passed" or "dismissed"
+--// AT THE LIFT ---------------------------------------------------
+function QuotaService.met(haul, target)
+	return haul >= target
 end
 
+-- is the quota met? (met, haul, target)
+function QuotaService.evaluate()
+	state.target = state.target or work(math.max(1, #Players:GetPlayers()))
+	return QuotaService.met(math.floor(state.haul), state.target), math.floor(state.haul), state.target
+end
+
+-- CONTINUE RUN from lift room `lift`: the next quota. `carried` = what everyone still alive has on them (FUNDS)
+function QuotaService.nextStretch(lift, carried)
+	state.streak += 1
+	state.quota += 1
+	state.haul = math.max(0, state.haul - (state.target or 0))
+	state.last = state.target or 0
+	state.inHand = state.haul + (carried or 0)
+	state.from = lift + 1
+	state.lift = select(2, Biomes.stretch(lift + 1))
+	state.crew = math.max(1, #Players:GetPlayers())
+	state.target = work(state.crew)
+	publish()
+	print(("[Quota] quota %d: %d FUNDS by room %d (%d already in)"):format(state.quota, state.target, state.lift, state.haul))
+end
+
+--// THE RESULTS ---------------------------------------------------
 local function awards(rows)
-	local function best(field, min)
+	local list = {}
+	local function best(field, min, award)
 		local who, v = nil, min
 		for _, r in ipairs(rows) do
 			if (r[field] or 0) > v then
 				who, v = r, r[field]
 			end
 		end
-		return who
-	end
-	local list = {}
-	local greedy = best("lost", 0)
-	if greedy then
-		table.insert(list, { who = greedy.name, award = "MOST GREEDY" })
-	end
-	local hero = best("revives", 0)
-	if hero then
-		table.insert(list, { who = hero.name, award = "HERO" })
-	end
-	local first
-	for _, r in ipairs(rows) do
-		if r.extractedAt and (not first or r.extractedAt < first.extractedAt) then
-			first = r
+		if who then
+			table.insert(list, { who = who.name, award = award })
 		end
 	end
-	if first and #rows > 1 then
-		table.insert(list, { who = first.name, award = "COWARD" })
-	end
-	local loud = best("noise", 2)
-	if loud then
-		table.insert(list, { who = loud.name, award = "LOUDEST" })
-	end
-	local alarm = best("wakes", 0)
-	if alarm then
-		table.insert(list, { who = alarm.name, award = "ALARM CLOCK" })
-	end
+	best("lost", 0, "MOST GREEDY")
+	best("revives", 0, "HERO")
+	best("noise", 2, "LOUDEST")
+	best("wakes", 0, "ALARM CLOCK")
 	return list
 end
 
-local function writeEntries(list)
-	if not map then
-		return false
-	end
-	local entry = {
-		party = state.party, quota = state.quota, dive = state.dive, haul = math.floor(state.haul),
-		target = state.target, streak = state.streak, diff = state.diff, at = os.time(),
-	}
-	local ok = true
-	for _, plr in ipairs(list) do
-		local good = pcall(function()
-			map:SetAsync(tostring(plr.UserId), entry, ENTRY_TTL)
-		end)
-		ok = ok and good
-	end
-	return ok
-end
-
-local function teleportNext(list)
-	if RunService:IsStudio() then
-		print("[Quota] (Studio) would send the team to the next dive:", state.quota, state.dive)
-		return false
-	end
-	if not writeEntries(list) then
-		warn("[Quota] couldn't save the run for the next dive")
-		return false
-	end
-	for attempt = 1, TELEPORT_RETRIES do
-		local ok, err = pcall(function()
-			local code = TeleportService:ReserveServer(game.PlaceId)
-			local options = Instance.new("TeleportOptions")
-			options.ReservedServerAccessCode = code
-			options:SetTeleportData({ quotaParty = state.party })
-			TeleportService:TeleportAsync(game.PlaceId, list, options)
-		end)
-		if ok then
-			print("[Quota] sending", #list, "player(s) to dive", state.dive, "of quota", state.quota)
-			return true
-		end
-		warn("[Quota] next-dive teleport failed (attempt " .. attempt .. "): " .. tostring(err))
-		task.wait(1.5)
-	end
-	return false
-end
-
--- Called once by SpinetinglerSession when every player is out or dead. `toMenu(list)` sends players
--- back to the lobby (or ends the run in Studio).
-function QuotaService.endDive(toMenu)
-	if ending then
-		return
-	end
-	ending = true
-	local rows, anyOut = {}, false
+-- the results as the screens draw them. result: "lift" (quota met, a choice to make), "home", "wipe", "fell"
+function QuotaService.report(result, extra)
+	local met, haul, target = QuotaService.evaluate()
+	local rows = {}
 	for _, s in pairs(stats) do
 		table.insert(rows, s)
-		anyOut = anyOut or s.extractedAt ~= nil
 	end
 	table.sort(rows, function(a, b)
 		return a.brought > b.brought
 	end)
-
-	local goal = target()
-	state.target = goal -- (in case the street never closed normally: the dive still counts)
-	state.diff = state.diff or DifficultyService.id()
-	local extra = 0
-	local before = { quota = state.quota, dive = state.dive, haul = math.floor(state.haul), target = goal }
-	local result = decide(state.dive, state.haul, goal, anyOut)
-	if result == "next" then
-		state.dive += 1
-	elseif result == "passed" then
-		extra = math.floor(state.haul - goal)
-		state.streak += 1
-		state.quota += 1
-		state.dive = 1
-		state.haul = 0
-		state.target = nil
+	local r = { result = result, quota = state.quota, room = state.lift, haul = haul, target = target, met = met,
+		streak = state.streak + (met and result ~= "wipe" and 1 or 0), players = rows, awards = awards(rows) }
+	for k, v in pairs(extra or {}) do
+		r[k] = v
 	end
+	return r
+end
 
-	-- paid now (each player gets the team's surplus, x the difficulty's rewards)
-	local pay = math.floor(extra * (DifficultyConfig.mult("rewards") or 1))
-	if pay > 0 then
-		local ok, Economy = pcall(function()
-			return require(ServerScriptService:WaitForChild("Economy", 5))
-		end)
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if ok and Economy then
-				Economy.addMoney(plr, pay, "QUOTA MET")
-			end
-		end
-	end
-	-- the best streak goes on the profile (the end of a session)
-	if result == "wipe" or result == "dismissed" then
-		for _, plr in ipairs(Players:GetPlayers()) do
-			local d = Profile.get(plr)
-			if d then
-				d.bestStreak = math.max(type(d.bestStreak) == "number" and d.bestStreak or 0, state.streak)
-				task.spawn(Profile.save, plr)
-			end
-		end
-	end
-
-	local report = {
-		result = result,
-		quota = before.quota, dive = before.dive, dives = QuotaConfig.DIVES_PER_QUOTA,
-		haul = before.haul, target = before.target, streak = state.streak, pay = pay,
-		players = rows, awards = awards(rows),
-	}
+function QuotaService.show(report)
 	reportRemote:FireAllClients(report)
-	print(("[Quota] dive over: %s (haul %d / %d)"):format(result, before.haul, before.target))
-	publish()
+end
 
-	-- (AllDeadCountdown = "the round is over": BruteAI stops, the spectate screen counts down)
-	ReplicatedStorage:SetAttribute("DiveResult", result)
-	for t = REPORT_TIME, 1, -1 do
+-- what the next quota would be if the team carried on (for the results screen): target, already in
+function QuotaService.preview(lift, carried)
+	local from = lift + 1
+	local over = math.max(0, math.floor(state.haul) - (state.target or 0))
+	local target = QuotaConfig.quotaFor(from, select(2, Biomes.stretch(from)), math.max(1, #Players:GetPlayers()),
+		DifficultyService.id(), state.streak + 1, state.target or 0, over + (carried or 0))
+	return target, over
+end
+
+QuotaService.toMenu = nil -- (set by SpinetinglerSession: sends a list of players back to the lobby)
+
+-- The run is over: the results screen, everything saved, then everyone goes back to the lobby.
+-- result nil = nobody is left alive. Only ever runs once.
+function QuotaService.finish(result)
+	if ending then
+		return
+	end
+	ending = true
+	local report = QuotaService.report(result or (ReplicatedStorage:GetAttribute("LiftFell") and "fell" or "wipe"))
+	print(("[Quota] run over: %s (%d / %d, %d quota(s) met)"):format(report.result, report.haul, report.target, report.streak))
+	ReplicatedStorage:SetAttribute("DiveResult", report.result)
+	QuotaService.show(report)
+
+	local waiting = 0
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local d = Profile.get(plr)
+		if d then
+			d.bestStreak = math.max(type(d.bestStreak) == "number" and d.bestStreak or 0, report.streak)
+			waiting += 1
+			task.spawn(function()
+				pcall(Profile.save, plr)
+				waiting -= 1
+			end)
+		end
+	end
+	for t = QuotaConfig.LIFT.results, 1, -1 do
 		ReplicatedStorage:SetAttribute("AllDeadCountdown", t)
 		task.wait(1)
 	end
-
-	local list = Players:GetPlayers()
-	if (result == "next" or result == "passed") and teleportNext(list) then
-		return
+	local t0 = os.clock()
+	while waiting > 0 and os.clock() - t0 < SAVE_WAIT do
+		task.wait(0.1)
 	end
-	toMenu(list)
-end
-
--- self-check of the rule that decides pass / fail
-do
-	local n = QuotaConfig.DIVES_PER_QUOTA
-	assert(decide(1, 0, 100, false) == "wipe")
-	assert(decide(1, 0, 100, true) == "next")
-	assert(decide(n, 100, 100, true) == "passed")
-	assert(decide(n, 99, 100, true) == "dismissed")
-	assert(decide(n, 500, 100, false) == "wipe")
+	if QuotaService.toMenu then
+		QuotaService.toMenu(Players:GetPlayers())
+	end
 end
 
 publish()

@@ -283,27 +283,36 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   Hell, Economy sandbox (5 Iron on Hell 240 vs 60; Story x0.54), lobby START writes the host entry; earlier:  Nightmare solo: WallCrawler 72, Mimic limbs 35.2/44.8,
   Mimic chase 15.21, stamina 80 max; Hard: regen 0.9/s, revive 45 HP, Scout 108, Brawler guard intact.
 
-## The quota loop and Le Dormeur (17 Dec 2026)
-- Every number is in `ReplicatedStorage.QuotaConfig` (quotas, team/difficulty scale, LOOT, SHOP, boreholes, nests,
-  weight; self-check asserts at the bottom). A DIVE = one server. `ServerScriptService.QuotaService` (ModuleScript):
-  3 dives per quota (£1500/3000/5000 then x1.6, x TEAM_SCALE for 1-4 players, x DIFFICULTY_SCALE). When every player
-  is out or dead, SpinetinglerSession calls `QuotaService.endDive(toMenu)`: `decide()` gives wipe (nobody got out),
-  next, passed (surplus paid to everyone x rewards, streak +1) or dismissed; fires `DiveReport` (drawn by
-  `SpinetinglerDiveReport`), sets `DiveResult` + `AllDeadCountdown` 12..1, then teleports the team to a reserved
-  server of this place (live only; Studio just prints and ends the run). State crosses over in MemoryStore
-  `SpinetinglerQuota_v1` (key UserId, matched by the `quotaParty` teleport data, TTL 15 min, deleted on read).
-  ReplicatedStorage attributes: QuotaIndex/Target/Haul/Dive/Dives/Streak. The profile keeps `bestStreak`.
-- Boreholes (TombGenerator `buildBorehole`): every BOREHOLE_EVERY (15) rooms, in any room but Narrow Passages and the
-  maze/mansion (halls included: skipping them pushed it many rooms back). Hold E on `ExtractPrompt` (2.5 s):
-  `extractAt` banks carried loot (`LootTools.carried`) + ore (`OreAxe:Invoke("extract", plr)`, Studio-only OreSystem:
-  sells the satchel, returns its worth x oreValue) x `DepthMult`, hauls downed teammates within HAUL_RANGE, sets the
-  player's `Extracted`, pulls the body up and destroys it (Died does NOT fire; SpinetinglerSpectate/Progress watch
-  `Extracted`). Dying drops what you carry (QuotaService.note "death" records it for MOST GREEDY).
-- Loot + toys: `ServerScriptService.LootTools` builds every carryable as a part-built Tool tagged `PickupItem`
-  (loot also `LootItem` with Value/Weight). Noisy ones fire `ServerStorage.CreatureNoise`. Carry weight slows you
-  (SpinetinglerSprint). Hotbar slots = BASE_SLOTS 4 + GearSatchel.
+## The run: coffins, chutes, lifts, quota (18 Dec 2026; replaced the boreholes and the 3-dive loop)
+- Rooms: tombs 1-49, caves 50-99, tombs 100-149, caves 150-199, **200 lift, 201 maze, 202 mansion, 203 lift**, then
+  tombs/caves with a lift every 200 (400, 600...). All of it comes from `Biomes` (isCave, isCaveEnd, isExtraction, stretch).
+  A RUN = one server from the street to the end (no teleports between dives, no MemoryStore quota any more).
+- Every number is in `QuotaConfig` (quota share, LOOT, RARITIES, COFFIN, CHUTE, LIFT, SHOP). Ore is in Studio-only OreConfig.
+  The quota is COMPUTED: `quotaFor` = share x `expected()` (coffins x pieces x value + ore the satchels can hold) x difficulty,
+  so changing loot or ore changes it. Solo Normal, rooms 1-200: 2280. Maze/mansion have nothing to earn: that quota is small
+  and what is over / carried counts towards it.
+- Sales pay FUNDS at once (Economy) and call `QuotaService.earned(plr, amount)`. Surplus carries to the next quota.
+  ReplicatedStorage attributes QuotaIndex/Target/Haul/Streak/Lift, DiveResult, AllDeadCountdown, LiftFell; player RunEarned, Extracted.
+- `CoffinService`: locked coffins, one every 5-15 TOMB rooms against a clear wall; on the street one per player, exactly 2
+  pieces, owner only (`ReservedFor` on the tools). Exactly 10 blows (Hits attribute), remote CoffinFx, tag `Coffin`.
+- `ChuteService.build(parent, cf)`: recovery chute every SELL_EVERY (25) rooms + one by each lift. Place (E at the tray), then
+  the button. `ChuteService._test[model] = { place, press }`.
+- Ore machine: last cave room (`OreStationCF`, dug by buildTunnel). Two steps: drop off, then the button (OreSystem).
+- `ElevatorService`: the lift. States Waiting > Closing > Verdict > Ascending > Arrived > Open | Home, or Falling > Crashed.
+  Only starts when EVERY living player (downed too) is in the cab for 5 s. Vote (remote LiftVote) 30 s; tie / nobody = lobby.
+  The cab never moves: LiftClient rolls `StationKit.Tile` walls past. `Passed` (room attribute) = where strays are put after it.
+  No monster may enter (Biomes.ONLY.Extraction).
+- `InventoryService`: the 8 slots (`Slot` attribute on each Tool; remote MoveItem). Hotbar (Health+InvUI) and BackpackPage (the B
+  screen's second tab; quota bar on both) are views of the same slots. Ore stays in the satchel (24, +6 per GearSatchel tier).
+- Screens: `StationClient` (coffins, chutes, notice), `LiftClient` (lift, sign), `SpinetinglerDiveReport` (results + vote).
+- Not in the repo: `ServerStorage.StationKit` {CoffinStone, CoffinWood, CoffinIron, Lift, Room, Chute, OreKit},
+  `ReplicatedStorage.StationKit` {Loot* x10, Tile}. Blender sources + README in `assets/ExtractionOverhaul`. Kit fronts face -Z.
+- Uploaded sheets over 1024 px are stored smaller: the icon sheet's cell is 204.8, not 256.
+- Testing solo: `AdminTeleportToCave:Invoke(p, 27 / 99 / 200 / 203)` (or admin menu, key P). Two E prompts near each other: aim the
+  camera at the one you want before InputHoldBegin. `LootTools.loot(id, value, cf).Parent = Backpack` makes loot.
+  Playtests in Studio use and SAVE the tester's real profile (money, XP).
 - Shop (gear bench on the street, StagingService HANDLERS.buy -> `ShopService.buy`, SHOP tab in StagingClient): spends
-  via Economy only. Gear tiers saved in profile `gear` and published as GearAxe/GearFlash/GearSatchel (axe: chop
+  via Economy only. Gear tiers saved in profile `gear` and published as GearAxe/GearFlash/GearSatchel (satchel: +6 ore; axe: chop
   power in TombGenerator, fewer ore hits in OreSystem; flash: BruteAI + SpinetinglerFlashlight cooldown). Bought medkits
   also count in `BoughtMedkits`, which ClassService adds back if you change class. Flare/camera call
   `ServerStorage.BruteFlare` (BruteAI: blinds the Brute if chasing, in range, line of sight); battery sets `FlashRefillAt`.
@@ -316,11 +325,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   f's FIRST return value (use `select`). Entity Index entry `Dormeur` (CASE 11); preview baked into EntityModels in
   Studio from `DormeurModel.rest()`, also baked into the lobby's EntityModels
   (17 Dec 2026), but NOT yet in the repo's EntityModels.rbxm (re-export it from Studio).
-- Studio-only edits (not in the repo): OreSystem (`"extract"` command, axe tier on hits), OreConfig STATIONS.firstRoom
-  = math.huge (the ore sale stations are gone: ore pays at the borehole).
-- Testing solo: `ServerStorage.AdminTeleportToCave:Invoke(p, 16)` reaches the first borehole; hold its prompt from the
-  client (camera aimed at the Harness, `InputHoldBegin`, 3 s). Wake a wall with `CreatureNoise:Fire(p, hole, 140)`.
-  Give the body MaxHealth 1e6 first, or the Brute (out by then) downs you.
+- Studio-only edits (not in the repo): OreConfig (budget, expectedInRoom, capacity), OreSystem (caves only, machine, `"worth"`),
+  OreHUD, OreStorage (SATCHEL / BACKPACK tabs).
 
 ## Horror UI
 - `ReplicatedStorage.HorrorUI` (ModuleScript): palette (`Colors`), fonts (Oswald, SpecialElite,
@@ -368,11 +374,11 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   scaled x positions (and can't reach the far right), and an Xbox preset doesn't switch PreferredInput.
 - Studio screenshots ignore CanvasGroup GroupTransparency (faded HUD/stamina still show in them).
 
-## Stone Maze (room 200) and the Wall Crawler
-- `ReplicatedStorage.Biomes` sets the maze room (MAZE_FROM/MAZE_TO, both 200) and which monsters each
+## Stone Maze (room 201) and the Wall Crawler
+- `ReplicatedStorage.Biomes` sets the maze room (MAZE_FROM/MAZE_TO, both 201) and which monsters each
   biome allows. Every monster script asks `Biomes.allows("<Name>", room)` (BruteAI, CultistAI, FrightAI;
   DemonAI/DigAI are already limited to 150-199 / Dirt Tunnels). New monsters must do the same.
-- TombGenerator builds room 200 (spec kind "maze") as ONE big room, MAZE_SIZE x MAZE_SIZE normal rooms
+- TombGenerator builds room 201 (spec kind "maze") as ONE big room, MAZE_SIZE x MAZE_SIZE normal rooms
   (2.6 = 234 x 234 studs, MAZE_CELLS 15 x 15 corridors, ~13 studs wide; ceiling H = 26). `carveMaze` draws it and
   redraws (up to 30 tries) until the way through is MAZE_PATH_MIN-MAX x the straight distance with no straight run
   longer than MAZE_MAX_STRAIGHT: a backtracker maze, then open places (`blocks`): MAZE_HALLS 3x3 halls and
@@ -426,7 +432,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Model attributes: `Form`, `Action`, `T0`, `Limbs`, `WindLimb`/`WindTime`, `TargetUserId`.
 - Admin menu: "Spawn the Mimic (maze)" (`ServerStorage.AdminSpawnMimic:Invoke(player)`, made by MimicAI).
 
-## The Abandoned Mansion (room 201) and the Sakasama
+## The Abandoned Mansion (room 202) and the Sakasama
 - `Biomes.MANSION_FROM/TO` = 201 (right after the maze, `Biomes.isMansion`, `ONLY.Mansion = { Sakasama }`, so no
   other monster gets in). TombGenerator gives it `spec.kind = "mansion"`: the 216-stud square is centred one
   half-size past the maze's exit gap, same exit direction, so room 202's entrance lines up with its exit.

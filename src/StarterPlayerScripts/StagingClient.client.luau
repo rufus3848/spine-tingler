@@ -51,7 +51,7 @@ local make, tween, label = HorrorUI.make, HorrorUI.tween, HorrorUI.label
 --// CONFIG ------------------------------------------------------
 local LOCATION = "// RUE SANS NOM, 15e ARRONDISSEMENT  -  02:47"
 local TITLE = "THE STREET ABOVE"
-local SUBTITLE = "Class at the lockers, gear at the bench, then the radio."
+local SUBTITLE = "Class at the lockers, gear at the bench, break your coffin, then the radio."
 local TOGGLE_KEYS = { [Enum.KeyCode.Tab] = true, [Enum.KeyCode.ButtonSelect] = true }
 local READY_KEYS = { [Enum.KeyCode.ButtonY] = true }
 local FADE_AFTER_ALL_READY = 2.2 -- seconds after THE TEAM IS READY before the screen goes black (server waits 3)
@@ -983,13 +983,12 @@ local function run()
 							end
 						end
 					end
-					-- the quota: "QUOTA 2  £1,840 / £3,000  DIVE 2/3" (QuotaService)
+					-- the quota: "QUOTA £1,840 / ROOM 200" (QuotaService)
 					local tl = sg:FindFirstChild("Title")
 					local q = ReplicatedStorage:GetAttribute("QuotaIndex")
 					if tl and q then
-						tl.Text = ("QUOTA %d   %s / %s   DIVE %d/%d"):format(q, money(ReplicatedStorage:GetAttribute("QuotaHaul") or 0),
-							money(ReplicatedStorage:GetAttribute("QuotaTarget") or 0), ReplicatedStorage:GetAttribute("QuotaDive") or 1,
-							ReplicatedStorage:GetAttribute("QuotaDives") or 3)
+						tl.Text = ("QUOTA %s / ROOM %d"):format(money(ReplicatedStorage:GetAttribute("QuotaTarget") or 0),
+							ReplicatedStorage:GetAttribute("QuotaLift") or 200)
 					end
 					-- the difficulty the host picked (and who that is)
 					local dl = sg:FindFirstChild("Difficulty")

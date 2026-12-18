@@ -145,6 +145,56 @@ local SFX = {
 			{ id = "rbxassetid://9118770617", volume = 0.5, speed = { 0.9, 1.0 }, delay = 0.6 }, -- dust and grit settling
 		},
 	},
+	coffinWood = { -- the axe biting a coffin lid: old wood over a hollow box, the chains jumping
+		layers = {
+			{ ids = { 9120950231, 9120950762, 9120948013 }, volume = 1.5, speed = { 0.62, 0.74 }, length = 0.6 }, -- the hollow thud
+			{ ids = { 9120965080, 9120965769, 9120965777 }, volume = 1.5, speed = { 0.9, 1.1 }, length = 0.45 }, -- the grain cracking
+			{ id = "rbxassetid://9113757296", volume = 0.45, speed = { 0.95, 1.15 }, length = 0.5, delay = 0.02 }, -- chains
+			{ id = "rbxassetid://9126242455", volume = 0.5, speed = { 0.9, 1.05 }, length = 0.4, delay = 0.04 }, -- splinters
+		},
+	},
+	coffinStone = { -- ...and a stone one: a dead crack, chips skittering, the chains jumping
+		layers = {
+			{ ids = { 9118629276, 9118629291, 9118628592, 9118618455 }, volume = 1.6, speed = { 0.7, 0.85 }, length = 0.5 },
+			{ ids = { 9118627630, 9118627392, 9118630399 }, volume = 1.1, speed = { 0.75, 0.9 }, length = 0.4 },
+			{ id = "rbxassetid://9113757296", volume = 0.45, speed = { 0.95, 1.15 }, length = 0.5, delay = 0.02 },
+			{ ids = { 9116328255, 9116327919 }, volume = 0.4, speed = { 0.95, 1.1 }, startAt = 0.3, length = 0.7, delay = 0.1 },
+		},
+	},
+	coffinBreakWood = { -- the lid giving way: the crash, the chains running off, boards landing
+		layers = {
+			{ id = "rbxassetid://9120873989", volume = 1.2, speed = { 0.78, 0.88 } },
+			{ id = "rbxassetid://9120801590", volume = 0.8, speed = { 0.8, 0.95 }, length = 1 },
+			{ id = "rbxassetid://9113762317", volume = 0.7, speed = { 1.1, 1.25 }, length = 1.2, delay = 0.12 }, -- chain pulled through
+			{ id = "rbxassetid://9120855655", volume = 0.7, speed = { 0.85, 0.95 }, delay = 0.35 },
+		},
+	},
+	coffinBreakStone = { -- ...a stone lid: it splits, slabs slide off, dust
+		layers = {
+			{ id = "rbxassetid://9118584349", volume = 1.6, speed = { 0.75, 0.85 } },
+			{ id = "rbxassetid://9118690959", volume = 1.1, speed = { 0.8, 0.9 }, delay = 0.25, length = 2.4 },
+			{ id = "rbxassetid://9113762317", volume = 0.7, speed = { 1.1, 1.25 }, length = 1.2, delay = 0.1 },
+			{ id = "rbxassetid://9118770617", volume = 0.6, speed = { 0.8, 0.95 }, delay = 0.7 },
+		},
+	},
+	itemPlace = { -- a piece of loot set down on steel rollers
+		layers = {
+			{ id = "rbxassetid://9116742703", volume = 0.35, speed = { 1.3, 1.5 }, length = 0.35 },
+			{ ids = { 9113806887, 9113806404 }, volume = 0.4, speed = { 1.4, 1.6 }, length = 0.3 },
+		},
+	},
+	itemPickup = { -- a piece of loot into the backpack: cloth, a chink of metal
+		layers = {
+			{ id = "rbxassetid://9118624147", volume = 0.3, speed = { 1.3, 1.5 }, length = 0.2 },
+			{ id = "rbxassetid://9113757296", volume = 0.22, speed = { 1.5, 1.7 }, length = 0.25, delay = 0.03 },
+		},
+	},
+	buttonPress = { -- a big machine button going home
+		layers = {
+			{ ids = { 9120098454, 9120095628, 9120091305 }, volume = 1.1, speed = { 0.75, 0.85 } },
+			{ id = "rbxassetid://9116537007", volume = 0.25, speed = { 1.3, 1.4 }, length = 0.3, delay = 0.02 },
+		},
+	},
 	slideStart = { -- dropping into a slide: body hitting the dirt and skidding
 		layers = {
 			{ id = "rbxassetid://9113312791", volume = 0.9, speed = { 0.95, 1.1 }, length = 0.55 }, -- body slide on dirt
@@ -164,7 +214,7 @@ local SFX = {
 }
 
 -- Camera kick (degrees) when a hit happens right next to you; fades out by SHAKE_RANGE studs
-local CAMERA_SHAKE = { chop = 0.9, snap = 0.2, crash = 1.6, oreHit = 1.1, wallHit = 0.8, blockHit = 1.4, orePiece = 0.5, oreDepleted = 1.4 }
+local CAMERA_SHAKE = { coffinWood = 1, coffinStone = 1.2, coffinBreakWood = 1.8, coffinBreakStone = 2.2, chop = 0.9, snap = 0.2, crash = 1.6, oreHit = 1.1, wallHit = 0.8, blockHit = 1.4, orePiece = 0.5, oreDepleted = 1.4 }
 local SHAKE_RANGE = 30
 
 -- The space every sound plays in: a stone catacomb (one shared echo for all of them)

@@ -2,32 +2,43 @@
 	Biomes: which stretch of rooms belongs to which biome, and which monsters may hunt there.
 	Shared by the server scripts (TombGenerator, the monster AIs) and the client (ambience).
 
-	THE STONE MAZE: room 200 is one huge stone-brick maze (TombGenerator builds it, 3 x 3 normal
-	rooms in size). Its way out leads into room 201, back in the catacombs where you started.
+	THE TOMBS AND CAVES: catacombs and dirt tunnels take turns, CAVE_STRETCH rooms each (isCave).
+
+	THE EXTRACTION ROOMS: after each major biome (the tombs and caves, then the maze and mansion, then
+	tombs and caves again every EXTRACT_EVERY rooms) there is one room with an old mine lift
+	(ElevatorService). It's the only way on. No monster may enter it.
+
+	THE STONE MAZE: the room after the first lift is one huge stone-brick maze (TombGenerator builds it,
+	3 x 3 normal rooms in size). Its way out leads into the mansion.
 	Only the Wall Crawler and the Mimic hunt in it. Every other monster script asks
 	`Biomes.allows("<Monster>", roomNumber)` (or `isMaze`) before it spawns, targets a player
 	or walks somewhere, so nothing else ever turns up in the maze, even from timers or
 	random picks. The other monsters keep working everywhere else.
 
-	THE ABANDONED MANSION: room 201 sits right behind the maze's way out (TombGenerator builds it,
+	THE ABANDONED MANSION: the room right behind the maze's way out (TombGenerator builds it,
 	MansionBuilder lays it out). An old Japanese estate, one big room in the room count like the
 	maze. Only the Sakasama (MansionAI) hunts in it. Its way out is sealed until the team has
-	found the 5 papers; it opens into room 202, the catacombs ("Tomb") again.
+	found the 5 papers; it opens into the second extraction room.
 ]]
 
 local Biomes = {}
 
 --// CONFIG ------------------------------------------------------
-Biomes.MAZE_FROM = 200 -- the maze's room number
-Biomes.MAZE_TO = 200 -- (the maze is one big room; room 201 is back in the catacombs)
+Biomes.CAVE_STRETCH = 50 -- catacombs and caves take turns, this many rooms each (1-49 catacombs, 50-99 caves...)
 
-Biomes.MANSION_FROM = 201 -- the mansion's room number (right after the maze)
-Biomes.MANSION_TO = 201 -- (one big room too; room 202 is back in the catacombs)
+Biomes.EXTRACT_EVERY = 200 -- a lift at the end of every stretch of tombs and caves this long (rooms 200, 400, 600...)
+
+Biomes.MAZE_FROM = 201 -- the maze's room number (right after the first lift)
+Biomes.MAZE_TO = 201 -- (the maze is one big room)
+
+Biomes.MANSION_FROM = 202 -- the mansion's room number (right after the maze)
+Biomes.MANSION_TO = 202 -- (one big room too; the second lift is right behind it)
 
 -- the only monsters allowed inside each biome (biomes not listed here allow every monster)
 Biomes.ONLY = {
 	Maze = { WallCrawler = true, Mimic = true },
 	Mansion = { Sakasama = true },
+	Extraction = {}, -- (nothing hunts by the lift)
 }
 --// END CONFIG --------------------------------------------------
 
@@ -39,9 +50,37 @@ function Biomes.isMansion(idx)
 	return typeof(idx) == "number" and idx >= Biomes.MANSION_FROM and idx <= Biomes.MANSION_TO
 end
 
--- the biome name of room `idx` ("Maze", "Mansion" or "Tomb")
+-- an extraction room (the lift)?
+function Biomes.isExtraction(idx)
+	return typeof(idx) == "number" and idx > 0 and (idx % Biomes.EXTRACT_EVERY == 0 or idx == Biomes.MANSION_TO + 1)
+end
+
+-- the biome name of room `idx` ("Maze", "Mansion", "Extraction" or "Tomb")
 function Biomes.of(idx)
-	return (Biomes.isMaze(idx) and "Maze") or (Biomes.isMansion(idx) and "Mansion") or "Tomb"
+	return (Biomes.isMaze(idx) and "Maze") or (Biomes.isMansion(idx) and "Mansion") or (Biomes.isExtraction(idx) and "Extraction") or "Tomb"
+end
+
+-- is room `idx` in a stretch of caves (dirt tunnels)? The only place ore grows.
+function Biomes.isCave(idx)
+	return Biomes.of(idx) == "Tomb" and math.floor(idx / Biomes.CAVE_STRETCH) % 2 == 1
+end
+
+-- the last room of a stretch of caves (where the ore machine stands)
+function Biomes.isCaveEnd(idx)
+	return Biomes.isCave(idx) and not Biomes.isCave(idx + 1)
+end
+
+-- the stretch between two lifts that room `idx` is in: its first room and the lift's room number
+function Biomes.stretch(idx)
+	local from = idx
+	while from > 1 and not Biomes.isExtraction(from - 1) do
+		from -= 1
+	end
+	local lift = idx
+	while not Biomes.isExtraction(lift) do
+		lift += 1
+	end
+	return from, lift
 end
 
 -- may this monster be in room `idx`?
@@ -100,5 +139,10 @@ function Biomes.closedRoomAt(monster, pos)
 		return only ~= nil and only[monster] ~= true
 	end)
 end
+
+-- self-check: where everything is
+assert(Biomes.isExtraction(200) and Biomes.isExtraction(203) and Biomes.isExtraction(400) and not Biomes.isExtraction(204), "lifts")
+assert(Biomes.isCaveEnd(99) and Biomes.isCaveEnd(199) and not Biomes.isCave(200) and not Biomes.isCave(202), "caves")
+assert(select(2, Biomes.stretch(1)) == 200 and Biomes.stretch(202) == 201 and Biomes.stretch(204) == 204, "stretches")
 
 return Biomes

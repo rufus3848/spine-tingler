@@ -1,68 +1,91 @@
 --[[
-	QuotaConfig: the quota loop's numbers, the loot you can find and the street shop, in one place.
+	QuotaConfig: the quota's numbers, the coffins, the loot in them and the street shop, in one place.
 	------------------------------------------------------------
-	ModuleScript in ReplicatedStorage (the game). Read by the server (QuotaService, ShopService,
-	TombGenerator, OreSystem) and the clients (HUD, street SHOP tab, chalk board, dive report).
+	ModuleScript in ReplicatedStorage (the game). Read by the server (QuotaService, CoffinService,
+	ChuteService, ElevatorService, ShopService, TombGenerator) and the clients (HUD, backpack, results).
 
-	THE LOOP: a session is a string of DIVES. Every DIVES_PER_QUOTA dives the team's haul (everything
-	brought up an extraction borehole) is checked against the QUOTA. Hit it: everyone is paid what's
-	over it (as FUNDS, x the difficulty's rewards) and the next, bigger quota starts. Miss it, or wipe
-	(everyone dies on one dive): DISMISSED, back to the lobby. Your score is the quotas hit in a row.
-	Each dive is a fresh server (new rooms, new street): QuotaService carries the state across.
+	THE LOOP: locked coffins in the tombs (CoffinService) hold jewellery and fossils; the caves have ore.
+	Sell the loot at a recovery chute and the ore at the ore machine at the end of the caves: the money is
+	yours at once, and counts towards the TEAM QUOTA. At the end of each major biome an old lift
+	(ElevatorService) takes everyone still alive: quota met, it goes up (results: RETURN TO LOBBY or
+	CONTINUE RUN); quota missed, it drops and everyone in it dies.
+
+	THE QUOTA IS WORKED OUT, NOT PICKED: expected() adds up what the rooms of this stretch should earn
+	(coffins x pieces x average value at that depth, ore the team can actually carry out of the caves);
+	the quota is SHARE of that, x the difficulty. Change loot or ore and the quota follows.
 ]]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 
 local QuotaConfig = {}
 
 --// CONFIG ------------------------------------------------------
-QuotaConfig.DIVES_PER_QUOTA = 3
-QuotaConfig.QUOTAS = { 1500, 3000, 5000 } -- the first quotas (FUNDS); after the last one each is x GROWTH
-QuotaConfig.GROWTH = 1.6
--- the quota x this for the number of players in the run (1, 2, 3, 4+)
-QuotaConfig.TEAM_SCALE = { 0.4, 0.6, 0.8, 1 }
--- the quota x this per difficulty (harder = a bigger quota, but it also pays more: DifficultyConfig rewards)
+-- THE QUOTA
+QuotaConfig.SHARE = 0.34 -- the first quota: this share of what the stretch should earn
+QuotaConfig.SHARE_STEP = 0.05 -- +this for every quota already met in the run...
+QuotaConfig.SHARE_MAX = 0.6 -- ...up to this (never a perfect run)
+-- a stretch with nothing new to earn in it (the maze and mansion): this share of the last quota. What you made
+-- over the last quota counts towards it, and so does loot you kept; it's never more than REACH of what the
+-- team already has in hand when it sets off, so it can't be impossible.
+QuotaConfig.DRY_SHARE = 0.15
+QuotaConfig.REACH = 0.8
+-- the quota x this per difficulty (harder = a bigger quota, but everything sells for more: DifficultyConfig rewards)
 QuotaConfig.DIFFICULTY_SCALE = { Story = 0.7, Normal = 1, Hard = 1.2, Nightmare = 1.4, Hell = 1.6 }
 
--- EXTRACTION BOREHOLES: one every BOREHOLE_EVERY rooms (or the next room with space, if that one can't take it)
-QuotaConfig.BOREHOLE_EVERY = 15
-QuotaConfig.DEPTH_BONUS = 0.3 -- what's brought up pays x(1 + this for every borehole after the first): x1, x1.3, x1.6...
-QuotaConfig.EXTRACT_HOLD = 2.5 -- seconds holding E at the rope
-QuotaConfig.HAUL_RANGE = 16 -- a downed teammate this close to the borehole is hauled up with you
-
--- LOOT lying in the rooms. value = { min, max } FUNDS, weight = how much it slows you (see WEIGHT_*),
--- chance = how likely it is picked when a room gets loot, minRoom = the first room it can be in.
--- noise: "music" plays while held (monsters hear it), "squeak" squeaks when you click or sprint,
--- "whisper" mutters now and then (only you hear it). grave = only at Le Dormeur's bone wall.
-QuotaConfig.LOOT = {
-	{ id = "candlestick", name = "Brass Candlestick", value = { 30, 50 }, weight = 1, chance = 30, minRoom = 1,
-		color = Color3.fromRGB(196, 150, 70), material = Enum.Material.Metal, size = Vector3.new(0.5, 2.2, 0.5) },
-	{ id = "rifle", name = "Old Rifle", value = { 100, 140 }, weight = 3, chance = 14, minRoom = 1,
-		color = Color3.fromRGB(78, 56, 38), material = Enum.Material.Wood, size = Vector3.new(0.35, 0.5, 4.2) },
-	{ id = "watch", name = "Gold Pocket Watch", value = { 180, 240 }, weight = 0.3, chance = 5, minRoom = 10,
-		color = Color3.fromRGB(232, 186, 70), material = Enum.Material.Metal, size = Vector3.new(0.7, 0.7, 0.2), round = true },
-	{ id = "gramophone", name = "Gramophone", value = { 160, 200 }, weight = 4, chance = 7, minRoom = 5, noise = "music",
-		color = Color3.fromRGB(96, 62, 34), material = Enum.Material.Wood, size = Vector3.new(1.6, 1, 1.6) },
-	{ id = "duck", name = "Squeaky Rubber Duck", value = { 10, 20 }, weight = 0.3, chance = 10, minRoom = 1, noise = "squeak",
-		color = Color3.fromRGB(240, 206, 40), material = Enum.Material.SmoothPlastic, size = Vector3.new(0.8, 0.8, 0.9), round = true },
-	{ id = "mannequin", name = "Mannequin Head", value = { 50, 70 }, weight = 2, chance = 10, minRoom = 1,
-		color = Color3.fromRGB(214, 196, 178), material = Enum.Material.SmoothPlastic, size = Vector3.new(1.1, 1.4, 1.1), round = true },
-	{ id = "statue", name = "Stone Saint", value = { 550, 650 }, weight = 14, chance = 3, minRoom = 20,
-		color = Color3.fromRGB(150, 146, 136), material = Enum.Material.Limestone, size = Vector3.new(1.2, 3.6, 1.2) },
-	{ id = "skull", name = "Strange Skull", value = { 300, 400 }, weight = 1, chance = 3, minRoom = 30, noise = "whisper",
-		color = Color3.fromRGB(206, 196, 168), material = Enum.Material.Limestone, size = Vector3.new(0.9, 1, 1.1), round = true },
-	-- grave goods (Le Dormeur's wall only)
-	{ id = "ring", name = "Signet Ring", value = { 80, 140 }, weight = 0.1, chance = 0, grave = true,
-		color = Color3.fromRGB(232, 186, 70), material = Enum.Material.Metal, size = Vector3.new(0.4, 0.4, 0.15), round = true },
-	{ id = "crucifix", name = "Silver Crucifix", value = { 120, 200 }, weight = 0.4, chance = 0, grave = true,
-		color = Color3.fromRGB(200, 204, 210), material = Enum.Material.Metal, size = Vector3.new(0.6, 1.1, 0.12) },
-	{ id = "coins", name = "Burial Coins", value = { 150, 300 }, weight = 0.6, chance = 0, grave = true,
-		color = Color3.fromRGB(190, 150, 70), material = Enum.Material.Metal, size = Vector3.new(0.8, 0.3, 0.8), round = true },
+-- RARITIES: weight = how often (out of the total), color = its name in the menus
+QuotaConfig.RARITY_ORDER = { "Common", "Uncommon", "Rare", "Legendary" }
+QuotaConfig.RARITIES = {
+	Common = { weight = 55, color = Color3.fromRGB(168, 160, 146) },
+	Uncommon = { weight = 28, color = Color3.fromRGB(126, 152, 112) },
+	Rare = { weight = 13, color = Color3.fromRGB(112, 142, 178) },
+	Legendary = { weight = 4, color = Color3.fromRGB(206, 160, 72) },
 }
-QuotaConfig.LOOT_ROOM_CHANCE = 0.55 -- chance a room has loot lying about (x the difficulty's resources)
-QuotaConfig.LOOT_SECOND_CHANCE = 0.25 -- chance such a room has a second piece
+
+-- LOOT. To add a piece: a model "Loot<model>" in ReplicatedStorage.StationKit (a Root part and meshes), an icon,
+-- and a line here. value = FUNDS in room 1 (DEPTH_VALUE makes it worth more deeper), weight = how much it slows
+-- you, icon = its cell on the ICONS sheet (column, row from 0) or an image id of its own.
+QuotaConfig.ICONS = { image = "rbxassetid://131118644382650", cell = 204.8 } -- (the 1280 x 512 sheet is stored at 1024 x 410)
+QuotaConfig.LOOT = {
+	{ id = "signet", name = "Worn Signet Ring", kind = "Ancient Jewellery", rarity = "Common", value = 85, weight = 0.1, model = "SignetRing", icon = { 3, 1 } },
+	{ id = "cuff", name = "Sapphire Burial Cuff", kind = "Ancient Jewellery", rarity = "Uncommon", value = 150, weight = 0.3, model = "Bracelet", icon = { 1, 0 } },
+	{ id = "bloodring", name = "Cardinal's Blood Ring", kind = "Ancient Jewellery", rarity = "Rare", value = 290, weight = 0.1, model = "Ring", icon = { 2, 1 } },
+	{ id = "necklace", name = "Abbess's Emerald Necklace", kind = "Ancient Jewellery", rarity = "Rare", value = 270, weight = 0.3, model = "Necklace", icon = { 0, 1 } },
+	{ id = "eye", name = "Eye of Saint-Denis", kind = "Ancient Jewellery", rarity = "Legendary", value = 600, weight = 0.4, model = "GemPendant", icon = { 4, 0 } },
+	{ id = "femur", name = "Fossilised Femur", kind = "Ancient Fossil", rarity = "Common", value = 75, weight = 1.2, model = "FossilBone", icon = { 2, 0 } },
+	{ id = "ammonite", name = "Lutetian Ammonite", kind = "Ancient Fossil", rarity = "Common", value = 65, weight = 1, model = "Ammonite", icon = { 0, 0 } },
+	{ id = "tooth", name = "Megalosaur Tooth", kind = "Ancient Fossil", rarity = "Uncommon", value = 140, weight = 0.5, model = "FossilTooth", icon = { 3, 0 } },
+	{ id = "trilobite", name = "Trilobite Slab", kind = "Ancient Fossil", rarity = "Uncommon", value = 160, weight = 1.2, model = "Trilobite", icon = { 4, 1 } },
+	{ id = "raptor", name = "Prehistoric Raptor Skull", kind = "Ancient Fossil", rarity = "Legendary", value = 560, weight = 1.5, model = "RaptorSkull", icon = { 1, 1 } },
+}
 QuotaConfig.DEPTH_VALUE = 0.006 -- loot is worth this much more per room deeper (room 50: x1.3)
 
+-- COFFINS (tomb rooms only, never the caves, the maze or the mansion)
+QuotaConfig.COFFIN = {
+	models = { "CoffinStone", "CoffinWood", "CoffinIron" }, -- (in ServerStorage.StationKit)
+	gap = { 5, 15 }, -- rooms from one coffin to the next
+	hits = 10, -- axe blows to break one open
+	reach = 9, -- studs from its middle you can hit it from
+	pieces = { 2, 3 }, -- loot in one, for one player...
+	perPlayer = 0.35, -- ...x(1 + this for every player after the first)
+	lobbyPieces = 2, -- each player's own coffin on the street: always exactly this many
+	clearance = 11, -- studs kept clear round the doorways
+}
+
+-- THE RECOVERY CHUTES (jewellery and fossils): one in a tomb room about every SELL_EVERY rooms, and one by each lift
+QuotaConfig.SELL_EVERY = 25
+QuotaConfig.CHUTE = { trayMax = 8, reach = 12, pressGap = 1, cycle = 4.2 } -- pieces on the tray; studs; seconds between presses; seconds it runs
+
+-- THE LIFT (seconds)
+QuotaConfig.LIFT = {
+	boarding = 5, -- everyone aboard: this long before the gates shut (stops if anyone steps out)
+	closing = 3, verdict = 4.5, ascend = 15, descend = 12,
+	vote = 30, -- to choose RETURN or CONTINUE; nobody choosing (or a tie) means RETURN
+	results = 12, -- the results screen before everyone goes back to the lobby
+}
+
 -- carrying: each point of weight slows you by WEIGHT_SLOW (never below WEIGHT_MIN of your speed);
--- a teammate within HELP_RANGE halves the slow-down (the Stone Saint really wants two people)
+-- a teammate within HELP_RANGE halves the slow-down
 QuotaConfig.WEIGHT_SLOW = 0.035
 QuotaConfig.WEIGHT_MIN = 0.4
 QuotaConfig.HELP_RANGE = 9
@@ -78,23 +101,26 @@ QuotaConfig.SHOP = {
 	{ id = "glowstick", kind = "supply", name = "GLOWSTICK", price = 20, blurb = "Drop it to mark the way. Lasts the dive." },
 	{ id = "axe", kind = "gear", name = "AXE", prices = { 2500, 8000 }, blurb = "Chops planks and mines ore faster." },
 	{ id = "flash", kind = "gear", name = "FLASHLIGHT", prices = { 2000, 6000 }, blurb = "Brighter beam, the flash recharges faster." },
-	{ id = "satchel", kind = "gear", name = "SATCHEL", prices = { 1500, 5000 }, blurb = "One more slot to carry loot in, per tier." },
+	{ id = "satchel", kind = "gear", name = "SATCHEL", prices = { 1500, 5000 }, blurb = "Room for 6 more pieces of ore, per tier." },
 	{ id = "airhorn", kind = "fun", name = "AIR HORN", price = 200, blurb = "Very loud. Everything hears it." },
 	{ id = "disco", kind = "fun", name = "DISCO BALL", price = 400, blurb = "Drop it for a party. Everything hears that too." },
 	{ id = "camera", kind = "fun", name = "CAMERA", price = 500, blurb = "Flash photo: briefly blinds the Brute up close." },
 	{ id = "kazoo", kind = "fun", name = "KAZOO", price = 50, blurb = "Why." },
 }
-QuotaConfig.BASE_SLOTS = 4 -- hotbar slots before the satchel (the axe takes one)
+QuotaConfig.BASE_SLOTS = 8 -- everything you can carry besides ore: the hotbar and the backpack page are these same 8 slots
 
--- sounds (Roblox's licensed ProSoundEffects library unless noted)
+-- sounds of the shop's toys (Roblox's licensed ProSoundEffects library)
 QuotaConfig.SOUNDS = {
-	gramophone = { id = "rbxassetid://9118083554", volume = 0.7 }, -- record player, needle on the run-out groove
-	squeak = { id = "rbxassetid://9125994570", volume = 0.9 },
-	whisper = { id = "rbxassetid://2643071410", volume = 0.35 }, -- (strikeyless, Creator Store)
+	gramophone = { id = "rbxassetid://9118083554", volume = 0.7 }, -- record player (the disco ball's music)
 	airhorn = { id = "rbxassetid://9114075901", volume = 1 },
 	kazoo = { id = "rbxassetid://9114898840", volume = 0.8 },
-	winch = { id = "rbxassetid://9113762317", volume = 0.9 }, -- chain pull: the borehole's rope
 }
+
+-- LE DORMEUR's bone walls (TombGenerator builds them, DormeurAI wakes them)
+QuotaConfig.NEST_FROM = 8 -- no bone wall before this room
+QuotaConfig.NEST_GAP = 10 -- at least this many rooms between two bone walls
+QuotaConfig.NEST_CHANCE = 0.25 -- chance a plain catacomb room (past the gap) has one
+QuotaConfig.GRAVE_GOODS = { 1, 2 } -- pieces of jewellery lying at its foot (fewest, most): the bait
 --// END CONFIG --------------------------------------------------
 
 QuotaConfig.lootById = {}
@@ -106,62 +132,104 @@ for _, def in ipairs(QuotaConfig.SHOP) do
 	QuotaConfig.shopById[def.id] = def
 end
 
--- the quota for quota number `index` (1, 2...) with `players` in the run on difficulty `diffId`
-function QuotaConfig.quotaFor(index, players, diffId)
-	local base = QuotaConfig.QUOTAS[index]
-	if not base then
-		base = QuotaConfig.QUOTAS[#QuotaConfig.QUOTAS] * QuotaConfig.GROWTH ^ (index - #QuotaConfig.QUOTAS)
-	end
-	local team = QuotaConfig.TEAM_SCALE[math.clamp(players, 1, #QuotaConfig.TEAM_SCALE)]
-	local diff = QuotaConfig.DIFFICULTY_SCALE[diffId] or 1
-	return math.floor(base * team * diff / 10 + 0.5) * 10
-end
-
--- what something brought up the borehole in room `room` pays: x1 at the first borehole, +DEPTH_BONUS each one after
-function QuotaConfig.depthMult(room)
-	local k = math.max(1, math.floor((room or 0) / QuotaConfig.BOREHOLE_EVERY))
-	return 1 + QuotaConfig.DEPTH_BONUS * (k - 1)
-end
-
--- LE DORMEUR's bone walls (TombGenerator builds them, DormeurAI wakes them)
-QuotaConfig.NEST_FROM = 8 -- no bone wall before this room
-QuotaConfig.NEST_GAP = 10 -- at least this many rooms between two bone walls
-QuotaConfig.NEST_CHANCE = 0.25 -- chance a plain catacomb room (past the gap) has one
-QuotaConfig.GRAVE_GOODS = { 2, 3 } -- grave goods lying at its foot (fewest, most)
-
--- the grave goods' ids
-QuotaConfig.GRAVE = {}
-for _, def in ipairs(QuotaConfig.LOOT) do
-	if def.grave then
-		table.insert(QuotaConfig.GRAVE, def.id)
-	end
-end
-
--- a random loot id for room `room` (not grave goods), or nil
-function QuotaConfig.pickLoot(room, rng)
-	local total = 0
+-- a random piece: the rarity first, then any piece of that rarity (`kind`: only jewellery / only fossils)
+function QuotaConfig.pickLoot(rng, kind)
+	local byRarity, total = {}, 0
 	for _, def in ipairs(QuotaConfig.LOOT) do
-		if not def.grave and room >= (def.minRoom or 1) then
-			total += def.chance
+		if not kind or def.kind == kind then
+			if not byRarity[def.rarity] then
+				byRarity[def.rarity] = {}
+				total += QuotaConfig.RARITIES[def.rarity].weight
+			end
+			table.insert(byRarity[def.rarity], def.id)
 		end
 	end
 	local r = rng:NextNumber() * total
-	for _, def in ipairs(QuotaConfig.LOOT) do
-		if not def.grave and room >= (def.minRoom or 1) then
-			r -= def.chance
+	local last
+	for _, rarity in ipairs(QuotaConfig.RARITY_ORDER) do
+		local list = byRarity[rarity]
+		if list then
+			last = list
+			r -= QuotaConfig.RARITIES[rarity].weight
 			if r <= 0 then
-				return def.id
+				break
 			end
 		end
 	end
-	return nil
+	return last[rng:NextInteger(1, #last)]
 end
 
 -- what one piece of loot `id` found in room `room` is worth
-function QuotaConfig.rollValue(id, room, rng)
-	local def = QuotaConfig.lootById[id]
-	local v = rng:NextInteger(def.value[1], def.value[2]) * (1 + QuotaConfig.DEPTH_VALUE * math.max(0, room - 1))
-	return math.floor(v + 0.5)
+function QuotaConfig.valueOf(id, room)
+	return math.floor(QuotaConfig.lootById[id].value * (1 + QuotaConfig.DEPTH_VALUE * math.max(0, (room or 1) - 1)) + 0.5)
+end
+
+-- pieces in one coffin for `players` in the run; roll 0..1 (a fraction is the chance of one more)
+function QuotaConfig.coffinPieces(players, roll, chance)
+	local c = QuotaConfig.COFFIN
+	local n = (c.pieces[1] + roll * (c.pieces[2] - c.pieces[1])) * (1 + c.perPlayer * (math.clamp(players, 1, 8) - 1))
+	return math.max(1, math.floor(n) + (chance < n % 1 and 1 or 0))
+end
+
+-- the average worth of a random piece in room 1
+function QuotaConfig.averageValue()
+	local sum, weight = 0, 0
+	for rarity, r in pairs(QuotaConfig.RARITIES) do
+		local n, v = 0, 0
+		for _, def in ipairs(QuotaConfig.LOOT) do
+			if def.rarity == rarity then
+				n += 1
+				v += def.value
+			end
+		end
+		if n > 0 then
+			sum += r.weight * v / n
+			weight += r.weight
+		end
+	end
+	return sum / weight
+end
+
+-- what a team of `players` should be able to earn in rooms `from`..`to` if it found and sold everything (Normal)
+function QuotaConfig.expected(from, to, players)
+	local OreConfig = require(ReplicatedStorage:WaitForChild("OreConfig"))
+	local c = QuotaConfig.COFFIN
+	local avg = QuotaConfig.averageValue()
+	local piecesPerRoom = (c.pieces[1] + c.pieces[2]) / 2 * (1 + c.perPlayer * (players - 1)) / ((c.gap[1] + c.gap[2]) / 2)
+	local loot, ore = 0, 0
+	local pieces, worth = 0, 0 -- ore in the stretch of caves being walked through
+	if from <= 1 then
+		loot += c.lobbyPieces * players * avg -- (the street's coffins)
+	end
+	for room = from, to do
+		if Biomes.isCave(room) then
+			local n, v = OreConfig.expectedInRoom(room, players)
+			pieces += n
+			worth += v
+			if Biomes.isCaveEnd(room) or room == to then
+				-- (it sells at the end of the caves, so only what the satchels hold gets there)
+				ore += math.min(1, OreConfig.SATCHEL_CAPACITY * players / math.max(1, pieces)) * worth
+				pieces, worth = 0, 0
+			end
+		elseif Biomes.of(room) == "Tomb" then
+			loot += piecesPerRoom * avg * (1 + QuotaConfig.DEPTH_VALUE * (room - 1))
+		end
+	end
+	return loot + ore, loot, ore
+end
+
+-- the quota at lift room `lift`, for rooms from..lift. met = quotas already met this run, last = the last quota,
+-- inHand = what the team already has towards it (surplus + everything it carries)
+function QuotaConfig.quotaFor(from, lift, players, diffId, met, last, inHand)
+	local diff = QuotaConfig.DIFFICULTY_SCALE[diffId] or 1
+	local earn = QuotaConfig.expected(from, lift, math.clamp(players, 1, 8))
+	local q
+	if earn > 0 then
+		q = earn * math.min(QuotaConfig.SHARE + QuotaConfig.SHARE_STEP * (met or 0), QuotaConfig.SHARE_MAX) * diff
+	else
+		q = math.min((last or 0) * QuotaConfig.DRY_SHARE, (inHand or 0) * QuotaConfig.REACH)
+	end
+	return math.floor(q / 10 + 0.5) * 10
 end
 
 -- speed multiplier for carrying `weight` (helped: a teammate is close)
@@ -178,19 +246,19 @@ end
 
 -- self-check (runs once when first required)
 do
-	assert(QuotaConfig.quotaFor(1, 4, "Normal") == 1500, "quota 1, four players, Normal")
-	assert(QuotaConfig.quotaFor(1, 1, "Normal") == 600, "solo quota is 40%")
-	assert(QuotaConfig.quotaFor(4, 4, "Normal") == 8000, "quota 4 grows by GROWTH")
-	assert(QuotaConfig.quotaFor(1, 4, "Hell") == 2400, "Hell's quota is bigger")
-	assert(QuotaConfig.depthMult(15) == 1 and math.abs(QuotaConfig.depthMult(30) - 1.3) < 1e-9, "depth bonus")
 	assert(QuotaConfig.carrySpeed(0, false) == 1 and QuotaConfig.carrySpeed(100, false) == QuotaConfig.WEIGHT_MIN, "carry speed")
-	assert(QuotaConfig.carrySpeed(14, true) > QuotaConfig.carrySpeed(14, false), "a helper makes it lighter")
 	assert(QuotaConfig.gearPrice("axe", 1) == 2500 and QuotaConfig.gearPrice("axe", 3) == nil, "gear tiers")
-	local rng = Random.new(1)
-	for _ = 1, 200 do
-		local id = QuotaConfig.pickLoot(1, rng)
-		assert(id and not QuotaConfig.lootById[id].grave and QuotaConfig.lootById[id].minRoom <= 1, "loot in room 1")
+	local names = {}
+	for _, def in ipairs(QuotaConfig.LOOT) do
+		assert(not names[def.name] and QuotaConfig.RARITIES[def.rarity] and def.value > 0, "loot " .. def.id)
+		names[def.name] = true
 	end
+	local rng = Random.new(1)
+	for _ = 1, 50 do
+		assert(QuotaConfig.lootById[QuotaConfig.pickLoot(rng)], "pickLoot")
+		assert(QuotaConfig.lootById[QuotaConfig.pickLoot(rng, "Ancient Fossil")].kind == "Ancient Fossil", "pickLoot by kind")
+	end
+	assert(QuotaConfig.coffinPieces(1, 0, 1) == 2 and QuotaConfig.coffinPieces(1, 1, 1) == 3, "coffin pieces, solo")
 end
 
 return QuotaConfig

@@ -3,24 +3,22 @@
 	------------------------------------------------------------
 	SETUP: LocalScript in StarterGui (the game). Uses ReplicatedStorage > HorrorUI for its look.
 
-	Bottom-right: 4 inventory slots with the health bar below them, in the survival horror style
+	Bottom-right: the 8 inventory slots (the same 8 as the backpack page of the B screen) with the health bar below them, in the survival horror style
 	(dark scratched slots, thin borders, the held item's slot outlined in red with red corner marks).
 	The HUD only shows while ReplicatedStorage > UIState says InGame (never over the loading screen,
 	the intro cutscene or the death screen), and fades out when nothing
 	is happening (it comes back when you pick something up, use a slot or your health changes).
 
-	Slots show any Tools the player owns.
-	- Keyboard: 1-4 equip / unequip, Backspace drops the held item.
+	Slots show any Tools the player owns, each in the slot the server gave it (its Slot attribute: InventoryService).
+	- Keyboard: 1-8 equip / unequip, Backspace drops the held item.
 	- Mouse / touch: click or tap a slot.
 	- Controller: L1 / R1 (LB / RB) equip the previous / next item.
 	The default Roblox health bar and hotbar are hidden.
 ]]
 
 --// CONFIG ------------------------------------------------------
-local SLOT_COUNT = 6 -- the most slots there can be (4, plus 2 from the street shop's satchel); player attribute GearSatchel says how many show
-local BASE_SLOTS = 4
-local SLOT_SIZE = 60 -- pixels at 1080p (the whole HUD scales with the screen)
-local SLOT_GAP = 8
+local SLOT_SIZE = 54 -- pixels at 1080p (the whole HUD scales with the screen)
+local SLOT_GAP = 6
 local BAR_HEIGHT = 6
 local MARGIN = 26 -- distance from screen edge
 local LOW_HEALTH = 0.3 -- below this share of max health the bar pulses
@@ -44,6 +42,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
 local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
+local BackpackPage = require(ReplicatedStorage:WaitForChild("BackpackPage")) -- (icons, and which tool is in which slot)
+local SLOT_COUNT = require(ReplicatedStorage:WaitForChild("QuotaConfig")).BASE_SLOTS
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 local make = HorrorUI.make
 
@@ -57,6 +57,8 @@ local KEYS = {
 	Enum.KeyCode.Four,
 	Enum.KeyCode.Five,
 	Enum.KeyCode.Six,
+	Enum.KeyCode.Seven,
+	Enum.KeyCode.Eight,
 }
 
 local TOTAL_WIDTH = SLOT_COUNT * SLOT_SIZE + (SLOT_COUNT - 1) * SLOT_GAP
@@ -232,20 +234,6 @@ for i = 1, SLOT_COUNT do
 	}
 end
 
--- how many slots this player has (the satchel adds some); the row stays on the right edge of the screen
-local function activeSlots()
-	return math.clamp(BASE_SLOTS + (player:GetAttribute("GearSatchel") or 0), 1, SLOT_COUNT)
-end
-local function layoutSlots()
-	local n = activeSlots()
-	for i, slot in ipairs(slots) do
-		slot.button.Visible = i <= n
-		slot.button.Position = UDim2.fromOffset(TOTAL_WIDTH - (n - i + 1) * SLOT_SIZE - (n - i) * SLOT_GAP, 0)
-	end
-end
-layoutSlots()
-player:GetAttributeChangedSignal("GearSatchel"):Connect(layoutSlots)
-
 -- Health: label, number, segmented bar with a trail that shows the damage you just took
 local barY = HEADER + SLOT_SIZE + 12
 HorrorUI.tag(container, "VITALS", { Position = UDim2.fromOffset(0, barY - 2), Size = UDim2.fromOffset(80, 12) })
@@ -297,40 +285,28 @@ for n = 1, 9 do
 end
 
 --// INVENTORY LOGIC ---------------------------------------------
-local order = {} -- tools in the order they were picked up
+local order = {} -- [slot] = tool
 local connections = {}
 local currentCharacter, currentHumanoid
+local slotWatch = setmetatable({}, { __mode = "k" }) -- tools whose Slot is being watched
 
-local function ownsTool(tool)
-	local backpack = player:FindFirstChildOfClass("Backpack")
-	return tool.Parent == currentCharacter or (backpack ~= nil and tool.Parent == backpack)
-end
-
-local function refreshSlots()
-	local changed = false -- true when an item was received or lost
-
-	-- drop tools the player no longer owns
-	for i = #order, 1, -1 do
-		if not ownsTool(order[i]) then
-			table.remove(order, i)
-			changed = true
-		end
+local refreshSlots
+refreshSlots = function()
+	local by = BackpackPage.slots()
+	local changed = false -- true when an item was received, lost or moved
+	for i = 1, SLOT_COUNT do
+		changed = changed or by[i] ~= order[i]
 	end
-
-	-- add any new tools
-	local function collect(parent)
-		if not parent then
-			return
-		end
-		for _, child in ipairs(parent:GetChildren()) do
-			if child:IsA("Tool") and not table.find(order, child) then
-				table.insert(order, child)
-				changed = true
+	order = by
+	for _, container in ipairs({ player:FindFirstChildOfClass("Backpack") or false, currentCharacter or false }) do
+		for _, t in ipairs(container and container:GetChildren() or {}) do
+			if t:IsA("Tool") and not slotWatch[t] then
+				slotWatch[t] = t:GetAttributeChangedSignal("Slot"):Connect(function()
+					refreshSlots()
+				end)
 			end
 		end
 	end
-	collect(player:FindFirstChildOfClass("Backpack"))
-	collect(currentCharacter)
 
 	local held = ""
 	for i, slot in ipairs(slots) do
@@ -339,7 +315,10 @@ local function refreshSlots()
 		local equipped = tool ~= nil and tool.Parent == currentCharacter
 
 		if tool then
-			if tool.TextureId ~= "" then
+			if BackpackPage.setIcon(slot.icon, tool:GetAttribute("LootId")) then
+				slot.icon.Visible = true
+				slot.nameLabel.Text = ""
+			elseif tool.TextureId ~= "" then
 				slot.icon.Image = tool.TextureId
 				slot.icon.Visible = true
 				slot.nameLabel.Text = ""
@@ -372,7 +351,7 @@ local function refreshSlots()
 	heldLabel.Text = held
 	-- what the loot you carry is worth (QuotaConfig: tools with a Value)
 	local worth = 0
-	for _, tool in ipairs(order) do
+	for _, tool in pairs(order) do
 		local v = tool:GetAttribute("Value")
 		if type(v) == "number" then
 			worth += v
@@ -400,7 +379,7 @@ end
 
 -- controller: the next / previous item that exists (wraps around)
 local function cycle(dir)
-	if not currentCharacter or #order == 0 then
+	if not currentCharacter or next(order) == nil then
 		return
 	end
 	local cur = 0
@@ -409,10 +388,15 @@ local function cycle(dir)
 			cur = i
 		end
 	end
-	local count = math.min(#order, activeSlots())
-	local nextIdx = cur == 0 and (dir > 0 and 1 or count) or ((cur - 1 + dir) % count) + 1
-	if nextIdx ~= cur then
-		useSlot(nextIdx)
+	local i = cur
+	for _ = 1, SLOT_COUNT do
+		i = (i - 1 + dir) % SLOT_COUNT + 1
+		if slots[i].tool then
+			break
+		end
+	end
+	if i ~= cur then
+		useSlot(i)
 	end
 end
 
@@ -461,7 +445,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		cycle(-1)
 		return
 	end
-	for i = 1, activeSlots() do
+	for i = 1, SLOT_COUNT do
 		if input.KeyCode == KEYS[i] then
 			useSlot(i)
 			return
@@ -514,7 +498,7 @@ local function onCharacter(character)
 		c:Disconnect()
 	end
 	table.clear(connections)
-	table.clear(order)
+	order = {}
 
 	currentCharacter = character
 	local humanoid = character:WaitForChild("Humanoid")

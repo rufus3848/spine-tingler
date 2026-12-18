@@ -8,7 +8,7 @@
 	  gear           yours for good: the next tier (saved in the profile's `gear` table)
 	StagingService's HANDLERS.buy calls ShopService.buy (only while you're on the street).
 	Gear tiers are published as player attributes GearAxe, GearFlash (1 = the starting kit) and
-	GearSatchel (extra slots, 0 = none): TombGenerator, BruteAI, OreSystem, the flashlight and the HUD read them.
+	GearSatchel (tiers of extra ore room, 0 = none): TombGenerator, BruteAI, OreSystem, the flashlight and the HUD read them.
 ]]
 
 local Players = game:GetService("Players")
@@ -88,7 +88,7 @@ function ShopService.buy(plr, id)
 			if (plr:GetAttribute("Medkits") or 0) >= def.max then
 				return false, "YOU CAN'T CARRY MORE MEDKITS"
 			end
-		elseif toolCount(plr) >= QuotaConfig.BASE_SLOTS + (plr:GetAttribute("GearSatchel") or 0) then
+		elseif toolCount(plr) >= QuotaConfig.BASE_SLOTS then
 			return false, "NO ROOM: DROP SOMETHING FIRST"
 		end
 	end

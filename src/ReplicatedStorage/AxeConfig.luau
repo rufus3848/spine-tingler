@@ -33,6 +33,7 @@ AxeConfig.SERVER_MIN_GAP = 0.45 -- the server refuses swings closer together tha
 -- Reach (studs, flat distance from the body) and how much "in front" a target must be
 AxeConfig.BARRIER_REACH = 16 -- (planks are big: the hitbox is in the middle of the doorway)
 AxeConfig.ORE_REACH = 9
+AxeConfig.COFFIN_REACH = 8 -- (from its middle; they are 8 long)
 AxeConfig.FACING_DOT = 0.2 -- 1 = dead ahead, 0 = right beside you
 AxeConfig.HINT_SLACK = 3 -- a prompt's own target may be this much further than REACH (E pressed at the edge of range)
 
@@ -209,7 +210,7 @@ end
 -- What a swing from a body at `rootCF` hits. `barriers` = parts tagged PlankBarrier (their hitboxes),
 -- `deposits` = models tagged OreDeposit. Returns ("barrier", part) / ("ore", model) / nil.
 -- `hint` (optional): the thing the player pressed E on; taken if it is in reach even when not ahead.
-function AxeConfig.findTarget(rootCF, barriers, deposits, hint)
+function AxeConfig.findTarget(rootCF, barriers, deposits, hint, coffins)
 	local pos = rootCF.Position
 	local look = Vector3.new(rootCF.LookVector.X, 0, rootCF.LookVector.Z)
 	look = look.Magnitude > 1e-3 and look.Unit or Vector3.new(0, 0, -1)
@@ -242,6 +243,11 @@ function AxeConfig.findTarget(rootCF, barriers, deposits, hint)
 			local core = m:FindFirstChild("Ore") or m:FindFirstChild("Rock") or m.PrimaryPart
 			local at = core and core.Position or m:GetPivot().Position
 			consider("ore", m, at, AxeConfig.ORE_REACH)
+		end
+	end
+	for _, m in ipairs(coffins or {}) do
+		if m:IsA("Model") and m.Parent and m.PrimaryPart and m:GetAttribute("State") == "Locked" then
+			consider("coffin", m, m.PrimaryPart.Position, AxeConfig.COFFIN_REACH)
 		end
 	end
 	return bestKind, best

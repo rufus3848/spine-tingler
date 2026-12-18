@@ -12,9 +12,8 @@
 	- Turns off Roblox's automatic respawning. A dead player stays dead and
 	  spectates the players who are still alive.
 	- A dead player can press the MAIN MENU button to be sent to your menu game.
-	- When EVERY player in the server is dead or out (up an extraction borehole), the dive is
-	  over: QuotaService shows the dive report, then sends the team on to the next dive or back
-	  to the menu game.
+	- When EVERY player in the server is dead or out (rode the lift and chose RETURN TO LOBBY), the
+	  run is over: QuotaService shows the results, saves everyone, and they go back to the menu game.
 
 	TESTING IN STUDIO:
 	Teleporting does not work inside Studio (and MENU_PLACE_ID = 0 means "no menu
@@ -121,8 +120,9 @@ local function sendToMenu(list)
 	end
 end
 
--- The dive is over once every player is out (up an extraction borehole) or really dead:
--- QuotaService shows the report and sends the team on to the next dive, or back to the menu.
+-- The run is over once every player is out (by the lift) or really dead: QuotaService shows the
+-- results and sends everyone back to the menu.
+QuotaService.toMenu = sendToMenu
 local diveOver = false
 local function evaluate()
 	local total, done = 0, 0
@@ -136,8 +136,8 @@ local function evaluate()
 	end
 	if total > 0 and done == total and not diveOver then
 		diveOver = true
-		dprint("everyone is out or dead: the dive is over")
-		task.spawn(QuotaService.endDive, sendToMenu)
+		dprint("everyone is out or dead: the run is over")
+		task.spawn(QuotaService.finish)
 	end
 end
 
@@ -178,7 +178,7 @@ Players.PlayerAdded:Connect(onPlayer)
 for _, plr in ipairs(Players:GetPlayers()) do
 	onPlayer(plr)
 end
--- (a player who goes up a borehole is out of this dive: QuotaService sets Extracted)
+-- (a player who rode the lift home is out: ElevatorService sets Extracted)
 local function watchExtracted(plr)
 	plr:GetAttributeChangedSignal("Extracted"):Connect(evaluate)
 end

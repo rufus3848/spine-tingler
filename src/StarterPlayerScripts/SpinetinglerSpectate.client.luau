@@ -536,8 +536,10 @@ local function refreshMessage()
 		subLabel.Text = "No main menu to return to here. Stop the test to play again."
 		subLabel.Visible = true
 		menuBtn.Text = "RUN OVER"
+		gui.Enabled = spectating
 	elseif ReplicatedStorage:GetAttribute("DiveResult") then
-		-- (the dive is over: SpinetinglerDiveReport covers the screen with the results)
+		-- (the run is over: SpinetinglerDiveReport covers the screen with the results)
+		gui.Enabled = false
 		bigLabel.Visible = false
 		subLabel.Visible = false
 	elseif remaining ~= nil then
@@ -594,10 +596,10 @@ if player.Character then
 	task.spawn(onCharacter, player.Character)
 end
 
--- pulled up a borehole (TombGenerator: Extracted): you're out of this dive, so watch the others
+-- rode the lift home (ElevatorService: Extracted): the run is over for you (the results cover the screen)
 player:GetAttributeChangedSignal("Extracted"):Connect(function()
 	if player:GetAttribute("Extracted") then
-		task.delay(2.4, function() -- (after the ride up the rope)
+		task.delay(2.4, function() -- (after the choice)
 			local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
 			UIState.set("Dead") -- (no gameplay HUD while you watch)
 			startSpectating()

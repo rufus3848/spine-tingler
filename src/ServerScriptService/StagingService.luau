@@ -53,6 +53,7 @@ local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationC
 local DifficultyService = require(ServerScriptService:WaitForChild("DifficultyService"))
 local ShopService = require(ServerScriptService:WaitForChild("ShopService"))
 local QuotaService = require(ServerScriptService:WaitForChild("QuotaService"))
+local CoffinService = require(ServerScriptService:WaitForChild("CoffinService")) -- (each player's own coffin on the street)
 
 --// CONFIG ------------------------------------------------------
 local TIME_LIMIT = 300 -- seconds: after this anyone not ready is made ready (an AFK player can't hold the team forever). 0 = no limit
@@ -158,14 +159,32 @@ local function add(plr)
 	plr:SetAttribute("InIntro", true) -- (TombGenerator and the monsters leave InIntro players alone)
 	placeOnStreet(plr)
 	publishCounts()
+	-- their own coffin, hauled up onto the street (CoffinService: always exactly two pieces in it)
+	local used = {}
+	for _, other in pairs(members) do
+		if other.coffinAt then
+			used[other.coffinAt] = true
+		end
+	end
+	for i, cf in ipairs(area.coffins or {}) do
+		if not used[i] then
+			members[plr].coffinAt = i
+			members[plr].coffin = CoffinService.lobby(plr, area.model, cf)
+			break
+		end
+	end
 	dprint(plr.Name, "is on the street")
 end
 
 local function remove(plr)
-	if not members[plr] then
+	local m = members[plr]
+	if not m then
 		return
 	end
 	members[plr] = nil
+	if m.coffin then
+		m.coffin:Destroy() -- (it goes with them)
+	end
 	if plr.Parent then
 		plr:SetAttribute("InStaging", nil)
 		plr:SetAttribute("StagingReady", nil)
@@ -272,6 +291,11 @@ HANDLERS.ready = function(plr, m, on)
 	end
 	if on and not (m.picked and ClassService.get(plr)) then
 		notice(plr, "PICK A CLASS AT THE LOCKERS FIRST")
+		return
+	end
+	if on and m.coffin and m.coffin:GetAttribute("State") == "Locked" and not m.coffinWarned then
+		m.coffinWarned = true -- (said once: READY again goes down without it)
+		notice(plr, "YOUR COFFIN IS STILL LOCKED. READY AGAIN TO LEAVE IT")
 		return
 	end
 	setReady(plr, on)

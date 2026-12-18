@@ -7,7 +7,7 @@
 	Remembers the deepest room each player reaches. When they die, they are paid
 	XP for it (deeper = more), they may level up, the profile is saved, and their
 	screen is sent the results (RunResults remote, shown by SpinetinglerRunResults).
-	XP is paid when you die or get pulled up a borehole (the player's Extracted), x the run's difficulty rewards (DifficultyConfig.xp:
+	XP is paid when you die or ride the lift home (the player's Extracted), x the run's difficulty rewards (DifficultyConfig.xp:
 	Story x0.75 ... Hell x2.2).
 ]]
 

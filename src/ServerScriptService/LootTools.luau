@@ -1,11 +1,12 @@
 --[[
 	SPINETINGLER - Loot, supplies and toys you carry (server)
 	------------------------------------------------------------
-	ModuleScript in ServerScriptService. Builds every carryable thing of the quota loop as a Tool
-	(part-built, no assets) and gives it its behaviour. TombGenerator lays loot in the rooms; the
-	street shop (ShopService) hands out supplies and toys. Every tool is tagged "PickupItem" (so
-	TombGenerator gives it a pickup prompt while it lies on the floor, and DropItem can drop it).
-	Loot is also tagged "LootItem" and carries Value (FUNDS) and Weight (SpinetinglerSprint slows you).
+	ModuleScript in ServerScriptService. Builds every carryable thing of the quota loop as a Tool.
+	Loot (the jewellery and fossils in the coffins: QuotaConfig.LOOT) is a Blender model from
+	ReplicatedStorage.StationKit; the street shop's supplies and toys (ShopService) are part-built.
+	Every tool is tagged "PickupItem" (so TombGenerator gives it a pickup prompt while it lies about,
+	and DropItem can drop it). Loot is also tagged "LootItem" and carries LootId, Value (FUNDS) and
+	Weight (SpinetinglerSprint slows you).
 
 	NOISE: loud things fire ServerStorage.CreatureNoise (player, position, radius): the Brute goes
 	after whoever made it, Le Dormeur stirs, and it counts for the LOUDEST award.
@@ -23,8 +24,7 @@ local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig"))
 --// CONFIG ------------------------------------------------------
 local ITEM_TAG = "PickupItem" -- (TombGenerator's pickup tag)
 local LOOT_TAG = "LootItem"
-local NOISE = { music = 60, squeak = 35, airhorn = 140, kazoo = 45, disco = 70 } -- studs monsters hear them from
-local MUSIC_NOISE_EVERY = 2 -- seconds between the gramophone's noise pulses
+local NOISE = { airhorn = 140, kazoo = 45, disco = 70 } -- studs monsters hear them from
 local FLARE_RANGE = 35 -- studs: a lit flare blinds the Brute this close
 local FLARE_LIFE = 25 -- seconds a flare burns
 local CAMERA_RANGE = 16 -- the camera's flash blinds the Brute this close
@@ -58,15 +58,6 @@ end
 local function holder(tool)
 	return Players:GetPlayerFromCharacter(tool.Parent)
 end
--- the player who has it at all (hands or backpack)
-local function owner(tool)
-	local p = tool.Parent
-	if p and p:IsA("Backpack") then
-		return p.Parent
-	end
-	return holder(tool)
-end
-
 local function part(parent, name, size, color, material, props)
 	local p = Instance.new("Part")
 	p.Name = name
@@ -105,145 +96,47 @@ local function baseTool(name, size, color, material, round, glowColor)
 	return tool, handle
 end
 
-local function attach(tool, handle, name, size, offset, color, material, round)
-	local p = part(tool, name, size, color, material, { CanCollide = false, Massless = true })
-	p.CFrame = handle.CFrame * offset
-	if round then
-		local mesh = Instance.new("SpecialMesh")
-		mesh.MeshType = Enum.MeshType.Sphere
-		mesh.Parent = p
-	end
-	local w = Instance.new("WeldConstraint")
-	w.Part0, w.Part1 = handle, p
-	w.Parent = p
-	return p
-end
-
--- a few extra pieces so the bigger loot reads as what it is
-local DETAILS = {
-	gramophone = function(tool, h)
-		attach(tool, h, "Horn", Vector3.new(1.4, 1.4, 0.4), CFrame.new(0.3, 1.3, -0.2) * CFrame.Angles(math.rad(-30), 0, 0), Color3.fromRGB(176, 140, 60), Enum.Material.Metal, true)
-		attach(tool, h, "Record", Vector3.new(1.3, 0.05, 1.3), CFrame.new(0, 0.53, 0), Color3.fromRGB(16, 16, 18), Enum.Material.SmoothPlastic, true)
-	end,
-	rifle = function(tool, h)
-		attach(tool, h, "Barrel", Vector3.new(0.18, 0.18, 2.6), CFrame.new(0, 0.2, -2.6), Color3.fromRGB(52, 52, 56), Enum.Material.Metal)
-	end,
-	duck = function(tool, h)
-		attach(tool, h, "Head", Vector3.new(0.5, 0.5, 0.5), CFrame.new(0, 0.45, -0.3), h.Color, Enum.Material.SmoothPlastic, true)
-		attach(tool, h, "Beak", Vector3.new(0.25, 0.1, 0.25), CFrame.new(0, 0.45, -0.6), Color3.fromRGB(240, 120, 30), Enum.Material.SmoothPlastic)
-	end,
-	statue = function(tool, h)
-		attach(tool, h, "Head", Vector3.new(0.8, 0.8, 0.8), CFrame.new(0, 2.1, 0), h.Color, Enum.Material.Limestone, true)
-		attach(tool, h, "Base", Vector3.new(1.6, 0.4, 1.6), CFrame.new(0, -1.9, 0), Color3.fromRGB(120, 116, 108), Enum.Material.Limestone)
-	end,
-	skull = function(tool, h)
-		attach(tool, h, "EyeL", Vector3.new(0.25, 0.25, 0.1), CFrame.new(-0.2, 0.1, -0.52), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, true)
-		attach(tool, h, "EyeR", Vector3.new(0.25, 0.25, 0.1), CFrame.new(0.2, 0.1, -0.52), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, true)
-	end,
-	crucifix = function(tool, h)
-		attach(tool, h, "Bar", Vector3.new(0.7, 0.12, 0.12), CFrame.new(0, 0.2, 0), h.Color, Enum.Material.Metal)
-	end,
-	candlestick = function(tool, h)
-		attach(tool, h, "Candle", Vector3.new(0.25, 0.6, 0.25), CFrame.new(0, 1.4, 0), Color3.fromRGB(236, 226, 200), Enum.Material.SmoothPlastic)
-	end,
-}
-
---// NOISY LOOT ----------------------------------------------------
-local function musicBehaviour(tool, handle)
-	local music = sound(handle, "gramophone", true)
-	local token = 0
-	tool.Equipped:Connect(function()
-		token += 1
-		local my = token
-		music:Play()
-		task.spawn(function()
-			while token == my and tool.Parent do
-				local plr = holder(tool)
-				if plr then
-					noise(plr, handle.Position, NOISE.music)
-				end
-				task.wait(MUSIC_NOISE_EVERY)
-			end
-		end)
-	end)
-	tool.Unequipped:Connect(function()
-		token += 1
-		music:Stop()
-	end)
-end
-
-local function squeakBehaviour(tool, handle)
-	local squeak = sound(handle, "squeak")
-	local last = 0
-	local function doSqueak()
-		local plr = holder(tool)
-		if not plr or os.clock() - last < 0.5 then
-			return
-		end
-		last = os.clock()
-		squeak.PlaybackSpeed = rng:NextNumber(0.9, 1.15)
-		squeak:Play()
-		noise(plr, handle.Position, NOISE.squeak)
-	end
-	tool.Activated:Connect(doSqueak)
-	-- held while you run: it squeaks on its own
-	local alive = true
-	tool.Destroying:Connect(function()
-		alive = false
-	end)
-	task.spawn(function()
-		while alive do
-			task.wait(0.6)
-			local plr = holder(tool)
-			local hrp = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-			if hrp then
-				local v = hrp.AssemblyLinearVelocity
-				if Vector3.new(v.X, 0, v.Z).Magnitude > 20 and rng:NextNumber() < 0.6 then
-					doSqueak()
-				end
-			end
-		end
-	end)
-end
-
-local function whisperBehaviour(tool, handle)
-	local whisper = sound(handle, "whisper")
-	whisper.RollOffMaxDistance = 14 -- (practically only whoever carries it)
-	local alive = true
-	tool.Destroying:Connect(function()
-		alive = false
-	end)
-	task.spawn(function()
-		while alive do
-			task.wait(rng:NextNumber(9, 18))
-			if owner(tool) then
-				whisper:Play()
-			end
-		end
-	end)
-end
-
 --// LOOT ------------------------------------------------------------
--- a piece of loot `id` worth `value` FUNDS, its Handle placed at `cf`
-function LootTools.loot(id, value, cf)
+local kit = ReplicatedStorage:WaitForChild("StationKit")
+
+-- the bare model of loot `id` (anchored, no collisions), pivoted on its foot: for a coffin, a tray, a screen
+function LootTools.display(id)
 	local def = QuotaConfig.lootById[id]
 	assert(def, "unknown loot " .. tostring(id))
-	local tool, handle = baseTool(def.name, def.size, def.color, def.material, def.round)
-	tool.ToolTip = "£" .. value
+	local src = kit:FindFirstChild("Loot" .. def.model)
+	assert(src, "no model for loot " .. id)
+	local m = src:Clone()
+	m.Name = def.name
+	m:SetAttribute("LootId", id)
+	return m
+end
+
+-- a piece of loot `id` worth `value` FUNDS as a Tool, its foot at `cf`
+function LootTools.loot(id, value, cf)
+	local def = QuotaConfig.lootById[id]
+	local model = LootTools.display(id)
+	model:PivotTo(cf)
+	local box, size = model:GetBoundingBox()
+	local tool, handle = baseTool(def.name, Vector3.new(math.max(size.X, 0.4), math.max(size.Y, 0.4), math.max(size.Z, 0.4)),
+		Color3.new(1, 1, 1), Enum.Material.SmoothPlastic, false, QuotaConfig.RARITIES[def.rarity].color)
+	handle.Transparency = 1
+	handle.CFrame = box
+	for _, p in ipairs(model:GetChildren()) do
+		if p:IsA("MeshPart") then
+			p.Parent = tool
+			p.Anchored = false
+			p.Massless = true
+			local w = Instance.new("WeldConstraint")
+			w.Part0, w.Part1 = handle, p
+			w.Parent = p
+		end
+	end
+	model:Destroy()
+	tool.GripPos = Vector3.new(0, -handle.Size.Y * 0.3, 0)
+	tool.ToolTip = def.rarity .. "  -  £" .. value
 	tool:SetAttribute("LootId", id)
 	tool:SetAttribute("Value", value)
 	tool:SetAttribute("Weight", def.weight)
-	handle.CFrame = cf
-	if DETAILS[id] then
-		DETAILS[id](tool, handle)
-	end
-	if def.noise == "music" then
-		musicBehaviour(tool, handle)
-	elseif def.noise == "squeak" then
-		squeakBehaviour(tool, handle)
-	elseif def.noise == "whisper" then
-		whisperBehaviour(tool, handle)
-	end
 	CollectionService:AddTag(tool, LOOT_TAG)
 	return tool
 end

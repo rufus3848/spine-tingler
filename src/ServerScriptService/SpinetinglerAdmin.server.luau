@@ -14,8 +14,8 @@
 	          only works while room 100 hasn't been left behind and deleted)
 	  "Cave2"  sends you to room 150, the start of the second stretch of caves (where the
 	          Angered Demon lives; same rule: only while room 150 still exists)
-	  "Maze"   sends you to the Stone Maze (room 200)
-	  "Mansion" sends you to the Abandoned Mansion (room 201, right after the maze)
+	  "Maze"   sends you to the Stone Maze (right after the first lift)
+	  "Mansion" sends you to the Abandoned Mansion (right after the maze)
 	  "MansionPapers" collects all 5 of the mansion's papers at once (breaks the seal)
 	  "Sakasama" brings the mansion's creature out straight away (MansionAI)
 	  "Mimic"  sends you to the Stone Maze if you aren't there, then puts a fresh disguised
@@ -67,6 +67,9 @@ local COMMANDS = {
 	end,
 	Maze = function(plr)
 		teleport(plr, require(ReplicatedStorage:WaitForChild("Biomes")).MAZE_FROM)
+	end,
+	Lift = function(plr)
+		teleport(plr, require(ReplicatedStorage:WaitForChild("Biomes")).EXTRACT_EVERY)
 	end,
 	Mansion = function(plr)
 		teleport(plr, require(ReplicatedStorage:WaitForChild("Biomes")).MANSION_FROM)

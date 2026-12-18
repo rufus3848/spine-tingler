@@ -872,6 +872,11 @@ function ParisStreetBuilder.build(m, hole, holeHalf, helpers)
 		half = Vector3.new(FACADE_X + 1, 30, WALK_Z + 3),
 		spawns = {},
 		prompts = prompts,
+		-- where each player's own coffin lies, hauled up and left on the pavements (StagingService, CoffinService)
+		coffins = {
+			C(14.1, 0.5, 27.6), C(14.1, 0.5, 36.8), C(2.6, 0, 42.5, math.rad(14)), C(-3.4, 0, 48, math.rad(-20)), C(3, 0, 53, math.rad(80)), C(-14.1, 0.5, 51),
+		},
+		model = m,
 	}
 	-- spawns: two rows across the road, a little way up the street from the hole
 	for row = 0, 1 do

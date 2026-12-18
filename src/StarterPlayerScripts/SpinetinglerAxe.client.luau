@@ -55,6 +55,10 @@ local function strikeRate(plr)
 	return ModificationConfig.equippedTier(plr, "armR") >= 1 and ModificationConfig.byId.armR.tiers[1].strikeSpeed or 1
 end
 local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
+-- the axe can be used in play and on the street before it (your own coffin is there)
+local function axeAllowed()
+	return UIState.gameplay() or UIState.get() == UIState.Staging
+end
 
 local player = Players.LocalPlayer
 local rng = Random.new()
@@ -329,7 +333,7 @@ end
 local function canSwing()
 	local char = myRoot()
 	local cam = workspace.CurrentCamera
-	return char ~= nil and tool ~= nil and tool.Parent == char and UIState.gameplay() and cam.CameraType == Enum.CameraType.Custom
+	return char ~= nil and tool ~= nil and tool.Parent == char and axeAllowed() and cam.CameraType == Enum.CameraType.Custom
 		and blockK <= 0 and not blockUp
 end
 
@@ -337,7 +341,7 @@ end
 local function canBlock()
 	local char = myRoot()
 	local cam = workspace.CurrentCamera
-	return char ~= nil and tool ~= nil and tool.Parent == char and UIState.gameplay() and cam.CameraType == Enum.CameraType.Custom
+	return char ~= nil and tool ~= nil and tool.Parent == char and axeAllowed() and cam.CameraType == Enum.CameraType.Custom
 		and os.clock() >= blockCooldownUntil and player:GetAttribute("Sliding") ~= true
 		and (os.clock() - swingStart) * strikeRate(player) >= AxeConfig.IMPACT_AT -- (a swing already landing finishes first)
 end
@@ -423,7 +427,7 @@ local function localImpact()
 	if not char then
 		return
 	end
-	local kind, target = AxeConfig.findTarget(hrp.CFrame, CollectionService:GetTagged(BARRIER_TAG), CollectionService:GetTagged(ORE_TAG), swingHint)
+	local kind, target = AxeConfig.findTarget(hrp.CFrame, CollectionService:GetTagged(BARRIER_TAG), CollectionService:GetTagged(ORE_TAG), swingHint, CollectionService:GetTagged("Coffin"))
 	if kind == "barrier" then
 		sfx("chop", target.Position)
 		hitKind = "wood"
@@ -434,6 +438,14 @@ local function localImpact()
 		local toMe = (hrp.Position - at) * Vector3.new(1, 0, 1)
 		sparks(at + (toMe.Magnitude > 0.1 and toMe.Unit * 0.8 or Vector3.zero) + Vector3.new(0, 0.5, 0), toMe.Magnitude > 0.1 and toMe.Unit or nil)
 		hitKind = "stone"
+	elseif kind == "coffin" then
+		local at = target.PrimaryPart.Position + Vector3.new(0, 2.2, 0)
+		local stone = target:GetAttribute("Kind") == "stone"
+		sfx(stone and "coffinStone" or "coffinWood", at)
+		if stone then
+			sparks(at:Lerp(hrp.Position, 0.35), ((hrp.Position - at) * Vector3.new(1, 0, 1)).Unit)
+		end
+		hitKind = stone and "stone" or "wood"
 	else
 		-- nothing to break: did the blade meet a wall or the floor in front of you?
 		local cam = workspace.CurrentCamera
@@ -578,7 +590,7 @@ end
 
 local function promptTarget(prompt)
 	local m = prompt:FindFirstAncestorWhichIsA("Model")
-	if m and CollectionService:HasTag(m, ORE_TAG) then
+	if m and (CollectionService:HasTag(m, ORE_TAG) or CollectionService:HasTag(m, "Coffin")) then
 		return m
 	end
 	return prompt.Parent -- (a plank hitbox)
@@ -931,7 +943,7 @@ RunService:BindToRenderStep("SpinetinglerAxe", Enum.RenderPriority.Camera.Value 
 		sfx("axeCatch", hrp and hrp.Position)
 	end
 
-	local active = tool ~= nil and char ~= nil and tool.Parent == char and UIState.gameplay() and cam.CameraType == Enum.CameraType.Custom
+	local active = tool ~= nil and char ~= nil and tool.Parent == char and axeAllowed() and cam.CameraType == Enum.CameraType.Custom
 	local head = char and char:FindFirstChild("Head")
 	-- (crouching/sliding drops the camera by the Humanoid's CameraOffset: that is still first person)
 	local firstPerson = active and head ~= nil and (cam.CFrame.Position - head.Position).Magnitude < 1.6 + hum.CameraOffset.Magnitude
