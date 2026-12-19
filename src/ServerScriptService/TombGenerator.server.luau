@@ -95,11 +95,12 @@ local BIG_ROOM_CHANCE = 0.2 -- chance that a huge room begins here (long halls a
 local SYRINGE_CHANCE = 0.06 -- chance each new room (after the first) has a stamina syringe: about 1 room in 16
 local LOOSE_BONES = 0.4 -- how many loose bones lie around (floors, piles, tunnels, graves); 1 = the old amount
 
--- The Stone Maze (room 200: which room is set in ReplicatedStorage > Biomes)
-local MAZE_SIZE = 2.6 -- the maze is this many normal rooms across and deep (2.6 = 234 x 234 studs)
-local MAZE_CELLS = 15 -- corridors across the whole maze (15 x 15; each corridor about 13 studs wide)
-local MAZE_WALL_T = 2 -- thickness of the maze walls
-local MAZE_HALLS = 2 -- big 3 x 3 halls, each one different (a pillared crypt, a cave-in under a flickering bulb)
+-- The Stone Maze (room 201: which room is set in ReplicatedStorage > Biomes)
+local MAZE_SIZE = 3.6 -- the maze is this many normal rooms across and deep (3.6 = 324 x 324 studs)
+local MAZE_CELLS = 15 -- corridors across the whole maze (15 x 15; each about 18 studs wide between the walls: four people abreast)
+local MAZE_WALL_T = 3 -- thickness of the maze walls (the stone kit's panels are built this thick)
+local MAZE_H = 36 -- height of the maze's walls and ceiling (the rest of the catacombs are 26)
+local MAZE_HALLS = 2 -- big 3 x 3 halls, each one different (a pillared crypt under stone arches, a cave-in)
 local MAZE_CHAMBERS = 2 -- small 2 x 2 chambers, each with its own landmark (a dry well, a fallen column, an urn on a plinth)
 local MAZE_OPENINGS = 4 -- plain 2 x 2 open areas at crossings: room to turn and dodge (never in the damp zone)
 local MAZE_SPUR_FILL = 3 -- side passages this many corridors long (or shorter) that lead nowhere get walled off...
@@ -111,24 +112,27 @@ local MAZE_PATH_MAX = 2.7 -- ...and at most this many (lower = quicker to escape
 local MAZE_MAX_STRAIGHT = 5 -- the shortest way through never runs straight for more than this many corridors
 local MAZE_EXIT_APART = 0.35 -- the way out is at least this share of the maze's width away from the way in
 local MAZE_MARKS = 7 -- groups of scratched tally marks on the walls (something to recognise a corridor by)
-local MAZE_CHAINS = 4 -- rusted chains hanging from the ceiling over a corridor
+local MAZE_CHAINS = 6 -- rusted chains hanging from the ceiling over a corridor
 local MAZE_CANDLES = 2 -- at most this many candles burn per normal-room-sized patch of maze (at dead ends)
 local MAZE_CANDLE_CHANCE = 0.5 -- chance each of those candles is actually there
-local MAZE_DAMAGE = 2 -- stains, fallen bricks and grime per wall (on average; each zone scales it)
-local MAZE_ZONES = 6 -- patches of maze that have decayed differently (intact stone, cracked, damp, bare concrete)
-local MAZE_LAMPS = 6 -- bare bulbs hanging on cables (cracked and concrete zones only)
-local MAZE_LAMP_FLICKER = 0.7 -- share of those bulbs that stutter on and off
-local MAZE_LAMP_RANGE = 20
-local MAZE_LAMP_BRIGHTNESS = 0.8
-local MAZE_PIPES = 7 -- pipes running along the tops of walls (not in the intact stone)
-local MAZE_CABLES = 5 -- cables slung along walls (cracked and concrete zones)
-local MAZE_BEAMS = 5 -- timber / steel frames propping up straight bits of corridor
+local MAZE_DAMAGE = 1 -- soot and damp stains per wall (on average; each zone scales it; the stone itself is already worn)
+local MAZE_ZONES = 6 -- patches of maze that have decayed differently (intact stone, cracked, damp, broken by roots)
+local MAZE_SCONCES = 20 -- old iron oil lamps on the walls (never in the damp zone)...
+local MAZE_SCONCE_APART = 2.5 -- ...at least this many corridors apart
+local MAZE_SCONCE_RANGE = 36 -- how far each lamp's light reaches
+local MAZE_SCONCE_BRIGHTNESS = 2.4
+local MAZE_ARCH_CHANCE = 0.4 -- share of the gaps between two piers (across a corridor) that get a stone arch over them
+local MAZE_ROOTS = 12 -- tangles of root forced through the walls high up (mostly in the root-broken zone)
+local MAZE_RINGS = 8 -- iron tethering rings set into the walls, a few links of chain still on them
+local MAZE_TABLETS = 3 -- carved stone tablets let into the walls (worn marks nobody can read)
+local MAZE_BEAMS = 5 -- timber props wedged under failing stretches of ceiling (cracked and root-broken zones)
 local MAZE_PUDDLES = 10 -- puddles on the floor (mostly in the damp zone)
 local MAZE_FLOOR_STAINS = 14 -- dark patches soaked into the floors
-local MAZE_STONE = Color3.fromRGB(92, 92, 95) -- the wall stone (dark grey)
-local MAZE_STONE_DARK = Color3.fromRGB(58, 58, 62) -- the darkest blocks
-local MAZE_FLOOR = Color3.fromRGB(56, 56, 58)
-local MAZE_VARIANT = "MazeStoneBrick" -- MaterialService variant on Brick (lives in the place file)
+local MAZE_STONE = Color3.fromRGB(92, 92, 95) -- the wall stone (only seen if ServerStorage.MazeKit is missing)
+local MAZE_STONE_DARK = Color3.fromRGB(58, 58, 62)
+local MAZE_FLOOR = Color3.fromRGB(165, 160, 152) -- a tint over the flagstones (MaterialService.MazeFlagstone): darker = darker floor
+local MAZE_VARIANT = "MazeStoneBrick" -- MaterialService variant on Brick (lives in the place file; fallback walls only)
+local MANSION_DOOR_W = 13 -- how wide the mansion's front door (from the maze's way out) is
 
 local STONE = Color3.fromRGB(215, 206, 190) -- pale catacomb limestone (a tint over the TombStone texture)
 local DARK_STONE = Color3.fromRGB(88, 80, 68)
@@ -277,6 +281,7 @@ local function flame(parent, pos, scale)
 	light:SetAttribute("Base", light.Brightness)
 	light.Parent = f
 	CollectionService:AddTag(light, "TombFlicker")
+	return f
 end
 
 -- one fat candle, burning; `hgt`: how tall
@@ -2401,8 +2406,8 @@ local function nextHeading(h)
 end
 
 --// THE STONE MAZE ----------------------------------------------
--- Room 200 (Biomes.MAZE_FROM) is one huge maze, MAZE_SIZE x MAZE_SIZE normal rooms big, of tall,
--- old walls. The corridors are first carved as a "perfect" maze (every corridor can be reached),
+-- Room 201 (Biomes.MAZE_FROM) is one huge maze, MAZE_SIZE x MAZE_SIZE normal rooms big: wide corridors between tall,
+-- ancient walls of dressed stone. The corridors are first carved as a "perfect" maze (every corridor can be reached),
 -- then opened up in places: MAZE_HALLS big halls and MAZE_CHAMBERS small chambers (each with its
 -- own landmark) spread along the way through, and MAZE_OPENINGS plain open areas at crossings
 -- (room to turn and dodge). Then it's tidied: short side passages that lead nowhere are walled
@@ -2411,11 +2416,17 @@ end
 -- through is neither too long nor too short and never runs straight for long
 -- (MAZE_PATH_MIN/MAX, MAZE_MAX_STRAIGHT).
 -- It's split into ZONES (MAZE_ZONES patches, see MAZE_ZONE_LOOKS) that have decayed differently:
--- old intact stone, cracked brick with the concrete showing, damp dark stretches with no light and
--- no open areas (the tight bit: easiest place to get lost), and bare concrete with pipes and bulbs.
+-- old intact stone lit by oil lamps, cracked walls with blocks fallen out and rubble at their feet, damp
+-- mossy stretches with no light and no open areas (the tight bit: easiest place to get lost), and walls
+-- broken by roots, propped up with timber.
+-- How it's built: every wall is a solid block you can't see (tagged MazeWall: it's what players bump into,
+-- what the Wall Crawler reaches out of, and what the Mimic's eyes and paths see), dressed with the stone
+-- kit's panels (ServerStorage.MazeKit, made in Blender: assets/MazeKit), which never collide and which
+-- raycasts pass through. Square stone piers stand at every corner and joint (solid), arches spring from
+-- them across some corridors, and oil lamps hang on the walls. Without ServerStorage.MazeKit the blocks
+-- themselves show (the old plain brick), so the maze still works.
 -- You come in through one doorway in the near wall. The way out is a plain, unmarked gap
--- somewhere in the far wall, well away from the way in, into room 201 (the catacombs again).
--- Every maze wall is tagged MazeWall: the Wall Crawler (WallCrawlerAI) reaches out of those.
+-- somewhere in the far wall, well away from the way in, into room 202 (the mansion).
 -- No planks, syringes or other monsters in here.
 local MAZE_TAG = "MazeWall"
 local MAZE_OUTER = MAZE_SIZE * CELL -- outside size of the maze (studs)
@@ -2424,48 +2435,51 @@ local MAZE_G = MAZE_CELLS -- corridors across the whole maze
 local MAZE_PITCH = (2 * MAZE_HALF) / MAZE_G -- one corridor cell, wall centre to wall centre
 local MAZE_GAP = MAZE_PITCH - MAZE_WALL_T -- how wide a doorway into the maze is
 
+-- the stone kit (ServerStorage.MazeKit, from assets/MazeKit/source/build_kit.py). Each piece's pivot is its origin
+-- in Blender (the bottom middle, for walls and piers); its front faces +Z. Walls and piers are stretched to fit
+-- if MAZE_SIZE / MAZE_CELLS / MAZE_H / MAZE_WALL_T change.
+local MAZE_KIT = game:GetService("ServerStorage"):FindFirstChild("MazeKit")
+local KIT_PITCH, KIT_H, KIT_T = 316 / 15, 36, 3 -- the size the kit was built for
+local MAZE_PIER = 4.4 -- how wide the kit's piers are (square)
+local MAZE_IMPOST = 25.3 -- the top of the piers' impost (the arches spring from there; for KIT_H)
+local MAZE_SHELL = MAZE_HALF + MAZE_WALL_T / 2 -- centre line of the outer walls' stone panels
+
 -- how each zone looks:
---   wall = the wall colours (light, dark), material and MaterialService variant (nil = plain material)
---   damage = how battered its walls are (times MAZE_DAMAGE)
---   floor = colour, material and shine of what's laid over the floor (nil = the plain slate floor)
---   lamp = colour of the bare bulbs hung in it (nil = none)
+--   walls = the kit's wall panels used there (picked at random; repeat a name to make it commoner)
+--   tint = a tint over the stone (SurfaceAppearance.Color)
+--   damage = how many soot and damp stains its walls get (times MAZE_DAMAGE)
+--   floor = the MaterialService variant laid over its floor (nil = the plain flagstones)
+--   lamps = oil lamps on its walls
 --   tight = no open areas in it, only the twisting corridors
 --   dark = no candles either: the darkest part of the maze
 local MAZE_ZONE_LOOKS = {
-	Intact = { -- old stone, still mostly whole; candles at the dead ends
-		wall = { MAZE_STONE, MAZE_STONE_DARK },
-		material = Enum.Material.Brick,
-		variant = MAZE_VARIANT,
+	Intact = { -- old dressed stone, still mostly whole; oil lamps, candles at the dead ends
+		walls = { "WallAshlar", "WallAshlar", "WallWorn" },
+		tint = Color3.fromRGB(255, 252, 246),
 		damage = 0.6,
+		lamps = true,
 	},
-	Cracked = { -- falling apart: cracked brick, bricks fallen out, soot patches
-		wall = { Color3.fromRGB(90, 88, 88), Color3.fromRGB(56, 55, 57) },
-		material = Enum.Material.Brick,
-		variant = MAZE_VARIANT,
+	Cracked = { -- falling apart: cracked blocks, some fallen out, rubble along the walls
+		walls = { "WallCracked", "WallCracked", "WallWorn" },
+		tint = Color3.fromRGB(236, 230, 222),
 		damage = 2,
-		floor = { Color3.fromRGB(58, 54, 50), Enum.Material.Slate, 0 },
-		lamp = Color3.fromRGB(255, 160, 80), -- old sodium orange
+		lamps = true,
 	},
-	Damp = { -- wet, green-black and lightless, with puddles on a slick floor
-		wall = { Color3.fromRGB(72, 76, 74), Color3.fromRGB(46, 49, 48) },
-		material = Enum.Material.Brick,
-		variant = MAZE_VARIANT,
+	Damp = { -- wet, mossy and lightless, puddles on slick flagstones
+		walls = { "WallMossy", "WallMossy", "WallWorn" },
+		tint = Color3.fromRGB(200, 218, 206),
 		damage = 1.2,
-		floor = { Color3.fromRGB(40, 42, 41), Enum.Material.Slate, 0.04 },
+		floor = "MazeFlagstoneDamp",
 		tight = true,
 		dark = true,
 	},
-	Concrete = { -- the "service" stretch: paler, grimy brick with stains, rust, pipes, cables and bare bulbs
-		wall = { Color3.fromRGB(100, 99, 98), Color3.fromRGB(64, 63, 64) },
-		material = Enum.Material.Brick,
-		variant = MAZE_VARIANT,
+	Rooted = { -- roots have forced their way through the stone; timber props hold the worst of it up
+		walls = { "WallWorn", "WallMossy", "WallCracked" },
+		tint = Color3.fromRGB(240, 226, 204),
 		damage = 1,
-		floor = { Color3.fromRGB(62, 61, 60), Enum.Material.Slate, 0 },
-		lamp = Color3.fromRGB(196, 214, 190), -- cold, slightly green
+		lamps = true,
 	},
 }
-local CABLE = Color3.fromRGB(20, 20, 20)
-local RUST = Color3.fromRGB(78, 48, 30)
 
 -- grid line k (0..MAZE_G) and the middle of corridor slot k (1..MAZE_G), from the maze centre
 local function mazeLine(k)
@@ -2475,21 +2489,105 @@ local function slotCentre(k)
 	return -MAZE_HALF + (k - 0.5) * MAZE_PITCH
 end
 
-local function mazeWall(m, name, size, cf, zone)
-	local look = MAZE_ZONE_LOOKS[zone] or MAZE_ZONE_LOOKS.Intact
-	local p = mk(m, name, size, cf, look.wall[1]:Lerp(look.wall[2], R(0, 0.55)), look.material)
-	if look.variant then
-		surface(p, look.variant)
+-- a solid block of wall (invisible: the stone kit dresses it; the old plain brick if the kit is missing)
+local function mazeWall(m, name, size, cf)
+	local p = mk(m, name, size, cf, MAZE_STONE:Lerp(MAZE_STONE_DARK, R(0, 0.55)), Enum.Material.Brick)
+	if MAZE_KIT then
+		p.Transparency = 1
+		p.CastShadow = false
+	else
+		surface(p, MAZE_VARIANT)
 	end
 	CollectionService:AddTag(p, MAZE_TAG)
 	return p
 end
 
--- a thin rod (cable, pipe) from p to q
-local function mazeRod(m, name, p, q, thick, color, material)
-	return deco(m, name, Vector3.new((q - p).Magnitude, thick, thick), CFrame.lookAt((p + q) / 2, q) * CFrame.Angles(0, math.rad(90), 0), color, material, {
-		Shape = Enum.PartType.Cylinder,
-	})
+-- something solid you can't see, standing in for a kit piece (the kit itself never collides)
+local function mazeSolid(m, size, cf, shape)
+	local p = mk(m, "MazeSolid", size, cf, MAZE_STONE_DARK, Enum.Material.Slate, { Transparency = 1, CastShadow = false })
+	if shape then
+		p.Shape = shape
+		p.Size = size
+	end
+	return p
+end
+
+local function tintKit(p, tint)
+	if tint then
+		for _, d in ipairs(p:GetDescendants()) do
+			if d:IsA("SurfaceAppearance") then
+				d.Color = tint
+			end
+		end
+	end
+end
+
+-- a copy of kit piece `name` with its origin at `cf` (nil if the kit or the piece is missing)
+local function mazeKit(m, name, cf, tint)
+	local src = MAZE_KIT and MAZE_KIT:FindFirstChild(name)
+	if not src then
+		return nil
+	end
+	local p = src:Clone()
+	p:PivotTo(cf)
+	tintKit(p, tint)
+	p.Parent = m
+	return p
+end
+
+-- a copy of kit piece `name` stretched by `scale` (x along it, y up, z through it), its middle at `cf`
+local function mazeKitSized(m, name, cf, scale, tint)
+	local src = MAZE_KIT and MAZE_KIT:FindFirstChild(name)
+	if not (src and src:IsA("BasePart")) then
+		return nil
+	end
+	local p = src:Clone()
+	p.Size = src.Size * scale
+	p.CFrame = cf
+	tintKit(p, tint)
+	p.Parent = m
+	return p
+end
+
+-- the stone face of one corridor-length of wall, centred on `mid` (floor level), running along X (or Z).
+-- `height` / `base`: a shorter piece (the lintel over a doorway)
+local function mazePanel(m, mid, alongX, zone, height, base)
+	local look = MAZE_ZONE_LOOKS[zone] or MAZE_ZONE_LOOKS.Intact
+	height, base = height or MAZE_H, base or 0
+	local rot = (alongX and CFrame.new() or CFrame.Angles(0, math.pi / 2, 0)) * CFrame.Angles(0, rng:NextNumber() < 0.5 and math.pi or 0, 0)
+	return mazeKitSized(m, look.walls[rng:NextInteger(1, #look.walls)], CFrame.new(mid + up(base + height / 2)) * rot, Vector3.new(MAZE_PITCH / KIT_PITCH, height / KIT_H, MAZE_WALL_T / KIT_T), look.tint)
+end
+
+-- a square stone pier standing on `pos` (solid unless solid == false)
+local function mazePier(m, pos, solid)
+	local p = mazeKitSized(m, rng:NextNumber() < 0.5 and "Pier" or "PierB", CFrame.new(pos + up(MAZE_H / 2)) * CFrame.Angles(0, rng:NextInteger(0, 3) * math.pi / 2, 0), Vector3.new(1, MAZE_H / KIT_H, 1))
+	if p and solid ~= false then
+		mk(m, "MazePier", Vector3.new(MAZE_PIER, MAZE_H, MAZE_PIER), CFrame.new(pos + up(MAZE_H / 2)), MAZE_STONE_DARK, Enum.Material.Slate, { Transparency = 1, CastShadow = false })
+	end
+	return p
+end
+
+-- a stone arch over the gap between two piers; `pos` = the middle of that gap on the floor, spanning X (or Z)
+local function mazeArch(m, pos, alongX)
+	if math.abs(MAZE_PITCH - KIT_PITCH) > 0.5 then
+		return nil -- (built for the kit's corridor width only)
+	end
+	return mazeKit(m, "Arch", CFrame.new(pos + up(MAZE_IMPOST * MAZE_H / KIT_H)) * (alongX and CFrame.new() or CFrame.Angles(0, math.pi / 2, 0)))
+end
+
+-- an old iron oil lamp on the wall face at `at` (n = the way into the wall), burning. Its light casts
+-- shadows so it doesn't shine through the wall into the next corridor; it flickers like the torches.
+local function mazeSconce(m, at, n)
+	local cf = CFrame.lookAt(at, at + n) -- (the kit's lamp stands out along +Z: out of the wall)
+	if not mazeKit(m, "Sconce", cf) then
+		return
+	end
+	local f = flame(m, cf * Vector3.new(0, -0.95, 1.75), 0.45)
+	local light = f:FindFirstChildOfClass("PointLight")
+	light.Range = MAZE_SCONCE_RANGE
+	light.Brightness = MAZE_SCONCE_BRIGHTNESS
+	light.Shadows = true
+	light:SetAttribute("Base", light.Brightness)
 end
 
 -- a soft dark smudge on the floor
@@ -2504,28 +2602,6 @@ local function floorStain(m, pos, size, color, transparency)
 	d.Face = Enum.NormalId.Top
 	d.Parent = p
 	return p
-end
-
--- a bare bulb hanging on its cable from the ceiling point `top`. Flickering ones stutter like a bad
--- connection (SpinetinglerTorchLight reads the Electric attribute).
-local function mazeLamp(m, top, len, color, flicker)
-	deco(m, "LampCable", Vector3.new(0.12, len, 0.12), CFrame.new(top - up(len / 2)), CABLE, Enum.Material.Plastic)
-	deco(m, "LampShade", Vector3.new(0.5, 1.5, 1.5), CFrame.new(top - up(len + 0.2)) * CFrame.Angles(0, 0, math.rad(90)), IRON, Enum.Material.Metal, {
-		Shape = Enum.PartType.Cylinder,
-	})
-	local bulb = deco(m, "LampBulb", Vector3.new(0.6, 0.75, 0.6), CFrame.new(top - up(len + 0.75)), color:Lerp(Color3.new(0, 0, 0), 0.4), Enum.Material.Neon)
-	local light = Instance.new("PointLight")
-	light.Color = color
-	light.Range = MAZE_LAMP_RANGE
-	light.Brightness = MAZE_LAMP_BRIGHTNESS
-	light.Shadows = true -- (so it doesn't shine through the walls into the next corridor)
-	light:SetAttribute("Base", light.Brightness)
-	light.Parent = bulb
-	if flicker then
-		light:SetAttribute("Electric", true)
-		CollectionService:AddTag(light, "TombFlicker")
-	end
-	return bulb
 end
 
 -- the corridor cell just inside doorway `slot` on side `s`, as grid numbers (i along X, j along Z)
@@ -2547,8 +2623,8 @@ end
 local function mazeZones(doors)
 	local G = MAZE_G
 	local seeds = { { doors[1][1], doors[1][2], "Intact" } }
-	local kinds = shuffled({ "Cracked", "Damp", "Concrete" })
-	for _, k in ipairs(shuffled({ "Cracked", "Damp", "Concrete", "Intact" })) do
+	local kinds = shuffled({ "Cracked", "Damp", "Rooted" })
+	for _, k in ipairs(shuffled({ "Cracked", "Damp", "Rooted", "Intact" })) do
 		table.insert(kinds, k)
 	end
 	for n = 2, MAZE_ZONES do
@@ -2971,45 +3047,34 @@ local function carveMaze(doors, zone)
 	return best
 end
 
--- one outer wall of the maze, with doorways at the given slots ({ [slot] = height }). It's built
--- in pieces, one per zone it runs past, so each stretch matches the corridors beside it.
-local function mazeShellSide(m, C, s, gaps, zoneAt)
+-- one outer wall of the maze (the solid blocks), with doorways at the given slots ({ [slot] = height })
+local function mazeShellSide(m, C, s, gaps)
 	local d, t = DIRS[s], tangentOf(s)
 	local base = C + d * (MAZE_OUTER / 2 - WALL_T / 2)
 	local half = ((s % 2 == 0) and MAZE_OUTER or (MAZE_OUTER - 2 * WALL_T)) / 2
-	local function piece(a, b, y0, y1, zone)
+	local function piece(a, b, y0, y1)
 		if b - a > 0.05 then
-			mazeWall(m, "MazeShell", orient(s, b - a, y1 - y0, WALL_T), CFrame.new(base + t * ((a + b) / 2) + up((y0 + y1) / 2)), zone)
+			mazeWall(m, "MazeShell", orient(s, b - a, y1 - y0, WALL_T), CFrame.new(base + t * ((a + b) / 2) + up((y0 + y1) / 2)))
 		end
 	end
-	local from, fromZone = -half, nil
+	local from = -half
 	for k = 1, MAZE_G do
-		local ij = mazeDoorIJ(s, k)
-		local z = zoneAt(ij[1], ij[2])
 		local h = gaps[k]
 		if h then
 			local a, b = mazeLine(k - 1) + MAZE_WALL_T / 2, mazeLine(k) - MAZE_WALL_T / 2
-			piece(from, a, 0, H, fromZone or z)
-			if h < H then
-				piece(a, b, h, H, z) -- lintel over the doorway
+			piece(from, a, 0, MAZE_H)
+			if h < MAZE_H then
+				piece(a, b, h, MAZE_H) -- over the doorway
 			end
-			from, fromZone = b, nil
-		elseif fromZone and z ~= fromZone then
-			piece(from, mazeLine(k - 1), 0, H, fromZone)
-			from, fromZone = mazeLine(k - 1), z
-		else
-			fromZone = fromZone or z
+			from = b
 		end
 	end
-	piece(from, half, 0, H, fromZone or "Intact")
+	piece(from, half, 0, MAZE_H)
 end
 
--- age and damage on one face of a wall, in the zone's own way: soot and damp stains, rust,
--- bricks fallen at the foot, and a little grit
-local CHIP = Color3.fromRGB(30, 30, 32)
+-- soot and damp soaked into one face of a wall, in the zone's own way (the stone itself is already worn)
 local function weatherWall(m, p, C, zone)
 	local look = MAZE_ZONE_LOOKS[zone] or MAZE_ZONE_LOOKS.Intact
-	local brick = look.material == Enum.Material.Brick
 	local alongX = p.Size.X > p.Size.Z
 	local len = alongX and p.Size.X or p.Size.Z
 	for _ = 1, rng:NextInteger(0, math.round(MAZE_DAMAGE * 2 * look.damage)) do
@@ -3017,131 +3082,99 @@ local function weatherWall(m, p, C, zone)
 		local n = alongX and Vector3.new(0, 0, side) or Vector3.new(side, 0, 0)
 		local a = alongX and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1)
 		local depth = (alongX and p.Size.Z or p.Size.X) / 2
-		local at = Vector3.new(p.Position.X, C.Y, p.Position.Z) + a * R(-len / 2 + 1.2, len / 2 - 1.2) + n * depth
-		local y = R(0.8, H - 2)
+		local at = Vector3.new(p.Position.X, C.Y, p.Position.Z) + a * R(-len / 2 + 3, len / 2 - 3) + n * depth
+		local y = R(0.8, MAZE_H - 4)
 		local cf = CFrame.lookAt(at + up(y) + n * 0.03, at + up(y) + n)
 		local kind = rng:NextNumber()
 		if zone == "Damp" and kind < 0.55 then
 			kind = 0.9 -- (the damp stretches are mostly wet stains)
 		end
-		-- (no flat plates stuck on the brick for holes or cracks: they never lined up with the brick
-		-- texture and looked pasted on, so the damage is soft stains plus bricks fallen at the foot)
-		if brick and kind < 0.35 then
-			-- a fallen brick at the foot of the wall, with a smear of grime above it
-			local w, h = R(1.4, 2.4), R(0.6, 0.9)
-			local foot = at + n * R(0.8, 2.2) + a * R(-1.5, 1.5)
-			deco(m, "FallenBrick", Vector3.new(w * 0.8, h * 0.9, 0.9), CFrame.new(foot + up(h * 0.4)) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-0.3, 0.3)), look.wall[2], Enum.Material.Brick)
-			local sy = R(1, 4)
-			stain(m, "DarkPatch", Vector3.new(R(2, 4), R(2, 3.5), 0.05), CFrame.lookAt(at + up(sy) + n * 0.03, at + up(sy) + n), Color3.fromRGB(12, 11, 10), 0.4)
-		elseif kind < 0.78 then
-			-- a soft dark patch soaked into the brick (soot, old water)
-			stain(m, "DarkPatch", Vector3.new(R(3, 7), R(3, 6), 0.05), cf, Color3.fromRGB(12, 11, 10), 0.3)
+		if kind < 0.6 then
+			-- a soft dark patch soaked into the stone (soot, old water)
+			stain(m, "DarkPatch", Vector3.new(R(3, 8), R(3, 7), 0.05), cf, Color3.fromRGB(12, 11, 10), 0.3)
 		else
-			-- damp (or rust, in the service stretch) running down from a seam
-			local rust = zone == "Concrete" and rng:NextNumber() < 0.5
-			local col = rust and Color3.fromRGB(46, 26, 14) or (zone == "Damp" and Color3.fromRGB(10, 18, 10)) or Color3.fromRGB(16, 18, 16)
-			stain(m, rust and "Rust" or "Damp", Vector3.new(R(2, 4), R(4, 9), 0.05), CFrame.lookAt(at + up(y) + n * 0.04, at + up(y) + n), col, 0.35)
-		end
-	end
-	-- loose grit along the foot of the wall
-	if rng:NextNumber() < math.min(0.4 * look.damage, 0.6) then
-		local side = rng:NextNumber() < 0.5 and 1 or -1
-		local n = alongX and Vector3.new(0, 0, side) or Vector3.new(side, 0, 0)
-		local a = alongX and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1)
-		local depth = (alongX and p.Size.Z or p.Size.X) / 2
-		local foot = Vector3.new(p.Position.X, C.Y, p.Position.Z) + n * (depth + 0.6) + a * R(-len / 2 + 1, len / 2 - 1)
-		for _ = 1, rng:NextInteger(2, 3) do
-			local s = R(0.3, 0.8)
-			deco(m, "Grit", Vector3.new(s, s * 0.6, s), CFrame.new(foot + a * R(-1.5, 1.5) + n * R(-0.3, 0.8) + up(s * 0.3)) * CFrame.Angles(R(0, 3), R(0, 6), R(0, 3)), look.wall[2], Enum.Material.Slate)
+			-- damp (or earth, where the roots came through) running down from a joint
+			local col = (zone == "Damp" and Color3.fromRGB(10, 18, 10)) or (zone == "Rooted" and Color3.fromRGB(28, 20, 12)) or Color3.fromRGB(16, 18, 16)
+			stain(m, "Damp", Vector3.new(R(2, 4), R(5, 12), 0.05), CFrame.lookAt(at + up(y) + n * 0.04, at + up(y) + n), col, 0.35)
 		end
 	end
 end
 
--- the landmarks in the chambers: each chamber gets a different one, so players can tell where they are
+-- the landmarks in the chambers (P = the middle, a grid point): each chamber gets a different one, so
+-- players can tell where they are. Kit pieces don't collide, so each gets invisible solids.
 local SCRATCH = Color3.fromRGB(128, 126, 122) -- pale scratches in the dark stone
 local MAZE_LANDMARKS = {
-	-- a dry well, with a broken winch over it
+	-- a dry well, with a rotten winch over it
 	function(m, P)
-		local ring = mk(m, "WellRing", Vector3.new(3, 8, 8), CFrame.new(P + up(1.5)) * CFrame.Angles(0, 0, math.rad(90)), MAZE_STONE_DARK, Enum.Material.Brick, {
-			Shape = Enum.PartType.Cylinder,
-		})
-		surface(ring, MAZE_VARIANT)
-		deco(m, "WellDark", Vector3.new(0.1, 6.6, 6.6), CFrame.new(P + up(3.02)) * CFrame.Angles(0, 0, math.rad(90)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, {
-			Shape = Enum.PartType.Cylinder,
-		})
 		local yaw = CFrame.Angles(0, R(0, 6.28), 0)
-		for _, x in ipairs({ -3.6, 3.6 }) do
-			mk(m, "WellPost", Vector3.new(0.6, 7, 0.6), CFrame.new(P) * yaw * CFrame.new(x, 3.5, 0), WOOD, Enum.Material.Wood)
-		end
-		mk(m, "WellBeam", Vector3.new(7.8, 0.6, 0.6), CFrame.new(P) * yaw * CFrame.new(0, 6.8, 0) * CFrame.Angles(0, 0, math.rad(4)), WOOD, Enum.Material.Wood)
-		deco(m, "WellRope", Vector3.new(0.12, 4.5, 0.12), CFrame.new(P) * yaw * CFrame.new(0.4, 4.4, 0), Color3.fromRGB(70, 58, 40), Enum.Material.Fabric)
+		mazeKit(m, "Well", CFrame.new(P) * yaw)
+		mazeSolid(m, Vector3.new(3.4, 7.7, 7.7), CFrame.new(P + up(1.7)) * CFrame.Angles(0, 0, math.rad(90)), Enum.PartType.Cylinder)
+		deco(m, "WellRope", Vector3.new(0.12, 3.6, 0.12), CFrame.new(P + up(3.8)) * yaw, Color3.fromRGB(70, 58, 40), Enum.Material.Fabric)
 	end,
-	-- a fallen column: its stump still standing, the drums lying where they rolled
+	-- a fallen column: its stump still standing, the drums lying where they rolled, the capital face down
 	function(m, P)
-		local yaw = R(0, 6.28)
-		local base = CFrame.new(P) * CFrame.Angles(0, yaw, 0)
-		mk(m, "ColumnBase", Vector3.new(5.6, 1.2, 5.6), base * CFrame.new(0, 0.6, 0), MAZE_STONE_DARK, Enum.Material.Slate)
-		mk(m, "ColumnStump", Vector3.new(4.2, 4, 4), base * CFrame.new(0, 3.2, 0) * CFrame.Angles(0, 0, math.rad(90)), MAZE_STONE, Enum.Material.Slate, {
-			Shape = Enum.PartType.Cylinder,
-		})
-		for n, d in ipairs({ 4.4, 7.6 }) do
-			mk(m, "ColumnDrum", Vector3.new(3.8, 3.6, 3.6), base * CFrame.new(d, 1.8, (n - 1.5) * 1.4) * CFrame.Angles(0, R(-0.4, 0.4), 0), MAZE_STONE:Lerp(MAZE_STONE_DARK, R(0, 0.5)), Enum.Material.Slate, {
-				Shape = Enum.PartType.Cylinder,
-			})
-		end
-		mk(m, "ColumnCapital", Vector3.new(4.4, 1.6, 4.4), base * CFrame.new(-4, 1.6, 3.4) * CFrame.Angles(R(-0.5, 0.5), R(0, 3), math.rad(70)), MAZE_STONE_DARK, Enum.Material.Slate)
+		local base = CFrame.new(P) * CFrame.Angles(0, R(0, 6.28), 0)
+		mazeKit(m, "FallenColumn", base)
+		mazeSolid(m, Vector3.new(5.4, 4.6, 5.4), base * CFrame.new(0, 2.3, 0))
+		mazeSolid(m, Vector3.new(3.6, 3.8, 3.8), base * CFrame.new(-4.6, 1.9, 1))
+		mazeSolid(m, Vector3.new(3.8, 3.6, 3.2), base * CFrame.new(-8.2, 1.8, -1))
+		mazeSolid(m, Vector3.new(4.4, 2, 4.4), base * CFrame.new(3.2, 1, 3.4))
 	end,
 	-- a stone urn on a plinth
 	function(m, P)
-		mk(m, "Plinth", Vector3.new(4.6, 3, 4.6), CFrame.new(P + up(1.5)) * CFrame.Angles(0, R(0, 6.28), 0), MAZE_STONE_DARK, Enum.Material.Slate)
-		if not floorProp(m, "StoneUrn", P + up(3), CFrame.Angles(0, R(0, 6.28), 0), 3.6, true) then
-			mk(m, "Urn", Vector3.new(3.2, 2.8, 2.8), CFrame.new(P + up(4.6)) * CFrame.Angles(0, 0, math.rad(90)), MAZE_STONE, Enum.Material.Slate, {
-				Shape = Enum.PartType.Cylinder,
-			})
-			mk(m, "UrnLip", Vector3.new(0.6, 3.4, 3.4), CFrame.new(P + up(6.2)) * CFrame.Angles(0, 0, math.rad(90)), MAZE_STONE_DARK, Enum.Material.Slate, {
-				Shape = Enum.PartType.Cylinder,
-			})
-		end
+		local yaw = CFrame.Angles(0, R(0, 6.28), 0)
+		mazeKit(m, "Plinth", CFrame.new(P) * yaw)
+		mazeSolid(m, Vector3.new(4.8, 3.5, 4.8), CFrame.new(P + up(1.75)) * yaw)
+		floorProp(m, "StoneUrn", P + up(3.5), CFrame.Angles(0, R(0, 6.28), 0), 3.6, true)
 	end,
 }
 
 -- the big halls (3 x 3 corridors, P = the middle). Anything solid stands on the grid points
 -- between corridor centres, so the middle of every corridor cell stays clear (the Mimic walks to those).
 local MAZE_HALL_LANDMARKS = {
-	-- a pillared crypt: four thick brick pillars round an old iron drain grate, candles at their feet
+	-- a pillared crypt: four piers carrying stone arches round an old iron drain grate, candles at their feet
 	function(m, P)
 		local o = MAZE_PITCH / 2
-		local corners = shuffled({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } })
-		for n, c in ipairs(corners) do
+		for n, c in ipairs(shuffled({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } })) do
 			local at = P + Vector3.new(c[1] * o, 0, c[2] * o)
-			surface(mk(m, "HallPillar", Vector3.new(3.2, H, 3.2), CFrame.new(at + up(H / 2)), MAZE_STONE_DARK, Enum.Material.Brick), MAZE_VARIANT)
-			deco(m, "PillarFoot", Vector3.new(4.2, 1, 4.2), CFrame.new(at + up(0.5)), MAZE_STONE_DARK, Enum.Material.Slate)
-			deco(m, "PillarHead", Vector3.new(4.2, 1.2, 4.2), CFrame.new(at + up(H - 0.6)), MAZE_STONE_DARK, Enum.Material.Slate)
+			mazePier(m, at)
 			if n <= 2 then
-				candle(m, at - Vector3.new(c[1], 0, c[2]) * 2.6, R(0.5, 1), 0.4)
+				candle(m, at - Vector3.new(c[1], 0, c[2]) * 3.4, R(0.5, 1), 0.4)
 			end
+		end
+		for _, e in ipairs({ { 0, -1, true }, { 0, 1, true }, { -1, 0, false }, { 1, 0, false } }) do
+			mazeArch(m, P + Vector3.new(e[1] * o, 0, e[2] * o), e[3])
 		end
 		deco(m, "DrainDark", Vector3.new(4.4, 0.06, 4.4), CFrame.new(P + up(0.25)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
 		for k = -2, 2 do
 			deco(m, "DrainBar", Vector3.new(0.3, 0.2, 4.8), CFrame.new(P + Vector3.new(k * 0.95, 0.32, 0)), IRON, Enum.Material.Metal)
 		end
 	end,
-	-- a cave-in: part of the roof has come down in a heap of broken stone, a steel girder snapped
-	-- across it, and a bulb still (just) burning over it
+	-- a cave-in: part of the roof has come down in heaps of broken stone, an old lantern still burning over it
 	function(m, P)
 		local g = P + Vector3.new(rng:NextNumber() < 0.5 and -1 or 1, 0, rng:NextNumber() < 0.5 and -1 or 1) * (MAZE_PITCH / 2)
-		for _ = 1, 4 do
-			local s = R(2.4, 3.8)
-			mk(m, "FallenSlab", Vector3.new(s * R(1, 1.4), s * 0.55, s), CFrame.new(g + Vector3.new(R(-1.6, 1.6), s * 0.2, R(-1.6, 1.6))) * CFrame.Angles(R(-0.25, 0.25), R(0, 6.28), R(-0.25, 0.25)), MAZE_STONE:Lerp(MAZE_STONE_DARK, R(0.2, 0.8)), Enum.Material.Slate)
+		for k = 1, 3 do
+			local s = R(1.6, 2.2)
+			local h = mazeKitSized(m, "RubbleHeap", CFrame.new(), Vector3.one * s)
+			if h then
+				local off = k == 1 and Vector3.zero or Vector3.new(R(-4, 4), 0, R(-4, 4))
+				h.CFrame = CFrame.new(g + off + up(h.Size.Y / 2 - 0.35 * s)) * CFrame.Angles(0, R(0, 6.28), 0)
+			end
 		end
-		for _ = 1, 8 do
-			local s = R(0.6, 1.5)
-			deco(m, "Rubble", Vector3.new(s * R(1, 1.6), s * 0.6, s), CFrame.new(g + Vector3.new(R(-6, 6), s * 0.25, R(-6, 6))) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-0.3, 0.3)), MAZE_STONE_DARK, Enum.Material.Slate)
+		for _ = 1, 5 do
+			mazeKit(m, rng:NextNumber() < 0.5 and "RubbleSmall" or "Debris", CFrame.new(g + Vector3.new(R(-8, 8), 0, R(-8, 8))) * CFrame.Angles(0, R(0, 6.28), 0))
 		end
-		deco(m, "RoofHole", Vector3.new(7, 0.1, 6), CFrame.new(g + up(H - 0.06)) * CFrame.Angles(0, R(0, 6.28), 0), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
-		deco(m, "FallenGirder", Vector3.new(1, 1.4, 12), CFrame.new(g + up(3.6)) * CFrame.Angles(0, R(0, 6.28), 0) * CFrame.Angles(math.rad(20), 0, 0), IRON, Enum.Material.Metal)
-		floorStain(m, g, 12, Color3.fromRGB(14, 12, 10), 0.25)
-		mazeLamp(m, g + (P - g) * 0.4 + up(H), R(5, 7), MAZE_ZONE_LOOKS.Cracked.lamp, true)
+		mazeSolid(m, Vector3.new(11, 11, 11), CFrame.new(g - up(2.4)), Enum.PartType.Ball) -- (a mound you can climb)
+		deco(m, "RoofHole", Vector3.new(9, 0.1, 8), CFrame.new(g + up(MAZE_H - 0.06)) * CFrame.Angles(0, R(0, 6.28), 0), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
+		floorStain(m, g, 14, Color3.fromRGB(14, 12, 10), 0.25)
+		local lp, drop = g + (P - g) * 0.5, R(9, 12)
+		if prop(m, "Lantern", CFrame.new(lp + up(MAZE_H - drop - 1)) * CFrame.Angles(0, R(0, 6.28), 0), 2) then
+			chain(m, lp + up(MAZE_H), drop)
+			local f = flame(m, lp + up(MAZE_H - drop - 1.2), 0.3)
+			local light = f:FindFirstChildOfClass("PointLight")
+			light.Range = MAZE_SCONCE_RANGE
+			light.Shadows = true
+		end
 	end,
 }
 
@@ -3150,8 +3183,9 @@ local MAZE_HALL_LANDMARKS = {
 -- (it yields now and then: the model isn't in the world yet, so nothing sees it half-built)
 local function buildMaze(m, C, gaps, doors)
 	local G = MAZE_G
-	mk(m, "Floor", Vector3.new(MAZE_OUTER, 2, MAZE_OUTER), CFrame.new(C + up(-1)), MAZE_FLOOR, Enum.Material.Slate)
-	mk(m, "Ceiling", Vector3.new(MAZE_OUTER, 2, MAZE_OUTER), CFrame.new(C + up(H + 1)), Color3.fromRGB(34, 34, 36), Enum.Material.Slate)
+	local MT = MAZE_WALL_T
+	surface(mk(m, "Floor", Vector3.new(MAZE_OUTER, 2, MAZE_OUTER), CFrame.new(C + up(-1)), MAZE_FLOOR, Enum.Material.Slate), "MazeFlagstone")
+	surface(mk(m, "Ceiling", Vector3.new(MAZE_OUTER, 2, MAZE_OUTER), CFrame.new(C + up(MAZE_H + 1)), Color3.fromRGB(96, 94, 92), Enum.Material.Slate), "MazeCeilingStone")
 
 	local zone = mazeZones(doors)
 	local function zoneAt(i, j)
@@ -3160,10 +3194,10 @@ local function buildMaze(m, C, gaps, doors)
 
 	-- outer walls (no corner posts: the north and south walls run the full width and close the corners)
 	for s = 0, 3 do
-		mazeShellSide(m, C, s, gaps[s] or {}, zoneAt)
+		mazeShellSide(m, C, s, gaps[s] or {})
 	end
 
-	-- inner walls. Runs along X own the grid points they pass; runs along Z stop at those (and
+	-- inner walls (the solid blocks). Runs along X own the grid points they pass; runs along Z stop at those (and
 	-- split there), so no two walls ever overlap and every corner is closed. A run also splits
 	-- where it passes into another zone; the two pieces then butt up end to end.
 	local layout = carveMaze(doors, zone)
@@ -3173,7 +3207,6 @@ local function buildMaze(m, C, gaps, doors)
 		return x * 1000 + z
 	end
 	local walls = {}
-	local MT = MAZE_WALL_T
 	for j = 1, G - 1 do
 		local i = 1
 		while i <= G do
@@ -3187,7 +3220,7 @@ local function buildMaze(m, C, gaps, doors)
 				end
 				local x0 = (i0 > 1 and hWall[i0 - 1][j]) and mazeLine(i0 - 1) or math.max(-MAZE_HALF, mazeLine(i0 - 1) - MT / 2)
 				local x1 = (i < G and hWall[i + 1][j]) and mazeLine(i) or math.min(MAZE_HALF, mazeLine(i) + MT / 2)
-				table.insert(walls, { p = mazeWall(m, "MazeWall", Vector3.new(x1 - x0, H, MT), CFrame.new(C + Vector3.new((x0 + x1) / 2, H / 2, mazeLine(j))), z), zone = z })
+				table.insert(walls, { p = mazeWall(m, "MazeWall", Vector3.new(x1 - x0, MAZE_H, MT), CFrame.new(C + Vector3.new((x0 + x1) / 2, MAZE_H / 2, mazeLine(j)))), zone = z })
 			end
 			i += 1
 		end
@@ -3220,7 +3253,7 @@ local function buildMaze(m, C, gaps, doors)
 				else
 					z1 = mazeLine(b) + MT / 2
 				end
-				table.insert(walls, { p = mazeWall(m, "MazeWall", Vector3.new(MT, H, z1 - z0), CFrame.new(C + Vector3.new(mazeLine(i), H / 2, (z0 + z1) / 2)), z), zone = z })
+				table.insert(walls, { p = mazeWall(m, "MazeWall", Vector3.new(MT, MAZE_H, z1 - z0), CFrame.new(C + Vector3.new(mazeLine(i), MAZE_H / 2, (z0 + z1) / 2))), zone = z })
 			end
 			j += 1
 		end
@@ -3232,14 +3265,99 @@ local function buildMaze(m, C, gaps, doors)
 		end
 	end
 
-	-- each zone's own floor, laid over the old cobbles (merged into as few rectangles as it can)
+	-- is cell (i, j) one people can walk in? (cells walled off by carveMaze aren't; nor is outside the maze)
+	local function walkable(i, j)
+		return i >= 1 and i <= G and j >= 1 and j <= G and not dead[i][j]
+	end
+
+	-- THE STONE: a kit panel on every stretch of wall someone can see, a pier at every corner and joint
+	-- (on the grid points, which the panels' ends meet at), and arches across some corridors
+	local panels = 0
+	for j = 1, G - 1 do
+		for i = 1, G do
+			if hWall[i][j] and (walkable(i, j) or walkable(i, j + 1)) then
+				mazePanel(m, C + Vector3.new(slotCentre(i), 0, mazeLine(j)), true, walkable(i, j) and zone[i][j] or zone[i][j + 1])
+				panels += 1
+			end
+		end
+	end
+	for i = 1, G - 1 do
+		for j = 1, G do
+			if vWall[i][j] and (walkable(i, j) or walkable(i + 1, j)) then
+				mazePanel(m, C + Vector3.new(mazeLine(i), 0, slotCentre(j)), false, walkable(i, j) and zone[i][j] or zone[i + 1][j])
+				panels += 1
+			end
+		end
+	end
+	task.wait()
+	-- the outer walls' panels (lintels over the doorways), and their piers
+	local piered = {}
+	local function pierAt(pos)
+		local k = math.round(pos.X * 10) .. ":" .. math.round(pos.Z * 10)
+		if not piered[k] then
+			piered[k] = true
+			mazePier(m, pos)
+		end
+	end
+	for s = 0, 3 do
+		local d, t = DIRS[s], tangentOf(s)
+		local h = gaps[s] or {}
+		for k = 1, G do
+			local ij = mazeDoorIJ(s, k)
+			local mid = C + d * MAZE_SHELL + t * slotCentre(k)
+			if not h[k] then
+				if walkable(ij[1], ij[2]) then
+					mazePanel(m, mid, s % 2 == 0, zone[ij[1]][ij[2]])
+				end
+			elseif h[k] < MAZE_H then
+				mazePanel(m, mid, s % 2 == 0, zone[ij[1]][ij[2]], MAZE_H - h[k], h[k])
+			end
+		end
+		for k = 0, G do
+			pierAt(C + d * MAZE_SHELL + t * ((k == 0 and -MAZE_SHELL) or (k == G and MAZE_SHELL) or mazeLine(k)))
+		end
+	end
+	-- inner piers: wherever a wall touches a grid point that someone can see
+	local isPier = {}
+	for a = 1, G - 1 do
+		for b = 1, G - 1 do
+			local touched = hWall[a][b] or hWall[a + 1][b] or vWall[a][b] or vWall[a][b + 1]
+			local seen = walkable(a, b) or walkable(a + 1, b) or walkable(a, b + 1) or walkable(a + 1, b + 1)
+			if touched and seen then
+				isPier[key(a, b)] = true
+				pierAt(C + Vector3.new(mazeLine(a), 0, mazeLine(b)))
+			end
+		end
+	end
+	-- arches across the gap between two piers where a corridor runs through
+	local arches = 0
+	for j = 1, G - 1 do
+		for i = 2, G - 1 do
+			-- (across the boundary between cells (i, j) and (i, j + 1): the gap from grid point (i-1, j) to (i, j))
+			if not hWall[i][j] and isPier[key(i - 1, j)] and isPier[key(i, j)] and walkable(i, j) and walkable(i, j + 1) and rng:NextNumber() < MAZE_ARCH_CHANCE then
+				if mazeArch(m, C + Vector3.new(slotCentre(i), 0, mazeLine(j)), true) then
+					arches += 1
+				end
+			end
+		end
+	end
+	for i = 1, G - 1 do
+		for j = 2, G - 1 do
+			if not vWall[i][j] and isPier[key(i, j - 1)] and isPier[key(i, j)] and walkable(i, j) and walkable(i + 1, j) and rng:NextNumber() < MAZE_ARCH_CHANCE then
+				if mazeArch(m, C + Vector3.new(mazeLine(i), 0, slotCentre(j)), false) then
+					arches += 1
+				end
+			end
+		end
+	end
+	task.wait()
+
+	-- the damp zone's slick flagstones, laid over the floor (merged into as few rectangles as it can)
 	local function floorRect(r)
 		local fl = MAZE_ZONE_LOOKS[r.z].floor
 		if fl then
 			local x0, x1, z0, z1 = mazeLine(r.i0 - 1), mazeLine(r.i1), mazeLine(r.j0 - 1), mazeLine(r.j1)
-			deco(m, "ZoneFloor", Vector3.new(x1 - x0, 0.1, z1 - z0), CFrame.new(C + Vector3.new((x0 + x1) / 2, 0.05, (z0 + z1) / 2)), fl[1], fl[2], {
-				Reflectance = fl[3],
-			})
+			surface(deco(m, "ZoneFloor", Vector3.new(x1 - x0, 0.1, z1 - z0), CFrame.new(C + Vector3.new((x0 + x1) / 2, 0.05, (z0 + z1) / 2)), MAZE_FLOOR, Enum.Material.Slate), fl)
 		end
 	end
 	local active = {}
@@ -3280,6 +3398,23 @@ local function buildMaze(m, C, gaps, doors)
 			return vWall[math.min(i, ni)][j]
 		end
 		return hWall[i][math.min(j, nj)]
+	end
+	-- the face of the wall on side `d` of cell (i, j), and the way into it (inner walls are thinner than the outer ones)
+	local function wallFace(i, j, d)
+		local ni, nj = i + d[1], j + d[2]
+		local outer = ni < 1 or ni > G or nj < 1 or nj > G
+		local n = Vector3.new(d[1], 0, d[2])
+		return C + Vector3.new(slotCentre(i), 0, slotCentre(j)) + n * (MAZE_PITCH / 2 - (outer and 0 or MT / 2)), n
+	end
+	-- a walled side of cell c, picked at random: its face, the way into it and the way along it (nil if none)
+	local function wallSpot(c)
+		for _, d in ipairs(shuffled(MAZE_STEPS)) do
+			if closed(c[1], c[2], d[1], d[2]) then
+				local face, n = wallFace(c[1], c[2], d)
+				return face, n, Vector3.new(n.Z, 0, n.X)
+			end
+		end
+		return nil
 	end
 
 	-- every cell people can walk in (cells walled off by carveMaze are left out), and by zone
@@ -3327,7 +3462,7 @@ local function buildMaze(m, C, gaps, doors)
 		if rng:NextNumber() < MAZE_CANDLE_CHANCE then
 			local de = table.remove(deadEnds, rng:NextInteger(1, #deadEnds))
 			local mid = C + Vector3.new(slotCentre(de.i), 0, slotCentre(de.j))
-			local pos = mid - de.open * (MAZE_PITCH / 2 - MT / 2 - 1.2) + Vector3.new(de.open.Z, 0, de.open.X) * R(-2, 2)
+			local pos = mid - de.open * (MAZE_PITCH / 2 - MT / 2 - 1.2) + Vector3.new(de.open.Z, 0, de.open.X) * R(-3, 3)
 			candle(m, pos, R(0.6, 1.4), 0.45)
 			if c % 3 == 1 then
 				candle(m, pos + Vector3.new(R(-1, 1), 0, R(-1, 1)) * 0.9, R(0.3, 0.7), 0.3)
@@ -3335,92 +3470,67 @@ local function buildMaze(m, C, gaps, doors)
 		end
 	end
 
-	-- bare bulbs on cables, in the zones that have them, spread out (most of them flicker)
+	-- oil lamps on the walls, spread out, in the zones that have them
 	local lamps = {}
-	for _, c in ipairs(cellsIn({ "Cracked", "Concrete" })) do
-		if #lamps >= MAZE_LAMPS then
+	local lampZones = {}
+	for k, look in pairs(MAZE_ZONE_LOOKS) do
+		if look.lamps then
+			table.insert(lampZones, k)
+		end
+	end
+	for _, c in ipairs(cellsIn(lampZones)) do
+		if #lamps >= MAZE_SCONCES then
 			break
 		end
 		local mid = cellMid(c)
 		local ok = true
 		for _, q in ipairs(lamps) do
-			if (q - mid).Magnitude < MAZE_PITCH * 3 then
+			if (q - mid).Magnitude < MAZE_PITCH * MAZE_SCONCE_APART then
 				ok = false
+				break
 			end
 		end
-		if ok then
+		local face, n, along = wallSpot(c)
+		if ok and face then
 			table.insert(lamps, mid)
-			mazeLamp(m, mid + Vector3.new(R(-2, 2), H, R(-2, 2)), R(4, 8), MAZE_ZONE_LOOKS[zone[c[1]][c[2]]].lamp, rng:NextNumber() < MAZE_LAMP_FLICKER)
+			mazeSconce(m, face + n * 0.1 + along * R(-3, 3) + up(R(8.5, 10)), n)
 		end
 	end
 
-	-- pipes along the top of some walls (not in the old intact stone), dripping in the damp
-	local pipeWalls = {}
-	for _, w in ipairs(walls) do
-		if w.zone ~= "Intact" and math.max(w.p.Size.X, w.p.Size.Z) >= MAZE_PITCH * 1.5 then
-			table.insert(pipeWalls, w)
+	-- roots forced through the walls high up, hanging down the stone (mostly where the roots broke in)
+	local rootCells = cellsIn({ "Rooted", "Rooted", "Rooted", "Damp", "Cracked" })
+	for n = 1, math.min(MAZE_ROOTS, #rootCells) do
+		local face, nrm, along = wallSpot(rootCells[n])
+		if face then
+			mazeKit(m, "Roots", CFrame.lookAt(face, face + nrm) * CFrame.new(R(-5, 5), R(MAZE_H - 12, MAZE_H - 3), 0))
 		end
 	end
-	pipeWalls = shuffled(pipeWalls)
-	for n = 1, math.min(MAZE_PIPES, #pipeWalls) do
-		local w = pipeWalls[n]
-		local p = w.p
-		local alongX = p.Size.X > p.Size.Z
-		local len = math.max(p.Size.X, p.Size.Z) - 1
-		local side = rng:NextNumber() < 0.5 and 1 or -1
-		local nrm = alongX and Vector3.new(0, 0, side) or Vector3.new(side, 0, 0)
-		local along = alongX and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1)
-		local depth = math.min(p.Size.X, p.Size.Z) / 2
-		local rot = alongX and CFrame.new() or CFrame.Angles(0, math.rad(90), 0)
-		local y = H - R(2.5, 5)
-		local r = R(0.7, 1.2)
-		local col = w.zone == "Concrete" and Color3.fromRGB(60, 62, 60) or RUST
-		local base = Vector3.new(p.Position.X, C.Y, p.Position.Z) + nrm * (depth + r / 2 + 0.25)
-		deco(m, "Pipe", Vector3.new(len, r, r), CFrame.new(base + up(y)) * rot, col, Enum.Material.Metal, { Shape = Enum.PartType.Cylinder })
-		for _, k in ipairs({ -0.35, 0.35 }) do
-			deco(m, "PipeBracket", Vector3.new(0.3, r + 0.4, r / 2 + 0.5), CFrame.new(base + along * (k * len) + up(y) - nrm * (r / 4)) * rot, IRON, Enum.Material.Metal)
-		end
-		if rng:NextNumber() < 0.45 then
-			local r2 = r * 0.5
-			deco(m, "Pipe", Vector3.new(len, r2, r2), CFrame.new(base + up(y - r / 2 - r2 / 2 - 0.4) - nrm * ((r - r2) / 2)) * rot, col:Lerp(CHIP, 0.3), Enum.Material.Metal, { Shape = Enum.PartType.Cylinder })
-		end
-		if w.zone == "Damp" then
-			-- water has run down the wall under a leaking joint
-			local at = base - nrm * (r / 2 + 0.2) + along * R(-len / 3, len / 3)
-			stain(m, "Damp", Vector3.new(R(1.5, 3), y - 1, 0.05), CFrame.lookAt(at + up(y / 2), at + up(y / 2) + nrm), Color3.fromRGB(10, 16, 10), 0.3)
+	-- iron rings set into the stone, and the odd carved tablet
+	for n = 1, MAZE_RINGS + MAZE_TABLETS do
+		local c = live[rng:NextInteger(1, #live)]
+		local face, nrm, along = wallSpot(c)
+		if face then
+			local ring = n <= MAZE_RINGS
+			mazeKit(m, ring and "IronRing" or "Tablet", CFrame.lookAt(face, face + nrm) * CFrame.new(R(-4, 4), ring and R(4.5, 6.5) or R(6.5, 8), 0.05))
 		end
 	end
 
-	-- cables slung along the walls between staples, sagging (bare concrete and cracked stretches)
-	local cableWalls = {}
-	for _, w in ipairs(walls) do
-		if (w.zone == "Concrete" or w.zone == "Cracked") and math.max(w.p.Size.X, w.p.Size.Z) >= MAZE_PITCH then
-			table.insert(cableWalls, w)
-		end
-	end
-	cableWalls = shuffled(cableWalls)
-	for n = 1, math.min(MAZE_CABLES, #cableWalls) do
-		local p = cableWalls[n].p
-		local alongX = p.Size.X > p.Size.Z
-		local len = math.max(p.Size.X, p.Size.Z) - 2
-		local side = rng:NextNumber() < 0.5 and 1 or -1
-		local nrm = alongX and Vector3.new(0, 0, side) or Vector3.new(side, 0, 0)
-		local along = alongX and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1)
-		local base = Vector3.new(p.Position.X, C.Y, p.Position.Z) + nrm * (math.min(p.Size.X, p.Size.Z) / 2 + 0.15) + up(H - R(1.5, 3))
-		local spans = math.max(1, math.floor(len / 9))
-		for k = 0, spans - 1 do
-			local a = base + along * (-len / 2 + k * len / spans)
-			local b = base + along * (-len / 2 + (k + 1) * len / spans)
-			local mid = (a + b) / 2 - up(R(0.6, 1.4))
-			mazeRod(m, "Cable", a, mid, 0.14, CABLE, Enum.Material.Plastic)
-			mazeRod(m, "Cable", mid, b, 0.14, CABLE, Enum.Material.Plastic)
+	-- rubble and loose stone along the feet of the walls (mostly where it's falling apart)
+	for _ = 1, math.floor(rng:NextInteger(3, 6) * MAZE_SIZE * MAZE_SIZE) do
+		local c = live[rng:NextInteger(1, #live)]
+		local z = zone[c[1]][c[2]]
+		if z == "Cracked" or z == "Rooted" or rng:NextNumber() < 0.3 then
+			local face, n, along = wallSpot(c)
+			if face then
+				mazeKit(m, rng:NextNumber() < 0.3 and "RubbleSmall" or "Debris", CFrame.new(face - n * R(1.2, 2.6) + along * R(-6, 6)) * CFrame.Angles(0, R(0, 6.28), 0))
+			end
 		end
 	end
 
-	-- shoring: timber (or steel, in the concrete) frames propping straight stretches of corridor.
-	-- The posts stand against the walls and don't block anyone (nothing to snag on).
+	-- timber props wedged under failing stretches of ceiling. The posts stand against the walls and
+	-- don't block anyone (nothing to snag on).
 	local placedBeams = 0
-	for _, c in ipairs(cellsIn({ "Cracked", "Concrete" })) do
+	for _, c in ipairs(cellsIn({ "Cracked", "Rooted" })) do
 		if placedBeams >= MAZE_BEAMS then
 			break
 		end
@@ -3428,44 +3538,24 @@ local function buildMaze(m, C, gaps, doors)
 		local acrossX = closed(i, j, 1, 0) and closed(i, j, -1, 0) and not closed(i, j, 0, 1) and not closed(i, j, 0, -1)
 		local acrossZ = closed(i, j, 0, 1) and closed(i, j, 0, -1) and not closed(i, j, 1, 0) and not closed(i, j, -1, 0)
 		if acrossX or acrossZ then
-			placedBeams += 1
-			local steel = zone[i][j] == "Concrete"
-			local col, mat = steel and IRON or Color3.fromRGB(58, 40, 24), steel and Enum.Material.Metal or Enum.Material.Wood
-			local across = acrossX and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1)
-			local half = MAZE_PITCH / 2 - MT / 2
-			local mid = cellMid(c)
-			for _, sgn in ipairs({ -1, 1 }) do
-				deco(m, "ShoringPost", Vector3.new(0.9, H - 1.6, 0.9), CFrame.new(mid + across * sgn * (half - 0.45) + up((H - 1.6) / 2)), col, mat)
+			local p = mazeKitSized(m, "Shoring", CFrame.new(), Vector3.new((MAZE_PITCH - MT) / (KIT_PITCH - KIT_T), (MAZE_H - 0.1) / 21.02, 1))
+			if p then
+				placedBeams += 1
+				p.CFrame = CFrame.new(cellMid(c) + up(p.Size.Y / 2)) * (acrossX and CFrame.new() or CFrame.Angles(0, math.pi / 2, 0))
 			end
-			deco(m, "ShoringBeam", acrossX and Vector3.new(2 * half, 1, 1) or Vector3.new(1, 1, 2 * half), CFrame.new(mid + up(H - 1.1)), col, mat)
 		end
 	end
 
-	-- puddles on the damp floors (and the odd one under the concrete's pipes)
-	local wet = cellsIn({ "Damp", "Damp", "Concrete" })
+	-- puddles on the damp floors (soft-edged soaked patches, never flat discs)
+	local wet = cellsIn({ "Damp", "Damp", "Rooted" })
 	for n = 1, math.min(MAZE_PUDDLES, #wet) do
-		local d = R(3, 7)
-		deco(m, "Puddle", Vector3.new(0.06, d, d * R(0.5, 0.9)), CFrame.new(cellMid(wet[n]) + Vector3.new(R(-3, 3), 0.13, R(-3, 3))) * CFrame.Angles(0, R(0, 6.28), math.rad(90)), Color3.fromRGB(12, 14, 14), Enum.Material.SmoothPlastic, {
-			Shape = Enum.PartType.Cylinder,
-			Reflectance = 0.3,
-			Transparency = 0.1,
-		})
+		mark(m, "Puddle", cellMid(wet[n]) + Vector3.new(R(-5, 5), 0.06, R(-5, 5)), R(4, 8), Color3.fromRGB(8, 11, 11), 0.15, true)
 	end
 
 	-- dark patches soaked into the floors, anywhere
 	for _ = 1, MAZE_FLOOR_STAINS do
 		local c = live[rng:NextInteger(1, #live)]
-		floorStain(m, cellMid(c) + Vector3.new(R(-3, 3), 0, R(-3, 3)), R(4, 9), Color3.fromRGB(10, 9, 8), R(0.2, 0.45))
-	end
-
-	-- loose stones scattered down the corridors (mostly where it's falling apart)
-	for _ = 1, math.floor(rng:NextInteger(4, 9) * MAZE_SIZE * MAZE_SIZE) do
-		local c = live[rng:NextInteger(1, #live)]
-		if zone[c[1]][c[2]] == "Cracked" or rng:NextNumber() < 0.5 then
-			local mid = cellMid(c)
-			local sz = R(0.6, 1.6)
-			deco(m, "Rubble", Vector3.new(sz * R(1, 1.6), sz * 0.6, sz), CFrame.new(mid + Vector3.new(R(-3, 3), sz * 0.25, R(-3, 3))) * CFrame.Angles(R(-0.3, 0.3), R(0, 6.28), R(-0.3, 0.3)), MAZE_STONE_DARK, Enum.Material.Slate)
-		end
+		floorStain(m, cellMid(c) + Vector3.new(R(-4, 4), 0, R(-4, 4)), R(5, 11), Color3.fromRGB(10, 9, 8), R(0.2, 0.45))
 	end
 
 	-- LANDMARKS: the halls and chambers each get their own centrepiece (chambers also one low
@@ -3478,27 +3568,15 @@ local function buildMaze(m, C, gaps, doors)
 		local P = C + Vector3.new((x0 + x1) / 2, 0, (z0 + z1) / 2)
 		if b.kind == "chamber" then
 			nSmall += 1
-			deco(m, "ChamberFlags", Vector3.new(MAZE_PITCH * 2 - MT - 1, 0.12, MAZE_PITCH * 2 - MT - 1), CFrame.new(P + up(0.16)), Color3.fromRGB(44, 44, 46), Enum.Material.Slate)
 			MAZE_LANDMARKS[small[(nSmall - 1) % #small + 1]](m, P)
 			local corner = Vector3.new(rng:NextNumber() < 0.5 and -1 or 1, 0, rng:NextNumber() < 0.5 and -1 or 1)
-			candle(m, P + corner * (MAZE_PITCH - MT / 2 - 1.5), R(0.5, 0.9), 0.4)
+			candle(m, P + corner * (MAZE_PITCH - MT / 2 - 2.6), R(0.5, 0.9), 0.4)
 		elseif b.kind == "hall" then
 			nBig += 1
-			deco(m, "ChamberFlags", Vector3.new(MAZE_PITCH * 3 - MT - 1, 0.12, MAZE_PITCH * 3 - MT - 1), CFrame.new(P + up(0.16)), Color3.fromRGB(42, 42, 44), Enum.Material.Slate)
 			MAZE_HALL_LANDMARKS[big[(nBig - 1) % #big + 1]](m, P)
 		else
 			floorStain(m, P, R(8, 12), Color3.fromRGB(10, 9, 8), 0.35)
 		end
-	end
-	print(("[Tomb] Stone Maze: way through %d corridors (longest straight %d), %d halls, %d chambers, %d open areas, drawn in %d tries, %d parts"):format(
-		layout.len, layout.straight, nBig, nSmall, #layout.blocks - nBig - nSmall, layout.tries or 1, #m:GetDescendants()))
-
-	-- the face of the wall on side `d` of cell (i, j) (inner walls are thinner than the outer ones)
-	local function wallFace(i, j, d)
-		local ni, nj = i + d[1], j + d[2]
-		local outer = ni < 1 or ni > G or nj < 1 or nj > G
-		local n = Vector3.new(d[1], 0, d[2])
-		return C + Vector3.new(slotCentre(i), 0, slotCentre(j)) + n * (MAZE_PITCH / 2 - (outer and 0 or MT / 2)), n
 	end
 
 	-- tally marks scratched into the stone by someone who was lost in here (four strokes and one across)
@@ -3513,7 +3591,7 @@ local function buildMaze(m, C, gaps, doors)
 			marked += 1
 			local face, n = wallFace(c[1], c[2], d)
 			local along = Vector3.new(n.Z, 0, n.X)
-			local at = face - n * 0.03 + along * R(-2.5, 2.5) + up(R(4.2, 5.4))
+			local at = face - n * 0.03 + along * R(-4, 4) + up(R(4.2, 5.4))
 			local look = CFrame.lookAt(at, at - n)
 			for k = 1, rng:NextInteger(3, 4) do
 				deco(m, "Tally", Vector3.new(0.12, 1.5, 0.05), look * CFrame.new((k - 2.5) * 0.42, R(-0.08, 0.08), 0) * CFrame.Angles(0, 0, R(-0.08, 0.08)), SCRATCH, Enum.Material.Slate)
@@ -3525,13 +3603,11 @@ local function buildMaze(m, C, gaps, doors)
 	-- rusted chains hanging down over a few corridors (well above head height)
 	for _ = 1, MAZE_CHAINS do
 		local c = live[rng:NextInteger(1, #live)]
-		local top = C + Vector3.new(slotCentre(c[1]) + R(-2, 2), H, slotCentre(c[2]) + R(-2, 2))
-		local links = rng:NextInteger(10, 15)
-		for k = 1, links do
-			deco(m, "ChainLink", Vector3.new(0.18, 0.95, 0.5), CFrame.new(top - up(k * 0.8)) * CFrame.Angles(0, (k % 2) * math.rad(90), 0), IRON, Enum.Material.Metal)
-		end
-		deco(m, "ChainHook", Vector3.new(0.2, 1.1, 0.8), CFrame.new(top - up(links * 0.8 + 0.9)) * CFrame.Angles(0, 0, math.rad(25)), IRON, Enum.Material.Metal)
+		chain(m, C + Vector3.new(slotCentre(c[1]) + R(-4, 4), MAZE_H, slotCentre(c[2]) + R(-4, 4)), R(8, 15))
 	end
+
+	print(("[Tomb] Stone Maze: way through %d corridors (longest straight %d), %d halls, %d chambers, %d open areas, %d panels, %d arches, %d lamps, drawn in %d tries, %d parts"):format(
+		layout.len, layout.straight, nBig, nSmall, #layout.blocks - nBig - nSmall, panels, arches, #lamps, layout.tries or 1, #m:GetDescendants()))
 
 	-- where people can walk, for the monsters: G x G characters, "1" = open, "0" = walled off
 	local open = table.create(G * G)
@@ -3820,7 +3896,7 @@ local function generateNext()
 		end
 		local half = MansionBuilder.SIZE / 2
 		C = (gapAt or C) + DIRS[exit] * half
-		local info = MansionBuilder.build(model, C, DIRS[exit], (prev and prev.maze) and MAZE_GAP or DW, rng)
+		local info = MansionBuilder.build(model, C, DIRS[exit], (prev and prev.maze) and MANSION_DOOR_W or DW, rng)
 		model:SetAttribute("Center", C)
 		model:SetAttribute("Half", info.half)
 		model:SetAttribute("ExitPos", nil) -- (MansionAI sets it once the seal is broken)

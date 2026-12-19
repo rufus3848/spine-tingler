@@ -396,7 +396,15 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   biome allows. Every monster script asks `Biomes.allows("<Name>", room)` (BruteAI, CultistAI, FrightAI;
   DemonAI/DigAI are already limited to 150-199 / Dirt Tunnels). New monsters must do the same.
 - TombGenerator builds room 201 (spec kind "maze") as ONE big room, MAZE_SIZE x MAZE_SIZE normal rooms
-  (2.6 = 234 x 234 studs, MAZE_CELLS 15 x 15 corridors, ~13 studs wide; ceiling H = 26). `carveMaze` draws it and
+  (3.6 = 324 x 324 studs since 19 Dec 2026, MAZE_CELLS 15 x 15 corridors, pitch 21.07, ~18 studs clear: four abreast;
+  walls MAZE_WALL_T 3, MAZE_H 36 high, its own ceiling; the rest of the tombs keep H = 26).
+- Its look is the Blender stone kit `ServerStorage.MazeKit` (assets/MazeKit, README there): every wall is still an
+  INVISIBLE solid block tagged `MazeWall` (players, WallCrawlerAI, Mimic sight/paths all use those), dressed with kit
+  panels (no collide, no query), solid square piers (`MazePier`) at grid points, arches (MAZE_ARCH_CHANCE), iron oil
+  sconces (flame + shadowed PointLight), roots, rings, tablets, rubble, timber shoring, kit landmarks with invisible
+  `MazeSolid` collision. Floor/ceiling use MaterialVariants MazeFlagstone(Damp) / MazeCeilingStone (part Color tints
+  them: a dark Color = black floor). Without the kit folder the blocks show as the old brick. Mansion door from the
+  maze stays 13 wide (`MANSION_DOOR_W`), not the maze's 18-wide gap. `carveMaze` draws it and
   redraws (up to 30 tries) until the way through is MAZE_PATH_MIN-MAX x the straight distance with no straight run
   longer than MAZE_MAX_STRAIGHT: a backtracker maze, then open places (`blocks`): MAZE_HALLS 3x3 halls and
   MAZE_CHAMBERS 2x2 chambers spread along the way through, MAZE_OPENINGS plain 2x2 open areas (wide junctions,
@@ -405,9 +413,9 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   get a well / fallen column / urn, halls a pillared crypt (pillars on the inner grid points) or a cave-in under a
   flickering bulb. Anything solid in a hall stands on grid points, never on a cell centre (the Mimic walks to those).
 - Zones (`mazeZones`, MAZE_ZONES Voronoi patches with noisy borders, way in always "Intact"): look per zone in
-  `MAZE_ZONE_LOOKS` (Intact = old brick, candles; Cracked = battered, fallen bricks, soot patches, sodium bulbs, timber
-  shoring; Damp = dark green-black, slick floor, puddles, no light, tight; Concrete = paler grimy brick, stains/rust,
-  pipes, cables, steel shoring, cold bulbs). Wall runs split where the zone changes (pieces butt end to end).
+  `MAZE_ZONE_LOOKS` (walls = kit panel names, tint, lamps; Intact = ashlar + oil lamps; Cracked = cracked panels,
+  rubble; Damp = mossy, slick flagstone overlay, no light, tight; Rooted (was Concrete) = roots, timber props). The
+  pipes, cables and bare bulbs are gone (old text below about them is history). Wall runs split where the zone changes (pieces butt end to end).
   Zone floors are non-collide `ZoneFloor` overlays 0.1 thick (Slate, tinted) on top of the Slate Floor; pipes, cables,
   shoring and puddles are non-collide decoration (CanQuery off), so nothing to snag on and raycasts ignore them.
   Bulbs (`mazeLamp`, Shadows on so they don't light the next corridor) tagged `TombFlicker` with the `Electric`

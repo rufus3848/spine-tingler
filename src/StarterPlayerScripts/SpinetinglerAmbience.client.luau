@@ -81,12 +81,12 @@ local MAZE_SHOTS = {
 	{ "rbxassetid://9118690959", 0.25, 0.5, 0.7 }, -- a loose stone dropping somewhere
 	{ "rbxassetid://9126239755", 0.25, 0.4, 0.55 }, -- something heavy settling
 }
-local MAZE_AIR = {
-	fogEnd = 55,
-	density = 0.5,
-	haze = 2.6,
-	color = Color3.fromRGB(24, 25, 28),
-	tint = Color3.fromRGB(218, 224, 236), -- cold and grey
+local MAZE_AIR = { -- (the maze is wide and tall: the fog sits further off, cold and blue-grey; the oil lamps are the warmth)
+	fogEnd = 95,
+	density = 0.3,
+	haze = 1.6,
+	color = Color3.fromRGB(22, 26, 34),
+	tint = Color3.fromRGB(212, 222, 240), -- cold
 }
 -- the Abandoned Mansion: warm, dusty, lantern-lit, a light haze (uses the maze's wind and one-shots)
 local MANSION_AIR = {
