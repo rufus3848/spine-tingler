@@ -30,8 +30,25 @@
 ]]
 
 local CollectionService = game:GetService("CollectionService")
+local MaterialService = game:GetService("MaterialService")
+local ServerStorage = game:GetService("ServerStorage")
 
 local MansionBuilder = {}
+
+-- THE KIT (assets/MansionKit, README there): Blender-made materials and meshes the house is dressed with.
+--   MaterialService variants: MansionPlaster, MansionShoji (paper with the lattice in it), MansionTatami,
+--   MansionBoards, MansionTimber, MansionCeiling, MansionStone. They are painted light and plain: each
+--   part's Color still gives it its colour, so the colours below are still the look of the house.
+--   ServerStorage.MansionKit: Andon, ChochinFrame, Toro, Ranma (MeshParts, tinted by Color).
+-- Anything missing falls back to the plain parts look, so the house always builds.
+local VARIANT_FOR = { -- (applied to every part of that material)
+	[Enum.Material.Plaster] = "MansionPlaster",
+	[Enum.Material.Wood] = "MansionTimber",
+	[Enum.Material.WoodPlanks] = "MansionBoards",
+	[Enum.Material.Slate] = "MansionStone",
+}
+local variants = {} -- name -> true when MaterialService has it (checked at each build)
+local kit -- ServerStorage.MansionKit or nil
 
 --// CONFIG ------------------------------------------------------
 MansionBuilder.SIZE = 216 -- outside size of the whole house (studs, square)
@@ -96,6 +113,10 @@ local function part(parent, name, size, cf, color, material, solid, extra)
 	p.CFrame = cf
 	p.Color = color
 	p.Material = material or Enum.Material.SmoothPlastic
+	local v = VARIANT_FOR[p.Material]
+	if v and variants[v] then
+		p.MaterialVariant = v
+	end
 	p.TopSurface = Enum.SurfaceType.Smooth
 	p.BottomSurface = Enum.SurfaceType.Smooth
 	if not solid then
@@ -112,6 +133,37 @@ local function part(parent, name, size, cf, color, material, solid, extra)
 	p.Parent = parent
 	return p
 end
+-- puts one of the kit's materials on a part (if the place has it and the part's material matches)
+local function skin(p, name)
+	if variants[name] then
+		local mv = MaterialService:FindFirstChild(name)
+		if mv and mv.BaseMaterial == p.Material then
+			p.MaterialVariant = name
+		end
+	end
+	return p
+end
+-- a copy of one of the kit's meshes with its pivot on cf, tinted, or nil if the kit doesn't have it
+local function kitMesh(parent, name, cf, color, size)
+	local src = kit and kit:FindFirstChild(name)
+	if not src then
+		return nil
+	end
+	local p = src:Clone()
+	if size then
+		local piv = p.PivotOffset
+		local scale = size / p.Size
+		p.Size = size
+		p.PivotOffset = CFrame.new(piv.Position * scale) * piv.Rotation
+	end
+	p:PivotTo(cf)
+	if color then
+		p.Color = color
+	end
+	p.Parent = parent
+	return p
+end
+
 -- solid, part of the building (walls, ceilings): the creature crawls on these
 local function structure(name, size, cf, color, material)
 	local p = part(folders.Structure, name, size, cf, color, material, true)
@@ -203,6 +255,14 @@ end
 
 -- a paper-and-lattice panel face (shoji): a grid of thin wooden bars drawn on the paper
 local function lattice(p, face, cols, rows, torn)
+	-- with the kit, the paper material has the lattice in it: only the torn panes are drawn
+	local baked = variants.MansionShoji and p.Material == Enum.Material.Fabric
+	if baked then
+		skin(p, "MansionShoji")
+		if not torn then
+			return nil
+		end
+	end
 	local g = Instance.new("SurfaceGui")
 	g.Face = face
 	g.LightInfluence = 1
@@ -210,7 +270,7 @@ local function lattice(p, face, cols, rows, torn)
 	g.PixelsPerStud = 20
 	g.MaxDistance = 90
 	g.Parent = p
-	for i = 1, cols - 1 do
+	for i = 1, baked and 0 or cols - 1 do
 		local f = Instance.new("Frame")
 		f.BackgroundColor3 = WOOD_DARK
 		f.BorderSizePixel = 0
@@ -218,7 +278,7 @@ local function lattice(p, face, cols, rows, torn)
 		f.Position = UDim2.new(i / cols, -1, 0, 0)
 		f.Parent = g
 	end
-	for i = 1, rows - 1 do
+	for i = 1, baked and 0 or rows - 1 do
 		local f = Instance.new("Frame")
 		f.BackgroundColor3 = WOOD_DARK
 		f.BorderSizePixel = 0
@@ -271,6 +331,9 @@ local function andon(parent, cf, lit)
 		paper.Transparency = 0.25
 		flame(paper)
 	end
+	if kitMesh(parent, "Andon", cf, WOOD_DARK) then
+		return -- (the kit's frame: legs, shelf, lattice bars, handle)
+	end
 	for _, sx in ipairs({ -1, 1 }) do
 		for _, sz in ipairs({ -1, 1 }) do
 			deco(parent, "AndonLeg", Vector3.new(0.16, 2.9, 0.16), cf * CFrame.new(sx * 0.7, 1.45, sz * 0.7), WOOD_DARK, Enum.Material.Wood)
@@ -290,6 +353,9 @@ local function chochin(parent, x, z, lit, y)
 		body.Transparency = 0.3
 		flame(body, LAMP_BRIGHTNESS * 1.1, LAMP_RANGE + 2)
 	end
+	if kitMesh(parent, "ChochinFrame", at * CFrame.Angles(0, R(0, 6.28), 0), Color3.fromRGB(22, 18, 14)) then
+		return -- (the kit's ribs and lacquered caps)
+	end
 	for _, dy in ipairs({ 1.1, -1.1 }) do
 		cyl(parent, "Rim", 0.2, 0.55, at * CFrame.new(0, dy, 0) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(22, 18, 14), Enum.Material.Wood)
 	end
@@ -298,6 +364,13 @@ end
 -- toro: a stone garden lantern
 local function toro(parent, cf, lit)
 	solid(parent, "ToroBlock", Vector3.new(2.4, 6, 2.4), cf * CFrame.new(0, 3, 0), STONE, Enum.Material.Rock).Transparency = 1
+	if kitMesh(parent, "Toro", cf * CFrame.Angles(0, R(-0.2, 0.2), 0), STONE:Lerp(Color3.fromRGB(80, 96, 74), R(0, 0.35))) then
+		if lit then
+			local f = deco(parent, "ToroFlame", Vector3.new(0.5, 0.6, 0.5), cf * CFrame.new(0, 4.42, 0), Color3.fromRGB(255, 150, 70), Enum.Material.Neon)
+			flame(f, 0.7, 14)
+		end
+		return
+	end
 	deco(parent, "ToroBase", Vector3.new(2.4, 0.8, 2.4), cf * CFrame.new(0, 0.4, 0), STONE, Enum.Material.Rock, true)
 	deco(parent, "ToroPost", Vector3.new(1, 3, 1), cf * CFrame.new(0, 2.3, 0), STONE, Enum.Material.Rock, true)
 	local box = deco(parent, "ToroBox", Vector3.new(1.8, 1.5, 1.8), cf * CFrame.new(0, 4.5, 0), STONE, Enum.Material.Rock, true)
@@ -400,6 +473,16 @@ local function wallRun(x1, z1, x2, z2, gaps, style, height)
 		local size = alongX and Vector3.new(l, y1 - y0, 1) or Vector3.new(1, y1 - y0, l)
 		local shoji = style == "shoji" and y0 < 1
 		local w = structure("Wall", size, L(x, y, z), shoji and PAPER:Lerp(PAPER_DIRTY, R(0, 0.7)) or PLASTER:Lerp(PLASTER_DARK, R(0, 0.8)), shoji and Enum.Material.Fabric or Enum.Material.Plaster)
+		if y0 >= 1 and kit and kit:FindFirstChild("Ranma") and y1 - y0 > 3 then
+			-- over a doorway: the kit's open lattice transom (ranma). The solid transom stays (the creature
+			-- crawls over it) but is invisible, so you see through the lattice into the next room.
+			w.Transparency = 1
+			w.CastShadow = false
+			local ry0, ry1 = y0 + 0.7, y1 - 0.5 -- (between the lintel and the top rail)
+			local rx, ry, rz = at((t0 + t1) / 2, (ry0 + ry1) / 2)
+			kitMesh(folders.Props, "Ranma", L(rx, ry, rz) * (alongX and CFrame.identity or CFrame.Angles(0, math.pi / 2, 0)), WOOD_DARK:Lerp(WOOD, R(0, 0.3)), Vector3.new(l, ry1 - ry0, 0.3))
+			return
+		end
 		if shoji then
 			-- paper screens: lattice on both faces, some torn
 			local faces = alongX and { Enum.NormalId.Front, Enum.NormalId.Back } or { Enum.NormalId.Left, Enum.NormalId.Right }
@@ -878,7 +961,10 @@ local function tatamiFloor(r)
 			return
 		end
 		local col = TATAMI:Lerp(TATAMI_OLD, R(0, 1)):Lerp(GRIME, R(0, 0.25 * DECAY))
-		local m = deco(folders.Props, "Tatami", Vector3.new(w - 0.06, 0.14, d - 0.06), L(ax + w / 2, 0.07, az + d / 2), col, Enum.Material.Fabric)
+		-- (each mat turned so its weave runs across it: the blocks alternate, like a real floor)
+		local m = alongX and deco(folders.Props, "Tatami", Vector3.new(w - 0.06, 0.14, d - 0.06), L(ax + w / 2, 0.07, az + d / 2), col, Enum.Material.Fabric)
+			or deco(folders.Props, "Tatami", Vector3.new(d - 0.06, 0.14, w - 0.06), L(ax + w / 2, 0.07, az + d / 2) * CFrame.Angles(0, math.pi / 2, 0), col, Enum.Material.Fabric)
+		skin(m, "MansionTatami")
 		table.insert(mats, m)
 		-- the black cloth edging along the long sides
 		for _, s2 in ipairs({ -1, 1 }) do
@@ -1535,12 +1621,17 @@ function MansionBuilder.build(m, center, facing, entryW, random)
 	for _, r in ipairs(ROOMS) do
 		r.used = nil
 	end
+	kit = ServerStorage:FindFirstChild("MansionKit")
+	table.clear(variants)
+	for _, name in ipairs({ "MansionPlaster", "MansionShoji", "MansionTatami", "MansionBoards", "MansionTimber", "MansionCeiling", "MansionStone" }) do
+		variants[name] = MaterialService:FindFirstChild(name) ~= nil
+	end
 
 	-- the floor (walked on), and the ceiling in tiles, left open over the courtyard and the collapse
 	local floor = part(m, "Floor", Vector3.new(2 * S, 2, 2 * S), L(0, -1, 0), WOOD:Lerp(WOOD_DARK, 0.5), Enum.Material.WoodPlanks, true)
 	floor.CastShadow = false
 	-- the ceiling: one whole slab (nothing in the house is open to the sky), sagging and patched
-	structure("Ceiling", Vector3.new(2 * S, 1.5, 2 * S), L(0, CH + 0.75, 0), Color3.fromRGB(34, 25, 20), Enum.Material.WoodPlanks)
+	skin(structure("Ceiling", Vector3.new(2 * S, 1.5, 2 * S), L(0, CH + 0.75, 0), Color3.fromRGB(52, 39, 31), Enum.Material.WoodPlanks), "MansionCeiling")
 	-- the ceiling's beams, crossing every 12 studs; a few have cracked and dropped at one end
 	for k = -S + 12, S - 12, 12 do
 		if chance(0.15 * DECAY) then

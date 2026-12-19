@@ -461,6 +461,11 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - `Biomes.MANSION_FROM/TO` = 201 (right after the maze, `Biomes.isMansion`, `ONLY.Mansion = { Sakasama }`, so no
   other monster gets in). TombGenerator gives it `spec.kind = "mansion"`: the 216-stud square is centred one
   half-size past the maze's exit gap, same exit direction, so room 202's entrance lines up with its exit.
+  Dressed (19 Dec 2026) with the Blender kit in assets/MansionKit (README there): MaterialVariants MansionPlaster/Shoji/
+  Tatami/Boards/Timber/Ceiling/Stone (painted light: part Colors still tint them, so the colour constants are the look)
+  and `ServerStorage.MansionKit` meshes Andon, ChochinFrame, Toro, Ranma (open transoms; the solid transom stays,
+  invisible, for the creature). Shoji lattices are baked into MansionShoji (only torn panes are SurfaceGuis now).
+  Missing kit/variants = the old parts look.
   `ServerScriptService.MansionBuilder` (ModuleScript) builds it: rooms around a # of corridors and a roofed
   ancestral hall in the middle (nothing outdoors); folders Structure (walls/ceilings: what the AI raycasts against), Props, Hides, Papers, Nodes.
 - No `ExitPos` until the seal breaks (so the exit marker hides); `SealedExitPos` holds it. Room attributes

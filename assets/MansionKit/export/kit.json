@@ -1,0 +1,177 @@
+{
+ "tiles": {
+  "Plaster": 10.0,
+  "Shoji": 4.2,
+  "Tatami": 3.0,
+  "Boards": 12.0,
+  "Timber": 6.0,
+  "Ceiling": 6.0,
+  "Stone": 8.0
+ },
+ "ranma": [
+  8.0,
+  3.8,
+  0.3
+ ],
+ "meshes": {
+  "Andon": {
+   "group": "MansionProps",
+   "tris": 1376,
+   "min": [
+    -0.8,
+    -0.8,
+    0.0
+   ],
+   "max": [
+    0.8,
+    0.8,
+    3.305
+   ]
+  },
+  "ChochinFrame": {
+   "group": "MansionProps",
+   "tris": 1272,
+   "min": [
+    -0.88,
+    -0.8666,
+    -1.19
+   ],
+   "max": [
+    0.88,
+    0.8666,
+    1.5617
+   ]
+  },
+  "Toro": {
+   "group": "MansionProps",
+   "tris": 634,
+   "min": [
+    -1.7359,
+    -1.7331,
+    -0.0206
+   ],
+   "max": [
+    1.7348,
+    1.7237,
+    6.69
+   ],
+   "flame": [
+    0,
+    0,
+    4.42
+   ]
+  },
+  "Ranma": {
+   "group": "MansionProps",
+   "tris": 868,
+   "min": [
+    -4.0,
+    -0.15,
+    -1.9
+   ],
+   "max": [
+    4.0,
+    0.15,
+    1.9
+   ]
+  },
+  "Swatch_Plaster": {
+   "group": "MansionSwatches",
+   "tris": 2,
+   "min": [
+    -0.5,
+    0.0,
+    -0.5
+   ],
+   "max": [
+    0.5,
+    0.0,
+    0.5
+   ]
+  },
+  "Swatch_Shoji": {
+   "group": "MansionSwatches",
+   "tris": 2,
+   "min": [
+    1.0,
+    0.0,
+    -0.5
+   ],
+   "max": [
+    2.0,
+    0.0,
+    0.5
+   ]
+  },
+  "Swatch_Tatami": {
+   "group": "MansionSwatches",
+   "tris": 2,
+   "min": [
+    2.5,
+    0.0,
+    -0.5
+   ],
+   "max": [
+    3.5,
+    0.0,
+    0.5
+   ]
+  },
+  "Swatch_Boards": {
+   "group": "MansionSwatches",
+   "tris": 2,
+   "min": [
+    4.0,
+    0.0,
+    -0.5
+   ],
+   "max": [
+    5.0,
+    0.0,
+    0.5
+   ]
+  },
+  "Swatch_Timber": {
+   "group": "MansionSwatches",
+   "tris": 2,
+   "min": [
+    5.5,
+    0.0,
+    -0.5
+   ],
+   "max": [
+    6.5,
+    0.0,
+    0.5
+   ]
+  },
+  "Swatch_Ceiling": {
+   "group": "MansionSwatches",
+   "tris": 2,
+   "min": [
+    7.0,
+    0.0,
+    -0.5
+   ],
+   "max": [
+    8.0,
+    0.0,
+    0.5
+   ]
+  },
+  "Swatch_Stone": {
+   "group": "MansionSwatches",
+   "tris": 2,
+   "min": [
+    8.5,
+    0.0,
+    -0.5
+   ],
+   "max": [
+    9.5,
+    0.0,
+    0.5
+   ]
+  }
+ }
+}
