@@ -79,11 +79,11 @@ C.REST = 12 -- and at least this long before the next encounter (run past one wh
 C.LOUDNESS = 1 -- all of it, up or down (a limiter stops it crackling; the rest of the game has its own volume)
 C.SOUNDS = {
 	WatcherCough = {
-		{ 9116461801, 2.2, speed = 0.8, start = 0.3, length = 1.75, echo = true }, -- a man coughing his lungs up, slowed
-		{ 9126167604, 0.7, speed = 0.72, start = 1.2, length = 1.5, echo = true }, -- wet, underneath it
-		{ 9120659004, 6, speed = 0.85, delay = 1.5, length = 1.5 }, -- and the wheeze trying to get its air back
+		{ 9116461801, 0.65, speed = 0.8, start = 0.3, length = 1.75, echo = true }, -- a man coughing his lungs up, slowed
+		{ 9126167604, 0.2, speed = 0.72, start = 1.2, length = 1.5, echo = true }, -- wet, underneath it
+		{ 9120659004, 1.8, speed = 0.85, delay = 1.5, length = 1.5 }, -- and the wheeze trying to get its air back
 	},
-	WatcherWhisper = { { 116162208114087, 1.7 } }, -- "don't move" (made for this: no library has it)
+	WatcherWhisper = { { 116162208114087, 0.5 } }, -- "don't move" (made for this: no library has it)
 	WatcherDrone = { -- everything sucked out of the room, then cut off
 		{ 9126102694, 1.3, start = 0.75, length = 1 },
 		{ 9112840575, 2.2, start = 2, length = 1 },
