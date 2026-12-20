@@ -153,6 +153,9 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   SpinetinglerVolume leaves it alone) and `hush()` fades `SpinetinglerMaster` (everything else) to 0 for the stare. Scare layers are aligned so all
   peaks land at WATCHER_HIT / KILL.hit: measure with AudioPlayer + AudioAnalyzer (works from execute_luau in Edit) before swapping one. Sounds must be
   held by `EncounterSound.preload()`: a dropped Sound is unloaded again and plays late. `AssetService:SearchAudio` searches the libraries.
+- Cave ambience (SpinetinglerAmbience, CAVE_BED / CAVE_SHOTS / MAD*): an unseen man going mad, always behind you, nearer and more often over MAD_TIME 80 s,
+  then everything at once and total silence, and again. Quiet on purpose (about 0.01-0.03 heard). The Watcher's cough and whisper are tuned to about
+  twice that (0.04-0.05) so you have to listen for them, and the man coughs too: keep that ratio if you change either (MAD_LOUD, EncounterConfig.SOUNDS).
 - Remote `Encounter` (server -> client only): "warning" | "here" | "pass" | "scare" | "kill" | "end". Player attribute `Adrenaline` (server time until which
   stamina doesn't drain; SpinetinglerSprint also refills it when set). `workspace.Demon` (tag `Demon`) is one invisible `Root` part with State, T0,
   Target, Victim; `DemonClient` draws the creature there. `WatcherClient` draws each player their own Watcher.

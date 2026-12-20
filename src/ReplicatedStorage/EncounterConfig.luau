@@ -5,7 +5,7 @@
 	and StarterPlayerScripts > WatcherClient / DemonClient (which show it).
 
 	THE ENCOUNTER, in order:
-	  Warning   a dying man's cough at your shoulder, a whisper in your ear ("don't move"), then a drone, cut dead
+	  Warning   a dying man's cough behind you, hidden in the noises of the cave, a whisper in your ear ("don't move"), then a drone, cut dead
 	  Observe   darkness. Then he is far down the tunnel, looking at you, for OBSERVE seconds. Every time the light
 	            fails, he is closer. Stop, crouch, and don't move
 	  (passed)  he's gone. Then something breathes out behind you
@@ -78,15 +78,16 @@ C.REST = 12 -- and at least this long before the next encounter (run past one wh
 -- KILL.hit, KILL.strike): change a `start` and it goes out of step.
 C.LOUDNESS = 1 -- all of it, up or down (a limiter stops it crackling; the rest of the game has its own volume)
 C.SOUNDS = {
+	-- (these three are only a little louder than the cave's own muttering, SpinetinglerAmbience: you have to be listening)
 	WatcherCough = {
-		{ 9116461801, 0.65, speed = 0.8, start = 0.3, length = 1.75, echo = true }, -- a man coughing his lungs up, slowed
-		{ 9126167604, 0.2, speed = 0.72, start = 1.2, length = 1.5, echo = true }, -- wet, underneath it
-		{ 9120659004, 1.8, speed = 0.85, delay = 1.5, length = 1.5 }, -- and the wheeze trying to get its air back
+		{ 9116461801, 0.15, speed = 0.8, start = 0.3, length = 1.75, echo = true }, -- a man coughing his lungs up, slowed
+		{ 9126167604, 0.05, speed = 0.72, start = 1.2, length = 1.5, echo = true }, -- wet, underneath it
+		{ 9120659004, 0.6, speed = 0.85, delay = 1.5, length = 1.5 }, -- and the wheeze trying to get its air back
 	},
-	WatcherWhisper = { { 116162208114087, 0.5 } }, -- "don't move" (made for this: no library has it)
+	WatcherWhisper = { { 116162208114087, 0.13 } }, -- "don't move" (made for this: no library has it)
 	WatcherDrone = { -- everything sucked out of the room, then cut off
-		{ 9126102694, 1.3, start = 0.75, length = 1 },
-		{ 9112840575, 2.2, start = 2, length = 1 },
+		{ 9126102694, 0.5, start = 0.75, length = 1 },
+		{ 9112840575, 1.2, start = 2, length = 1 },
 	},
 	WatcherAppear = { { 9120575390, 1, speed = 0.9, echo = true } }, -- a bowed waterphone
 	WatcherCloser = { -- the light fails

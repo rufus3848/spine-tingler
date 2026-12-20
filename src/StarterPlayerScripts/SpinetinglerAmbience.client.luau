@@ -10,8 +10,12 @@
 	way off, so you never quite know where.
 
 	In the dirt caves that fades out and the air closes in: the fog comes nearer
-	and turns brown, and the sounds are close by: water dripping, old timbers
-	creaking, earth shifting and settling around you.
+	and turns brown, water drips, old timbers creak, earth settles. And there's a man
+	down there losing his mind. You never see him. He mutters, laughs, sobs, coughs,
+	always somewhere behind you, so quiet you're not sure you heard it. The longer you
+	stay, the closer he gets and the less he stops, until it's all at once, round your
+	head. Then nothing at all for a while, and it starts again. (The Watcher's own
+	cough and whisper are made to hide among these: EncounterConfig.)
 
 	In the Stone Maze (room 200) cold wind moans down the corridors, the
 	fog closes in grey, and the walls creak, settle and scratch. Some of that
@@ -23,6 +27,7 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Debris = game:GetService("Debris")
+local SoundService = game:GetService("SoundService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -50,15 +55,49 @@ local ONE_SHOTS = {
 	{ "rbxassetid://9120494643", 0.12, 0.8, 0.95 }, -- slow breathing, close
 }
 
--- the caves { id, volume, slowest, fastest playback }
-local CAVE_GAP = { 4, 10 }
-local CAVE_SHOTS = {
-	{ "rbxassetid://9126190654", 0.45, 0.8, 1 }, -- drips
-	{ "rbxassetid://9126190343", 0.45, 0.8, 1 },
-	{ "rbxassetid://9120838740", 0.3, 0.35, 0.5 }, -- a timber prop groaning
-	{ "rbxassetid://9126239755", 0.3, 0.35, 0.5 }, -- earth settling
-	{ "rbxassetid://9120839552", 0.25, 0.3, 0.45 },
+-- the caves { id, volume, slowest, fastest playback }. All of it QUIET: you should have to listen for it
+local CAVE_BED = {
+	{ id = "rbxassetid://9112840575", volume = 0.35, speed = 0.7 }, -- something very low, and wrong
+	{ id = "rbxassetid://9112863325", volume = 0.18, speed = 0.65 }, -- the rock breathing
 }
+local CAVE_GAP = { 5, 11 }
+local CAVE_SHOTS = {
+	{ "rbxassetid://9126190654", 0.25, 0.8, 1 }, -- drips
+	{ "rbxassetid://9126190343", 0.3, 0.8, 1 },
+	{ "rbxassetid://9120838740", 1.4, 0.35, 0.5 }, -- a timber prop groaning
+	{ "rbxassetid://9126239755", 0.7, 0.35, 0.5 }, -- earth settling
+	{ "rbxassetid://9120839552", 1.2, 0.3, 0.45 },
+	{ "rbxassetid://9118633669", 0.3, 0.8, 1 }, -- stones shifting, as if under a foot
+	{ "rbxassetid://9114229142", 0.8, 0.7, 0.85 }, -- air moving, far down
+}
+-- the man in the caves: what he does, { id, volume, slowest, fastest }
+local MAD = {
+	{ "rbxassetid://9126165262", 1, 0.8, 0.95 }, -- talking to himself, no words you can make out
+	{ "rbxassetid://9126166220", 0.8, 0.8, 0.95 },
+	{ "rbxassetid://9126166225", 0.8, 0.75, 0.95 },
+	{ "rbxassetid://9126165595", 0.7, 0.8, 0.95 },
+	{ "rbxassetid://9126166224", 0.8, 0.75, 0.9 },
+	{ "rbxassetid://9114571613", 0.9, 0.7, 0.85 }, -- a breathy laugh
+	{ "rbxassetid://9114572131", 0.2, 0.65, 0.8 },
+	{ "rbxassetid://9114571779", 1, 0.65, 0.8 },
+	{ "rbxassetid://9113996909", 0.5, 0.65, 0.75 }, -- sobbing
+	{ "rbxassetid://9125572110", 0.35, 0.8, 0.9 }, -- panting, frightened
+	{ "rbxassetid://9116448654", 0.6, 0.8, 0.9 }, -- coughing (so a cough down here isn't always the Watcher)
+	{ "rbxassetid://9113948545", 0.2, 0.8, 0.9 },
+}
+local MAD_CLOSE = { -- right behind your head, barely there
+	{ "rbxassetid://9126213744", 0.35, 0.75, 0.9 }, -- whispers with no words in them
+	{ "rbxassetid://9126214321", 0.4, 0.75, 0.9 },
+	{ "rbxassetid://9126213993", 0.45, 0.75, 0.9 },
+	{ "rbxassetid://9114573103", 1, 0.9, 1 }, -- a breath out
+}
+local MAD_GAP = { 11, 4 } -- seconds between them: when you've just come in, and at his worst (about; never regular)
+local MAD_FAR = { 34, 9 } -- studs away: the same
+local MAD_TIME = 80 -- seconds from calm to his worst
+local MAD_LOUD = 1.7 -- how loud he is (all of him: keep it under the Watcher's cough)
+local MAD_CLOSE_CHANCE = 0.22 -- how often it's right behind you instead
+local MAD_FIT = 5 -- how many at once when he breaks
+local MAD_SILENCE = { 9, 15 } -- and then nothing, not even the drone, for this long
 -- how the air looks in the caves (the catacomb look is whatever the server set)
 local CAVE_AIR = {
 	fogEnd = 42,
@@ -99,30 +138,34 @@ local MANSION_AIR = {
 local CRAWLER_SCRATCH_GAP = { 6, 14 } -- seconds between scratches from where the Wall Crawler really is
 local CRAWLER_SCRATCH_RANGE = 60 -- only heard within this many studs
 
-local beds = {}
-for _, b in ipairs(BED) do
-	local s = Instance.new("Sound")
-	s.Name = "AmbienceBed"
-	s.SoundId = b.id
-	s.Looped = true
-	s.PlaybackSpeed = b.speed
-	s.Volume = 0
-	s.Parent = game:GetService("SoundService") -- (not PlayerGui: that is emptied on every respawn)
-	s:Play()
-	table.insert(beds, { sound = s, volume = b.volume })
+-- a set of looping layers, silent until it's switched on
+local function makeBed(name, layers)
+	local set = { on = false }
+	for _, b in ipairs(layers) do
+		local s = Instance.new("Sound")
+		s.Name = name
+		s.SoundId = b.id
+		s.Looped = true
+		s.PlaybackSpeed = b.speed
+		s.Volume = 0
+		s.Parent = SoundService -- (not PlayerGui: that is emptied on every respawn)
+		s:Play()
+		table.insert(set, { sound = s, volume = b.volume })
+	end
+	return set
 end
-local mazeBeds = {}
-for _, b in ipairs(MAZE_BED) do
-	local s = Instance.new("Sound")
-	s.Name = "MazeAmbienceBed"
-	s.SoundId = b.id
-	s.Looped = true
-	s.PlaybackSpeed = b.speed
-	s.Volume = 0
-	s.Parent = game:GetService("SoundService")
-	s:Play()
-	table.insert(mazeBeds, { sound = s, volume = b.volume })
+local function setBed(set, on)
+	if on == set.on then
+		return
+	end
+	set.on = on
+	for _, b in ipairs(set) do
+		TweenService:Create(b.sound, TweenInfo.new(on and 4 or 2.5), { Volume = on and b.volume * BED_VOLUME or 0 }):Play()
+	end
 end
+local stoneBed = makeBed("AmbienceBed", BED)
+local caveBed = makeBed("CaveAmbienceBed", CAVE_BED)
+local mazeBed = makeBed("MazeAmbienceBed", MAZE_BED)
 
 -- where is the player? "stone" (a catacomb room), "cave", or nil (dead, menu open)
 local function zone()
@@ -149,6 +192,7 @@ end
 local Lighting = game:GetService("Lighting")
 local stoneAir
 local airNow = "stone"
+local nextShot = os.clock() + GAP[1]
 local function setAir(kind) -- "stone", "cave", "maze" or "mansion"
 	if kind == airNow then
 		return
@@ -164,27 +208,6 @@ local function setAir(kind) -- "stone", "cave", "maze" or "mansion"
 	TweenService:Create(Lighting, info, { FogEnd = a.fogEnd }):Play()
 	TweenService:Create(atmo, info, { Density = a.density, Haze = a.haze, Color = a.color }):Play()
 	TweenService:Create(grade, info, { TintColor = a.tint }):Play()
-end
-
-local active = false
-local function setActive(on)
-	if on == active then
-		return
-	end
-	active = on
-	for _, b in ipairs(beds) do
-		TweenService:Create(b.sound, TweenInfo.new(on and 4 or 2.5), { Volume = on and b.volume * BED_VOLUME or 0 }):Play()
-	end
-end
-local mazeActive = false
-local function setMazeActive(on)
-	if on == mazeActive then
-		return
-	end
-	mazeActive = on
-	for _, b in ipairs(mazeBeds) do
-		TweenService:Create(b.sound, TweenInfo.new(on and 4 or 2.5), { Volume = on and b.volume * BED_VOLUME or 0 }):Play()
-	end
 end
 
 -- a sound from somewhere in the dark, in a random direction:
@@ -214,17 +237,80 @@ local function oneShot(z, at, pickOverride)
 	s.RollOffMode = Enum.RollOffMode.InverseTapered
 	s.RollOffMinDistance = 10
 	s.RollOffMaxDistance = 90
+	if cave then -- (with the tunnels' echo on it, and the further off, the duller)
+		s.SoundGroup = SoundService:FindFirstChild("SpinetinglerSFXRoom", true)
+		local eq = Instance.new("EqualizerSoundEffect")
+		eq.LowGain, eq.MidGain = 0, 0
+		eq.HighGain = -math.clamp((pos - cam.CFrame.Position).Magnitude * 0.7, 0, 20)
+		eq.Parent = s
+	end
 	s.Parent = holder
 	s:Play()
 	Debris:AddItem(holder, 30)
 end
 
-local nextShot = os.clock() + GAP[1]
+--// THE MAN IN THE CAVES -------------------------------------------------
+local mad = { nerve = 0, nextAt = 0, quietUntil = 0, last = nil }
+
+-- one sound from him: behind you (never where you're looking), or right at your ear
+local function madSound(close)
+	local list = close and MAD_CLOSE or MAD
+	local pick
+	repeat
+		pick = list[math.random(#list)]
+	until pick ~= mad.last
+	mad.last = pick
+	local dist = close and 1.5 + math.random() * 1.5 or MAD_FAR[1] + (MAD_FAR[2] - MAD_FAR[1]) * mad.nerve + math.random() * 6
+	local cam = workspace.CurrentCamera.CFrame
+	local back = -cam.LookVector * Vector3.new(1, 0, 1)
+	back = CFrame.Angles(0, math.rad(math.random(-75, 75)), 0):VectorToWorldSpace(back.Magnitude > 0.05 and back.Unit or Vector3.zAxis)
+	oneShot("cave", cam.Position + back * dist, { pick[1], pick[2] * MAD_LOUD, pick[3], pick[4] })
+end
+
+local function madness(now, dt)
+	if now < mad.quietUntil then
+		return
+	end
+	setBed(caveBed, true)
+	mad.nerve = math.min(1, mad.nerve + dt / MAD_TIME)
+	if now < mad.nextAt then
+		return
+	end
+	if mad.nerve >= 1 then
+		-- he breaks: everything at once, all round your head, and then nothing
+		for i = 1, MAD_FIT do
+			task.delay((i - 1) * 0.45 + math.random() * 0.3, madSound, i % 2 == 0)
+		end
+		local silence = MAD_FIT * 0.45 + 2
+		mad.nerve = 0
+		mad.quietUntil = now + silence + MAD_SILENCE[1] + math.random() * (MAD_SILENCE[2] - MAD_SILENCE[1])
+		mad.nextAt = mad.quietUntil + 3
+		nextShot = mad.quietUntil + 1
+		task.delay(silence, function()
+			setBed(caveBed, false)
+			for _, p in ipairs(workspace:GetChildren()) do
+				if p.Name == "AmbienceSource" then
+					p:Destroy() -- (cut off mid-word)
+				end
+			end
+		end)
+		return
+	end
+	mad.nextAt = now + (MAD_GAP[1] + (MAD_GAP[2] - MAD_GAP[1]) * mad.nerve) * (0.5 + math.random())
+	madSound(math.random() < MAD_CLOSE_CHANCE)
+end
+
 local nextScratch = 0
-RunService.Heartbeat:Connect(function()
+RunService.Heartbeat:Connect(function(dt)
 	local z = zone()
-	setActive(z == "stone")
-	setMazeActive(z == "maze" or z == "mansion")
+	setBed(stoneBed, z == "stone")
+	setBed(mazeBed, z == "maze" or z == "mansion")
+	if z == "cave" then
+		madness(os.clock(), dt)
+	else
+		setBed(caveBed, false)
+		mad.nerve, mad.quietUntil, mad.nextAt = 0, 0, os.clock() + 6
+	end
 	setAir((z == "cave" and "cave") or (z == "maze" and "maze") or (z == "mansion" and "mansion") or "stone")
 	if z and os.clock() >= nextShot then
 		local gap = (z == "cave" and CAVE_GAP) or ((z == "maze" or z == "mansion") and MAZE_GAP) or GAP

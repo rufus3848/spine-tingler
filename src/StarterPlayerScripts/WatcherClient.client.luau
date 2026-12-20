@@ -5,7 +5,7 @@
 	everything and keeps the time), ReplicatedStorage > EncounterConfig, CreatureRig, WatcherClipData and CreatureRigs.Watcher.
 
 	Everyone in an encounter gets their own Watcher, on their own screen, down the tunnel from their own eyes:
-	- A dying man's cough at your shoulder, "don't move" whispered in your ear, one second of drone, then nothing at all.
+	- A dying man's cough behind you, among the cave's own noises, "don't move" whispered in your ear, one second of drone, then nothing at all.
 	- The dark blinks, and he is far down the tunnel, looking at you. The whole game goes quiet but your own heart.
 	  Every time the light fails he's closer, until he's right in front of you. Your view closes in on him.
 	- You kept still: he folds up backwards into the dark. Then something breathes out behind you.
@@ -338,8 +338,8 @@ local function update(dt)
 	end
 
 	if w.phase == "Warning" then
-		-- at your shoulder, wherever you turn
-		w.mouth.CFrame = camera.CFrame * CFrame.new(w.side * 2.1, -0.3, 1.6)
+		-- behind you, wherever you turn
+		w.mouth.CFrame = camera.CFrame * CFrame.new(w.side * 5, -0.3, 8)
 		local dark = math.clamp((t - C.COUGH) / C.DRONE, 0, 1)
 		if not w.whispered and t >= C.WHISPER then
 			w.whispered = true
@@ -478,7 +478,6 @@ function ON.warning(id, t0)
 	end
 	W.mouth = part("WatcherCoughAt")
 	W.sounds.cough = Sounds.play("WatcherCough", W.mouth)
-	Sounds.hush(0.5, 0.4)
 	gui.Enabled, grade.Enabled = true, true
 	RunService:BindToRenderStep("Watcher", Enum.RenderPriority.Camera.Value + 12, update)
 end
