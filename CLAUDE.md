@@ -142,9 +142,9 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Every number and sound id: `ReplicatedStorage.EncounterConfig`. Cave rooms 60, 70, 80, 90, 150, 160... once each per run
   (FIRST_ROOM, EVERY). Passing a due room during another encounter (or within REST 12 s of one) makes it wait, not skip.
 - `ServerScriptService.EncounterAI`, one state machine, one encounter at a time: Warning (cough + "don't move" whisper 2.1 s, drone 0.5 s) > Observe
-  (4 s; the first SETTLE 0.7 s is for stopping and crouching) > Released, or Scare (a SNAP of nothing, the lunge, HUSH; EVERYONE in it, never damage) > Grace (5 s) > Chase <> Kill >
-  Leaving > Idle. In it = everyone within TOGETHER (1) room of whoever walked in. Judged by the server: character `Crouching`,
-  not `Sliding`, and MOVE_LIMIT / SPEED_LIMIT on its own measure of their position.
+  (4 s; the first SETTLE 0.7 s is for stopping) > Released, or Scare (a SNAP of nothing, the lunge, HUSH; EVERYONE in it, never damage) > Grace (5 s) > Chase <> Kill >
+  Leaving > Idle. In it = everyone within TOGETHER (1) room of whoever walked in. Judged by the server on movement only
+  (MOVE_LIMIT / SPEED_LIMIT); crouching isn't needed (owner's decision, 20 Dec).
 - The chase lasts CHASE_SHORT-CHASE_LONG by how far they got in the grace; its speed is whatever closes the gap to LOSE_GAP by then,
   never under SPEED_MIN (39.5; sprint is 38). Kill = `KilledBy = "Demon"` + Health 0 at KILL.strike (downed, revive, spectating as usual).
 - Staging (WatcherClient): the server sends floor points every 3 studs down the tunnel both ways ("here"); he appears at the farthest one in sight (up to

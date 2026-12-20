@@ -104,9 +104,9 @@ EntityRegistry.ENTRIES = {
 			.. "name. Bare black legs. Black threads trailing from the hem. Under the hood there is no face at all, only two "
 			.. "small white lights, and steam.",
 		behaviour = "You hear him first: a dying man's cough, right at your shoulder, and a whisper telling you what to do. Then your "
-			.. "light goes out. When it comes back he is far down the tunnel, looking at you.\n\nStop. Crouch. Don't move until "
+			.. "light goes out. When it comes back he is far down the tunnel, looking at you.\n\nStop. Don't move until "
 			.. "he's gone: it is only four seconds. Every time the light fails, he is closer. You can look at him. You can't "
-			.. "stand up, and you can't take a step, and neither can anyone with you.\n\nIf anybody does, he goes for "
+			.. "take a step, and neither can anyone with you.\n\nIf anybody does, he goes for "
 			.. "all of you. He doesn't hurt you. He is only telling it where you are.",
 		lore = "Nobody has found any sign that he is looking for something. He only seems to be checking.",
 	},

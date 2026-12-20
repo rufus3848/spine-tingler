@@ -7,9 +7,9 @@
 	THE ENCOUNTER, in order:
 	  Warning   a dying man's cough behind you, hidden in the noises of the cave, a whisper in your ear ("don't move"), then a drone, cut dead
 	  Observe   darkness. Then he is far down the tunnel, looking at you, for OBSERVE seconds. Every time the light
-	            fails, he is closer. Stop, crouch, and don't move
+	            fails, he is closer. Stop, and don't move
 	  (passed)  he's gone. Then something breathes out behind you
-	  Scare     someone moved or stood up: one beat of nothing (SNAP), then he goes for EVERYONE in the encounter,
+	  Scare     someone moved: one beat of nothing (SNAP), then he goes for EVERYONE in the encounter,
 	            from wherever he was (it never does damage), and a moment of complete silence (HUSH)
 	  Grace     the Demon gets up behind you and screams for exactly GRACE seconds. Run
 	  Chase     it always comes, however far you got. Run at once and you only just make it
@@ -31,7 +31,7 @@ C.COUGH_AT = Vector3.new(5, -0.3, 8) -- where the cough comes from: behind you, 
 C.WHISPER = 0.8 -- when the whisper starts, under the cough (you hear the words about 0.6 s later)
 C.DRONE = 0.5
 C.OBSERVE = 4
-C.SETTLE = 0.7 -- of those four seconds, how long you have to stop and get down before it judges you
+C.SETTLE = 0.7 -- of those four seconds, how long you have to stop before it judges you
 C.MOVE_LIMIT = 1.1 -- studs: further than this from where you were when it started judging = you moved
 C.SPEED_LIMIT = 2.2 -- studs a second: faster than this = you moved (a crouched step is 7)
 C.DARK = 0.25 -- how long it's pitch black and silent before he's there

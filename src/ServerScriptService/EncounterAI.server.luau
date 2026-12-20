@@ -284,14 +284,11 @@ function STEP.Warning(t)
 	end
 end
 
--- did they break the rules? (their crouch is the one every player sees, their movement is the server's own measure)
+-- did they move? (the server's own measure. Standing, crouching, looking round: all fine)
 local function broke(plr, info)
-	local hrp, _, char = alive(plr)
+	local hrp = alive(plr)
 	if not hrp then
 		return nil
-	end
-	if not char:GetAttribute("Crouching") or char:GetAttribute("Sliding") then
-		return "wasn't crouching"
 	end
 	info.mark = info.mark or hrp.Position
 	if (hrp.Position - info.mark).Magnitude > C.MOVE_LIMIT or hrp.AssemblyLinearVelocity.Magnitude > C.SPEED_LIMIT then
