@@ -5,10 +5,12 @@
 	and StarterPlayerScripts > WatcherClient / DemonClient (which show it).
 
 	THE ENCOUNTER, in order:
-	  Warning   an old man's cough right beside you, then a drone that lasts exactly DRONE seconds
-	  Observe   the Watcher is in front of you. Stop, crouch, and don't move for OBSERVE seconds
-	  (passed)  it folds back into the dark and that's it
-	  Scare     someone moved or stood up: it goes for EVERYONE in the encounter (it never does damage)
+	  Warning   a dying man's cough at your shoulder, a whisper in your ear ("don't move"), then a drone, cut dead
+	  Observe   darkness. Then he is far down the tunnel, looking at you, for OBSERVE seconds. Every time the light
+	            fails, he is closer. Stop, crouch, and don't move
+	  (passed)  he's gone. Then something breathes out behind you
+	  Scare     someone moved or stood up: one beat of nothing (SNAP), then he goes for EVERYONE in the encounter,
+	            from wherever he was (it never does damage), and a moment of complete silence (HUSH)
 	  Grace     the Demon gets up behind you and screams for exactly GRACE seconds. Run
 	  Chase     it always comes, however far you got. Run at once and you only just make it
 	  Kill      it caught someone: its own jumpscare, then they go down as usual
@@ -24,16 +26,22 @@ C.EVERY = 10
 C.TOGETHER = 1 -- players within this many rooms of whoever walked in are in it together
 
 -- The Watcher (seconds)
-C.COUGH = 2.6
+C.COUGH = 3
+C.WHISPER = 1.15 -- when the whisper starts, under the cough (you hear the words about 0.6 s later)
 C.DRONE = 1
-C.OBSERVE = 2
-C.SETTLE = 0.5 -- of those two seconds, how long you have to stop and get down before it judges you
+C.OBSERVE = 4
+C.SETTLE = 0.7 -- of those four seconds, how long you have to stop and get down before it judges you
 C.MOVE_LIMIT = 1.1 -- studs: further than this from where you were when it started judging = you moved
 C.SPEED_LIMIT = 2.2 -- studs a second: faster than this = you moved (a crouched step is 7)
-C.WATCHER_DISTANCE = 6.5 -- studs in front of you it stands (its jumpscare is animated for exactly this)
+C.DARK = 0.4 -- how long it's pitch black and silent before he's there
+C.WATCHER_FAR = 30 -- studs down the tunnel he first stands (nearer if it bends before that)
+C.CLOSER = { { 1.5, 1.95, 0.62 }, { 2.5, 2.85, 0.36 }, { 3.35, 3.55, 0 } } -- when the light fails (between these seconds) and how much of the distance is left after
+C.WATCHER_DISTANCE = 6.5 -- studs: as close as he comes (and where his jumpscare starts: it's animated for exactly this)
+C.SNAP = 0.3 -- the beat of nothing before he comes
 C.WATCHER_SCARE = 1.34 -- how long its jumpscare lasts
 C.WATCHER_HIT = 0.265 -- when it reaches your face (the scream in the sound is here too)
-C.RELEASE = 1.1 -- after a pass: how long it takes to go
+C.HUSH = 0.9 -- dead silence after it, before the Demon
+C.RELEASE = 2.6 -- after a pass: he goes, and then the breath behind you
 
 -- The Demon's head start for you
 C.GRACE = 5
@@ -63,26 +71,71 @@ C.KILL = { hit = 0.25, rear = 0.78, strike = 1.10, length = 1.55 }
 C.LEAVING = 1.35
 C.REST = 12 -- and at least this long before the next encounter (run past one while being hunted and it waits for you)
 
--- Sounds: { id, volume, speed }. 2 or louder counts as a jumpscare (SpinetinglerVolume turns those down more)
+-- SOUNDS. Real recordings from Roblox's licensed libraries (Pro Sound Effects, APM), in layers that play together:
+--   { id, volume, speed =, start = (seconds into the recording), length = (seconds, then cut dead), delay =,
+--     looped = true, echo = true (with the cave's echo) }
+-- The jumpscares are lined up so that every layer's loudest moment lands when it reaches your face (WATCHER_HIT,
+-- KILL.hit, KILL.strike): change a `start` and it goes out of step.
+C.LOUDNESS = 1 -- all of it, up or down (a limiter stops it crackling; the rest of the game has its own volume)
 C.SOUNDS = {
-	WatcherCough = { "rbxassetid://92240064427580", 1.5, 1 },
-	CoughLayer = { "rbxassetid://9116461348", 1.3, 0.78 }, -- a recorded cough under ours (its first 2.4 s), slowed to an old man's
-	WatcherDrone = { "rbxassetid://72584761764526", 1.1, 1 },
-	WatcherAppear = { "rbxassetid://130813409560481", 1.8, 1 },
-	WatcherBreath = { "rbxassetid://105212810270062", 1, 1 },
-	WatcherSteam = { "rbxassetid://110284761272872", 0.5, 1 },
-	WatcherScare = { "rbxassetid://86037300994655", 5, 1 },
-	WatcherVanish = { "rbxassetid://127431663825787", 1.1, 1 },
-	DemonAppear = { "rbxassetid://96279716006099", 1.8, 1 },
-	DemonScream = { "rbxassetid://104020656751954", 4.6, 1 },
-	DemonChase = { "rbxassetid://127978881131702", 1.6, 1 },
-	DemonIdle = { "rbxassetid://76352449193391", 0.9, 1 },
-	DemonStep1 = { "rbxassetid://86250083962173", 1.5, 1 },
-	DemonStep2 = { "rbxassetid://137551415927357", 1.5, 1 },
-	DemonStep3 = { "rbxassetid://79848927316086", 1.5, 1 },
-	DemonSnarl = { "rbxassetid://135132095483666", 1.7, 1 },
-	DemonVanish = { "rbxassetid://107579545064158", 1.5, 1 },
-	DemonScare = { "rbxassetid://98340677236739", 5, 1 },
+	WatcherCough = {
+		{ 9116461801, 2.2, speed = 0.8, start = 0.3, length = 1.75, echo = true }, -- a man coughing his lungs up, slowed
+		{ 9126167604, 0.7, speed = 0.72, start = 1.2, length = 1.5, echo = true }, -- wet, underneath it
+		{ 9120659004, 6, speed = 0.85, delay = 1.5, length = 1.5 }, -- and the wheeze trying to get its air back
+	},
+	WatcherWhisper = { { 116162208114087, 1.7 } }, -- "don't move" (made for this: no library has it)
+	WatcherDrone = { -- everything sucked out of the room, then cut off
+		{ 9126102694, 1.3, start = 0.75, length = 1 },
+		{ 9112840575, 2.2, start = 2, length = 1 },
+	},
+	WatcherAppear = { { 9120575390, 1, speed = 0.9, echo = true } }, -- a bowed waterphone
+	WatcherCloser = { -- the light fails
+		{ 1841354419, 1.3, start = 0.3, length = 1.1, echo = true }, -- a low hit
+		{ 9119560180, 4, speed = 0.8 }, -- wet bones
+		{ 9116271264, 0.9, speed = 0.9 }, -- the bulb
+	},
+	WatcherBreath = { { 9120659004, 7, speed = 0.75, looped = true } }, -- strained wheezing
+	Dread = { { 9112840575, 1.1, start = 4, looped = true } }, -- an oppressive low presence
+	Heart = { { 9126087850, 2, speed = 0.8 }, { 9126087850, 1.3, speed = 0.72, delay = 0.2 } },
+	WatcherVanish = { { 9114039650, 4, start = 1.5, length = 1.8 }, { 9125442175, 1 } }, -- a voice, backwards
+	WatcherBehind = { { 9114573457, 6, start = 3.4, length = 3.6 } }, -- a long breath out, on your neck
+	WatcherScare = { -- loudest at WATCHER_HIT (0.265)
+		{ 9120769331, 1, start = 0.06, length = 1.3 }, -- a sonic boom
+		{ 1841093255, 1.2, start = 0.17, length = 1.3 }, -- a film horror hit
+		{ 9114038246, 1.5, start = 1, length = 1.3 }, -- a demon shrieking
+		{ 9114397739, 1.1, start = 0.2, length = 1.3 }, -- a woman screaming
+		{ 9125474863, 0.9, start = 0.35, length = 1.3 }, -- something that isn't either
+	},
+	DemonAppear = { { 9114224354, 1.4, echo = true }, { 9125484367, 1.3 }, { 9119560180, 5, speed = 0.7, delay = 0.2 } }, -- the ground breaking, and bones
+	DemonScream = { -- the whole grace, 5 seconds, from the first instant: two screams, the second over the top of the first
+		{ 9114038247, 1.7, start = 3.2, length = 3, echo = true },
+		{ 9114037509, 2, start = 1.7, length = 3 }, -- (the harsh one: the pitch your brain can't ignore)
+		{ 9114038148, 1.7, start = 1.6, delay = 2, length = 3, echo = true },
+		{ 9114037936, 2, start = 4.4, delay = 2.4, length = 2.6 },
+		{ 9113980507, 1.2, speed = 0.85, start = 1, length = 5 },
+	},
+	DemonChase = { -- roaring, pounding metal, and something low getting worse
+		{ 9113980507, 3, speed = 0.8, looped = true },
+		{ 9125783076, 10, speed = 1.15, start = 0.3, looped = true },
+		{ 1843821151, 1.6, start = 6, looped = true },
+	},
+	DemonSnarl1 = { { 9125629454, 1.6, speed = 0.8, start = 0.2 } },
+	DemonSnarl2 = { { 9116303194, 2, speed = 0.75 } },
+	DemonSnarl3 = { { 9125475148, 1.6, speed = 0.8 } },
+	DemonStep1 = { { 9125404320, 1.8, speed = 1.2, length = 0.4 } },
+	DemonStep2 = { { 9125402735, 1.8, speed = 1.2, length = 0.4 } },
+	DemonStep3 = { { 9125403433, 1.8, speed = 1.2, length = 0.4 } },
+	DemonVanish = { { 9114039101, 4, start = 3.9, length = 1.7 }, { 9125442175, 1.4, speed = 0.8 } },
+	DemonScare = { -- loudest at KILL.hit (0.25); the blade at KILL.strike (1.10)
+		{ 9120769456, 1, start = 0.88, length = 1 },
+		{ 1841093328, 1.2, start = 0.28, length = 1.5 },
+		{ 9114038256, 1.5, start = 0.9, length = 1.14 },
+		{ 9118314102, 1.3, start = 0.43, length = 1.14 }, -- a pig, through a machine
+		{ 9114397912, 1.1, start = 0.5, length = 1.14 }, -- (you)
+		{ 9116197520, 2.5, delay = 1.06 },
+		{ 9125619646, 2.5, delay = 1.01 },
+		{ 9125484367, 1.5, delay = 1, length = 0.6 },
+	},
 }
 --// END CONFIG --------------------------------------------------
 
@@ -112,6 +165,7 @@ end
 
 assert(C.SPEED_MIN > C.SPRINT, "the Demon must be faster than a sprinting player")
 assert(C.isEncounterRoom(60) and not C.isEncounterRoom(50) and not C.isEncounterRoom(61) and C.isEncounterRoom(150), "encounter rooms")
+assert(C.CLOSER[#C.CLOSER][2] < C.OBSERVE and C.DARK < C.SETTLE, "he must be there before anyone is judged, and arrive in time")
 assert(C.hesitation(C.BEHIND) == 1 and C.hesitation(500) == 0, "hesitation")
 
 return C

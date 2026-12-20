@@ -141,13 +141,19 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 ## The cave encounter: the Watcher, then the Demon (20 Dec 2026; replaced Dig and the old wandering Demon)
 - Every number and sound id: `ReplicatedStorage.EncounterConfig`. Cave rooms 60, 70, 80, 90, 150, 160... once each per run
   (FIRST_ROOM, EVERY). Passing a due room during another encounter (or within REST 12 s of one) makes it wait, not skip.
-- `ServerScriptService.EncounterAI`, one state machine, one encounter at a time: Warning (cough 2.6 s, drone exactly 1 s) > Observe (2 s;
-  the first SETTLE 0.5 s is for stopping and crouching) > Released, or Scare (EVERYONE in it, never damage) > Grace (5 s) > Chase <> Kill >
+- `ServerScriptService.EncounterAI`, one state machine, one encounter at a time: Warning (cough + "don't move" whisper 3 s, drone exactly 1 s) > Observe
+  (4 s; the first SETTLE 0.7 s is for stopping and crouching) > Released, or Scare (a SNAP of nothing, the lunge, HUSH; EVERYONE in it, never damage) > Grace (5 s) > Chase <> Kill >
   Leaving > Idle. In it = everyone within TOGETHER (1) room of whoever walked in. Judged by the server: character `Crouching`,
   not `Sliding`, and MOVE_LIMIT / SPEED_LIMIT on its own measure of their position.
 - The chase lasts CHASE_SHORT-CHASE_LONG by how far they got in the grace; its speed is whatever closes the gap to LOSE_GAP by then,
   never under SPEED_MIN (39.5; sprint is 38). Kill = `KilledBy = "Demon"` + Health 0 at KILL.strike (downed, revive, spectating as usual).
-- Remote `Encounter` (server -> client only): "warning" | "pass" | "scare" | "kill" | "end". Player attribute `Adrenaline` (server time until which
+- Staging (WatcherClient): the server sends floor points every 3 studs down the tunnel both ways ("here"); he appears at the farthest one in sight (up to
+  WATCHER_FAR 30), and each time the light blinks out (CLOSER, random times) he is nearer, ending at about 6 studs. FOV closes 75 > 46.
+- Sound: `ReplicatedStorage.EncounterSound` plays layered library recordings from EncounterConfig.SOUNDS in its own group `SpinetinglerEncounter` (limiter;
+  SpinetinglerVolume leaves it alone) and `hush()` fades `SpinetinglerMaster` (everything else) to 0 for the stare. Scare layers are aligned so all
+  peaks land at WATCHER_HIT / KILL.hit: measure with AudioPlayer + AudioAnalyzer (works from execute_luau in Edit) before swapping one. Sounds must be
+  held by `EncounterSound.preload()`: a dropped Sound is unloaded again and plays late. `AssetService:SearchAudio` searches the libraries.
+- Remote `Encounter` (server -> client only): "warning" | "here" | "pass" | "scare" | "kill" | "end". Player attribute `Adrenaline` (server time until which
   stamina doesn't drain; SpinetinglerSprint also refills it when set). `workspace.Demon` (tag `Demon`) is one invisible `Root` part with State, T0,
   Target, Victim; `DemonClient` draws the creature there. `WatcherClient` draws each player their own Watcher.
 - THE ROOF BUG: the old Demon asked "what's below me?" of everything, hit the TOP of the roof's collision, called it floor and stepped up onto it.

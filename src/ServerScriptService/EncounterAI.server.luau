@@ -9,15 +9,16 @@
 	                           > Scare > Grace > Chase <> Kill > Leaving > Idle
 	The server decides everything: when, who is in it, who moved, where the Demon is, who it caught.
 
-	The Watcher is drawn by each player's own screen, in front of their own eyes (two people standing back to back both
-	have it in front of them). The Demon is one thing in one place: this script moves an invisible part, `Demon`, and
+	The Watcher is drawn by each player's own screen, down the tunnel from their own eyes (two people standing back to
+	back both see him). The Demon is one thing in one place: this script moves an invisible part, `Demon`, and
 	every screen draws the creature there.
 
 	The Demon (tag "Demon") carries, for the clients and the creature tracker:
 	  State  "Grace" | "Chase" | "Kill" | "Leaving"    T0  when that began (server time)
 	  Target UserId of who it's after (0 = nobody)      Victim  UserId it's killing (Kill only)
 	Remote (made here, in ReplicatedStorage; server -> client only):
-	  Encounter (what, id, t0, ...)  "warning" | "pass" | "scare" (onward: which way is out) | "kill" | "end"
+	  Encounter (what, id, t0, ...)  "warning" | "here" (places to stand down the tunnel, both ways) | "pass" |
+	  "scare" (t0 = when he moves, onward = which way is out) | "kill" | "end"
 	Player attribute: Adrenaline = server time until which their stamina doesn't drain (SpinetinglerSprint)
 
 	Testing in Studio: ServerStorage.EncounterDebug:Invoke("start", player) | ("state") | ("stop")
@@ -253,16 +254,33 @@ local function anyoneLeft()
 	return false
 end
 
+-- places on the floor every 3 studs down the tunnel from `s` (dir 1 = onward, -1 = back), as far as he ever stands
+local function down(s, dir)
+	local list = {}
+	for d = 3, C.WATCHER_FAR, 3 do
+		local at = s + d * dir
+		if at < E.nav.lo or at > E.nav.hi then
+			break
+		end
+		local pos = E.nav:at(at)
+		table.insert(list, E.nav:floor(pos, pos.Y) or pos)
+	end
+	return list
+end
+
 function STEP.Warning(t)
 	if not anyoneLeft() then
 		finish("nobody left in it")
 	elseif t >= C.COUGH + C.DRONE then
+		enter("Observe")
 		for plr in pairs(E.who) do
-			if alive(plr) then
+			local hrp = alive(plr)
+			local s = hrp and E.nav:locate(hrp.Position)
+			if s then
 				EntityIndex.discover(plr, "Watcher")
+				remote:FireClient(plr, "here", E.id, E.t0, down(s, 1), down(s, -1))
 			end
 		end
-		enter("Observe")
 	end
 end
 
@@ -299,7 +317,7 @@ function STEP.Observe(t)
 					local s = hrp and E.nav:locate(hrp.Position)
 					if s then
 						local _, onward = E.nav:at(s)
-						remote:FireClient(p, "scare", E.id, E.t0, onward)
+						remote:FireClient(p, "scare", E.id, E.t0 + C.SNAP, onward)
 					end
 				end
 				return
@@ -320,7 +338,7 @@ function STEP.Released(t)
 end
 
 function STEP.Scare(t)
-	if t >= C.WATCHER_SCARE and not summon() then
+	if t >= C.SNAP + C.WATCHER_SCARE + C.HUSH and not summon() then
 		finish("nobody left in it")
 	end
 end
@@ -405,6 +423,7 @@ local function start(plr, idx, force)
 	end
 	-- the Demon needs tunnel behind them: at the very start of the caves, wait until they're a little way in
 	nav:cover(idx - 1)
+	nav:cover(idx + 1)
 	if s - nav.lo < C.BEHIND_MIN + 2 and not force then
 		return false
 	end

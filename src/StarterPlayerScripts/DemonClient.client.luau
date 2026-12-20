@@ -20,11 +20,11 @@ local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
-local Debris = game:GetService("Debris")
 local SoundService = game:GetService("SoundService")
 
 local C = require(ReplicatedStorage:WaitForChild("EncounterConfig"))
 local CreatureRig = require(ReplicatedStorage:WaitForChild("CreatureRig"))
+local Sounds = require(ReplicatedStorage:WaitForChild("EncounterSound"))
 local remote = ReplicatedStorage:WaitForChild("Encounter")
 local KILL = C.KILL
 
@@ -57,29 +57,6 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local rng = Random.new()
 
-local function sound(name, parent, o)
-	o = o or {}
-	local spec = C.SOUNDS[name]
-	local s = Instance.new("Sound")
-	s.Name = name
-	s.SoundId = spec[1]
-	s.Volume = spec[2] * (o.volume or 1)
-	s.PlaybackSpeed = spec[3] * (o.speed or 1)
-	s.Looped = o.looped == true
-	s.RollOffMode = Enum.RollOffMode.InverseTapered
-	s.RollOffMinDistance = o.near or 14
-	s.RollOffMaxDistance = o.far or 260
-	s.Parent = parent
-	if o.at then
-		s.TimePosition = o.at
-	end
-	s:Play()
-	if not s.Looped then
-		Debris:AddItem(s, 8)
-	end
-	return s
-end
-
 local function myDemonState()
 	for _, m in ipairs(CollectionService:GetTagged("Demon")) do
 		if m:IsDescendantOf(workspace) and m:GetAttribute("Target") == player.UserId then
@@ -110,11 +87,22 @@ local function haze(parent)
 	return e
 end
 
+local function loop(a, name)
+	if a.loopName ~= name then
+		a.loopName = name
+		if a.loop then
+			a.loop:stop(0.25)
+		end
+		a.loop = name and Sounds.play(name, a.at, { near = 40, far = 420 }) or nil
+	end
+end
+
 local function forget(m)
 	local a = drawn[m]
 	if a then
 		drawn[m] = nil
 		a.rig:destroy()
+		loop(a, nil)
 		a.at:Destroy()
 	end
 end
@@ -141,19 +129,9 @@ local function footstep(a, dist, hard)
 	if dist > STEP_HEARING then
 		return
 	end
-	sound("DemonStep" .. rng:NextInteger(1, 3), a.at, { near = 12, far = STEP_HEARING, speed = rng:NextNumber(0.92, 1.08), volume = hard and 1 or 0.55 })
+	Sounds.play("DemonStep" .. rng:NextInteger(1, 3), a.at, { near = 16, far = STEP_HEARING, speed = rng:NextNumber(0.92, 1.08), volume = hard and 1 or 0.55 })
 	if hard and dist < STEP_SHAKE_RANGE then
 		stepShake = math.max(stepShake, STEP_SHAKE * (1 - dist / STEP_SHAKE_RANGE) ^ 2)
-	end
-end
-
-local function loop(a, name)
-	if a.loopName ~= name then
-		a.loopName = name
-		if a.loop then
-			a.loop:Destroy()
-		end
-		a.loop = name and sound(name, a.at, { looped = true }) or nil
 	end
 end
 
@@ -163,9 +141,13 @@ local function changed(a, state, t)
 	if state == "Grace" then
 		a.rig:play("Appear", { at = math.clamp(t, 0, 0.7) })
 		if t < 1 then
-			sound("DemonAppear", a.at)
+			Sounds.play("DemonAppear", a.at, { late = t, near = 40, far = 420 })
+			Sounds.thump()
 		end
-		a.scream = sound("DemonScream", a.at, { at = math.clamp(t, 0, 4.9), near = 30, far = 420 })
+		Sounds.play("DemonScream", a.at, { late = t, near = 40, far = 420 })
+		if player:GetAttribute("Adrenaline") then
+			Sounds.hush(0.3, 0.1) -- (it's after you: the rest of the game stays under it until this is over)
+		end
 		loop(a, nil)
 	elseif state == "Chase" then
 		a.rig:play("Run", { fade = 0.14 })
@@ -175,7 +157,7 @@ local function changed(a, state, t)
 		loop(a, nil)
 	elseif state == "Leaving" then
 		a.rig:play("Vanish", { fade = 0.15 })
-		sound("DemonVanish", a.at)
+		Sounds.play("DemonVanish", a.at, { near = 25 })
 		loop(a, nil)
 	end
 end
@@ -211,6 +193,7 @@ RunService:BindToRenderStep("DemonPose", Enum.RenderPriority.Camera.Value - 1, f
 
 			local rig, phase = a.rig, nil
 			if state == "Grace" then
+				stepShake = math.max(stepShake, 0.7 * math.max(0, 1 - dist / 130)) -- (you feel it scream)
 				if rig.name == "Appear" and t >= 0.72 then
 					rig:play("Scream", { fade = 0.16, at = t })
 				end
@@ -234,7 +217,7 @@ RunService:BindToRenderStep("DemonPose", Enum.RenderPriority.Camera.Value - 1, f
 				end
 				if dist < 60 and now > a.nextSnarl then
 					if a.nextSnarl > 0 then
-						sound("DemonSnarl", a.at, { speed = rng:NextNumber(0.88, 1.1) })
+						Sounds.play("DemonSnarl" .. rng:NextInteger(1, 3), a.at, { near = 18, speed = rng:NextNumber(0.88, 1.08) })
 					end
 					a.nextSnarl = now + rng:NextNumber(SNARL_EVERY[1], SNARL_EVERY[2])
 				end
@@ -479,7 +462,7 @@ local killGui = Instance.new("ScreenGui")
 killGui.Name = "DemonKill"
 killGui.IgnoreGuiInset = true
 killGui.ResetOnSpawn = false
-killGui.DisplayOrder = 62
+killGui.DisplayOrder = 502
 killGui.Parent = playerGui
 local flash = Instance.new("Frame")
 flash.Size = UDim2.fromScale(1, 1)
@@ -502,6 +485,7 @@ local function endKill()
 	shock.Enabled = false
 	flash.BackgroundTransparency = 1
 	if k then
+		Sounds.hush(1, 3)
 		k.rig:destroy()
 		k.lamp:Destroy()
 		k.cam.FieldOfView = k.fov
@@ -556,7 +540,10 @@ local function startKill(id, t0)
 	k.start = os.clock() - late
 	k.rig:play("Scare", { at = late })
 	k.rig:step(0, stand)
-	sound("DemonScare", SoundService, { at = late })
+	Sounds.play("DemonScare", SoundService, { late = late })
+	Sounds.hush(0, 0)
+	task.delay(math.max(0, KILL.hit - late), Sounds.thump)
+	task.delay(KILL.strike - late, Sounds.thump)
 	cam.CameraType = Enum.CameraType.Scriptable
 	shock.Enabled = true
 	local base = CFrame.lookAt(eye, eye + best)
