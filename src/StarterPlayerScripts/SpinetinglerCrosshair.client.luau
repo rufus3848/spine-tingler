@@ -64,11 +64,46 @@ if OUTLINE then
 	stroke.Parent = dot
 end
 
+-- Menus free the mouse with a "Modal" button, but MouseBehavior still says LockCenter then, so look for the button itself
+local modals = {}
+local function track(d)
+	if d:IsA("GuiButton") and d.Modal then
+		modals[d] = true
+	end
+end
+playerGui.DescendantAdded:Connect(track)
+playerGui.DescendantRemoving:Connect(function(d)
+	modals[d] = nil
+end)
+for _, d in ipairs(playerGui:GetDescendants()) do
+	track(d)
+end
+
+-- is a menu with one of those buttons on screen?
+local function menuOpen()
+	for button in pairs(modals) do
+		local at, shown = button, true
+		while shown and at and at ~= playerGui do
+			if at:IsA("GuiObject") then
+				shown = at.Visible
+			elseif at:IsA("LayerCollector") then
+				shown = at.Enabled
+			end
+			at = at.Parent
+		end
+		if shown then
+			return true
+		end
+	end
+	return false
+end
+
 -- Runs every frame so other scripts can't bring the old cursor back
 RunService.RenderStepped:Connect(function()
 	local locked = UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter
 		and not player:GetAttribute("Spectating")
 		and UIState.gameplay()
+		and not menuOpen()
 	dot.Visible = locked
 	local wantIcon = not locked
 	if UserInputService.MouseIconEnabled ~= wantIcon then

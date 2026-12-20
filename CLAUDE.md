@@ -402,6 +402,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   Hiding (mansion) and spectating also look around with the right stick / a finger drag.
   Studio testing: the Device Simulator sets PreferredInput to Touch on a phone; its mouse clicks land at
   scaled x positions (and can't reach the far right), and an Xbox preset doesn't switch PreferredInput.
+- Cursor: `SpinetinglerCrosshair` alone decides cursor or dot in the game. A visible `Modal` button frees the mouse but `MouseBehavior`
+  still reads LockCenter, so it looks for Modal buttons on screen: a new menu only needs one (like OreStorage's) to get its cursor.
 - Studio screenshots ignore CanvasGroup GroupTransparency (faded HUD/stamina still show in them).
 
 ## Stone Maze (room 201) and the Wall Crawler
