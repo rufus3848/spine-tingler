@@ -166,7 +166,7 @@ ModificationConfig.PATHS = {
 				kind = "passive",
 				desc = "A reactive plate on the forearm takes the hit for you.",
 				pros = { "Two blocks per run: each one stops a whole blow" },
-				cons = { "Doesn't stop the Demon, Dig or the Host" },
+				cons = { "Doesn't stop the Demon or the Host" },
 				blocks = 2,
 			},
 			{

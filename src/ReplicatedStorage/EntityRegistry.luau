@@ -92,42 +92,39 @@ EntityRegistry.ENTRIES = {
 		lore = "Surveyors learned to walk the tall chambers with their eyes on the floor. Listen for the breathing.",
 	},
 	{
-		id = "Dig",
-		name = "DIG",
+		id = "Watcher",
+		name = "THE WATCHER",
 		file = "CASE 04",
-		habitat = "The Dirt Tunnels",
-		threat = "LETHAL",
+		habitat = "The caves, every tenth room from room 60",
+		threat = "SEVERE",
 		radius = 50,
-		model = "Dig",
-		view = { yaw = 190, pitch = -4, zoom = 1 },
-		description = "A huge, hunched, mole-like thing as tall as the tunnel. Matted fur, a raw red snout that ends "
-			.. "in a star of feelers, sunken eyes, oversized digging forearms and long, crooked claws. Its mouth stays "
-			.. "shut until it comes for you.",
-		behaviour = "You hear it first: a deep rumble and the grinding of claws through rock, getting closer under the "
-			.. "floor. The ground shakes harder and dirt sifts down from the roof. Then the floor ahead of you bursts open "
-			.. "and it claws its way out and stands there, watching you.\n\nWalk up to it and it jumps you: mouth wide, "
-			.. "one slash, and you're down.\n\nKeep your distance and after a few seconds it tears its way back down "
-			.. "into the floor and leaves you alone.",
-		lore = "The tunnels below the ossuary were never dug by quarrymen. Nobody has ever found the spoil.",
+		model = "Watcher",
+		view = { yaw = 180, pitch = -2, zoom = 1 },
+		description = "Someone very old, wrapped in a grey cloak that has been rotting for longer than the tunnels have had a "
+			.. "name. Bare black legs. Black threads trailing from the hem. Under the hood there is no face at all, only two "
+			.. "small white lights, and steam.",
+		behaviour = "You hear him first: a dying man's cough, right at your shoulder. Then one long low note. When it stops, he is "
+			.. "in front of you.\n\nStop. Crouch. Don't move until he's gone: it is only two seconds. You can look at him. You "
+			.. "can't stand up, and you can't take a step, and neither can anyone with you.\n\nIf anybody does, he goes for "
+			.. "all of you. He doesn't hurt you. He is only telling it where you are.",
+		lore = "Nobody has found any sign that he is looking for something. He only seems to be checking.",
 	},
 	{
 		id = "Demon",
-		name = "ANGERED DEMON",
+		name = "THE DEMON",
 		file = "CASE 05",
-		habitat = "The deep caves, rooms 150-199",
+		habitat = "All of the caves, wherever the Watcher has been disturbed",
 		threat = "LETHAL",
 		radius = 55,
 		model = "Demon",
 		view = { yaw = 200, pitch = -4, zoom = 1 },
-		description = "Taller than a man, starved to the bone. Ribs, cords of muscle and two white pinprick eyes. "
-			.. "One arm ends in a long blade.",
-		behaviour = "It only lives in the second stretch of caves. Once everyone still alive is past room 155, it "
-			.. "appears out of sight a few rooms behind whoever is furthest back, and it hunts through the tunnels at "
-			.. "your walking pace, faster if you get a long way ahead.\n\nGet close and it snaps. It stands and screams "
-			.. "for two seconds, your screen bleeding red, then it charges. It's slower than your sprint, but it speeds "
-			.. "up if you get far away.\n\nIf it catches you it is suddenly right in front of you, wherever you're "
-			.. "looking, shrieking in your face, and it drives the blade down through you. You're down, and your team "
-			.. "can revive you. Then it slinks back about five rooms and starts hunting again.",
+		description = "Taller than a man, starved to the bone, dead black skin dried tight over ribs and cords of muscle. A long, "
+			.. "smooth skull with far too much mouth, two white pinprick eyes, and one arm that is nothing but a blade.",
+		behaviour = "It comes when the Watcher calls it. It gets up off the floor behind you and it screams for five seconds. "
+			.. "That is all the start you get. Run.\n\nIt always comes after you, however far you got, and it is faster than you "
+			.. "are. Run the moment it screams, don't stop, and it loses you with its claws almost in your back. Wait, and it "
+			.. "hunts you for longer, from closer.\n\nIf it catches you it drops out of sight, comes up into your face, and "
+			.. "brings the blade down. You're down, and your team can revive you.",
 		lore = "The second team reached room 160. Their last transmission was breathing, much faster than any human "
 			.. "breathes.",
 	},

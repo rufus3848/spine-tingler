@@ -199,7 +199,7 @@ local function revive(plr, reviver)
 	end
 	print(("[Revive] %s revived %s (%d medkits left)"):format(reviver.Name, plr.Name, ClassService.medkits(reviver)))
 	QuotaService.note(reviver, "revive") -- (the HERO award)
-	d.char:SetAttribute("KilledBy", nil) -- (DemonAI won't hunt anyone still marked as killed)
+	d.char:SetAttribute("KilledBy", nil) -- (EncounterAI won't hunt anyone still marked as killed)
 	d.hrp.Anchored = false
 	d.hum.WalkSpeed = d.walk
 	d.hum.JumpPower = d.jumpPower

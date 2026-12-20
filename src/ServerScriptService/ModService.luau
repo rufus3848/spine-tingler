@@ -39,13 +39,13 @@ local Profile = require(ServerScriptService:WaitForChild("PlayerProfile"))
 --// CONFIG ------------------------------------------------------
 local BLOCK_MIN_HIT = 8 -- smaller drops (damage over time) never use up a block
 local BLOCK_GRACE = 0.5 -- seconds after a block in which the rest of the same attack is ignored too
-local BLOCK_IGNORES = { Demon = true, Dig = true, Host = true } -- kills that are a whole sequence
+local BLOCK_IGNORES = { Demon = true, Host = true } -- kills that are a whole sequence
 local THROW_SPEED = 48 -- studs/second the canister leaves your hand at
 local THROW_LIFT = 14
 local THROW_GRAVITY = 80
 local THROW_BOUNCE = 0.5 -- speed kept after each bounce
 local THROW_MAX_TIME = 3.5
-local TRACK_TAGS = { "Brute", "Fright", "Cultist", "Demon", "Dig", "Mimic", "Sakasama", "TheHost" }
+local TRACK_TAGS = { "Brute", "Fright", "Cultist", "Demon", "Mimic", "Sakasama", "TheHost" }
 local TRACK_TICK = { 0.75, 0.4 } -- seconds between tracker updates (tier 2, tier 3)
 local ABILITY_GAP = 0.25 -- the fastest anyone may ask for an ability
 --// END CONFIG --------------------------------------------------

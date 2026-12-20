@@ -7,7 +7,7 @@
 
 	WHAT IT DOES
 	- Loads each player's discoveries when they join and puts them on the Player as the attribute
-	  "EntityIndex" ("Brute,Dig,..."), with "EntityIndexStatus": Loading, Ready, or Offline (the
+	  "EntityIndex" ("Brute,Demon,..."), with "EntityIndexStatus": Loading, Ready, or Offline (the
 	  save couldn't be read: the screen says so). The client only ever READS these.
 	- The monster scripts tell it when someone has met a creature:
 	    EntityIndex.near(id, where, model)  "this creature is here": everyone within its registry

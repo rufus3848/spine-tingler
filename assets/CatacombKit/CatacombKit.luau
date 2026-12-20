@@ -139,7 +139,7 @@ local CAVES = {
 	CaveCornerStation = { p = { 4.02,1.1,4.12,0.01,-5.76,2.48,3.09,1.53 }, r = 10, ry = 7, b = { 0,5.9,0,10,7,2.5,4.8,4.9,5.1,4.5,-2.1,4.8,-5.1,5,4.4,-2.6,4.8,4.9,6.3,4.7,3.3,4.8,-4.4,5.3,5.1 }, station = Vector3.new(0, 0, -1) },
 }
 local CHAMBERS = { "Hollow", "Collapsed", "Mud", "Buried" }
-local SHELL = "CaveShell" -- tag on everything solid in a cave: DigAI and DigClient feel for the earth with it
+local SHELL = "CaveShell" -- tag on everything solid in a cave: the monsters feel for the earth with it
 local EARTH_BEHIND = 1.3 -- studs between the mesh and the terrain packed behind it
 
 -- the route through a section: points { p, r, ry, perp, a } (a: 0 at the mouth, 1 in the middle), in its own frame
@@ -187,8 +187,41 @@ function Kit.oreSpot(room)
 	return Vector3.new(pos.X, floor.Y, pos.Z), -out
 end
 
+-- the line down the middle of cave `room`'s tunnel, way in to way out, on its floor (world points), or nil. CaveNav uses it
+function Kit.tunnelRoute(room)
+	local name, cf = room:GetAttribute("RouteName"), room:GetAttribute("RouteCF")
+	local shell = room:FindFirstChild("CaveSection")
+	if not (name and cf and shell) then
+		return nil
+	end
+	local floors = {}
+	for _, p in ipairs(shell:GetChildren()) do
+		if p.Name == "CaveFloorSolid" then
+			table.insert(floors, p)
+		end
+	end
+	local ray = RaycastParams.new()
+	ray.FilterType = Enum.RaycastFilterType.Include
+	ray.FilterDescendantsInstances = floors
+	local pts, list = route(name), {}
+	for i = 1, 62 do -- (the first half of the list is one mouth to the middle, the second the other mouth to the middle)
+		local p = cf * (i <= 31 and pts[i] or pts[94 - i]).p
+		local hit = workspace:Raycast(p + Vector3.new(0, 3, 0), Vector3.new(0, -8, 0), ray)
+		p = hit and hit.Position or p
+		if #list == 0 or (p - list[#list]).Magnitude > 0.2 then
+			table.insert(list, p)
+		end
+	end
+	if room:GetAttribute("RouteFlip") then
+		for i = 1, #list // 2 do
+			list[i], list[#list + 1 - i] = list[#list + 1 - i], list[i]
+		end
+	end
+	return list
+end
+
 -- One cave cell. Returns where to put a player down in it (on the route, part way in). carve(C, holes): TombGenerator packs the cell with terrain, minus the holes ({ c, r, ry }).
--- The terrain is never seen; it keeps the void out and Dig, the ore and the monsters read it.
+-- The terrain is never seen; it keeps the void out, and the ore and the monsters read it.
 function Kit.cave(m, C, entrance, exit, station, chamberChance, carve, container)
 	local from = entrance or (exit + 2) % 4
 	local turn = (exit - from) % 4
@@ -322,6 +355,10 @@ function Kit.cave(m, C, entrance, exit, station, chamberChance, carve, container
 	local stand = points[quarter % 4 == (from - 2) % 4 and 17 or 48] -- (the way in is the section's first half, or its second)
 	local safe = CFrame.lookAt(cf * stand.p + up(3.5), Vector3.new(C.X, C.Y + 3.5, C.Z))
 	m:SetAttribute("SafeSpot", cf * stand.p)
+	-- (what Kit.tunnelRoute needs to find the way through again)
+	m:SetAttribute("RouteName", name)
+	m:SetAttribute("RouteCF", cf)
+	m:SetAttribute("RouteFlip", quarter % 4 ~= (from - 2) % 4)
 	if not chamber then
 		return safe
 	end

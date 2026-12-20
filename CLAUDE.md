@@ -80,9 +80,8 @@ identical extra ModificationConfig and ModService; all removed. After any Rojo c
   SpinetinglerSFX (`orePiece`, `oreDepleted`), falling back to its OreConfig sounds if SFX is missing. Since 13 Dec mining needs the axe:
   `OreConfig.ORES[ore].hits` blows per piece; OreSystem exposes `ServerStorage.OreAxe` (BindableFunction,
   `Invoke("hit", player, deposit)`), fires OreFx `"hit"` (model, ore, userId, progress) and the `oreHit` sound.
-- `ServerStorage.CultistRig` (Hood, Robe, ArmL, ArmR, HandL, HandR) and `ServerStorage.DemonRig`
-  (Head, Torso, ArmL, Blade, LegL, LegR): generated meshes, feet on the origin, facing -Z. The
-  `CultistModel` / `DemonModel` modules add joints, eyes and root in code (the demon falls back to parts).
+- `ServerStorage.CultistRig` (Hood, Robe, ArmL, ArmR, HandL, HandR): a generated mesh, feet on the origin, facing -Z.
+  `CultistModel` adds joints, eyes and root in code.
 - `ServerStorage.PropModels`: prop meshes the generator clones by name (`prop()`, centred; `floorProp()`, standing); each is
   Model > `body` MeshPart + SurfaceAppearance. All 35 re-sculpted in Blender on 18 Dec 2026 (the old ones: `ServerStorage.RemovedProps`).
   Every visible thing in the tombs and caves is a mesh: no part-built fallbacks, so a missing prop is an error. Not redone
@@ -96,12 +95,11 @@ identical extra ModificationConfig and ModService; all removed. After any Rojo c
   TombGenerator and OreSystem REQUIRE: the map can't build without it) clones `ServerStorage.CatacombKit` (wall bays, props, 12 cave
   sections) and uses MaterialVariants `CaveEarth`, `CaveFloor`, `CaveStone`, `TombStone`, `TombFlags`.
   Caves have NO ROOTS (owner's decision). Visible cave earth has no collision; invisible `CaveWall` / `CaveFloorSolid`
-  (tag `CaveShell`) are the solid part, and terrain is packed behind them because Dig, ore and monsters read it.
+  (tag `CaveShell`) are the solid part, and terrain is packed behind them because ore and monsters read it.
   Cave path agents: Demon radius 1.2 / height 5.5 (1.5 found no way through some sections).
   Old versions of the changed scripts: `ServerStorage.RemovedScripts.*_BeforeCatacombKit`.
 - A held tool's Handle must never be anchored (coffin loot lies anchored): it froze whoever picked it up by touch. `setupItem` unanchors
   it and turns CanTouch off, so E is the only way to take an item.
-- Dig breaks out in front of the player (`ahead` in DigAI: onward, or where they look if they've turned round), on level floor only.
 - Glass or Reflectance on blood / water turns pale grey in the flashlight: use SmoothPlastic, Reflectance 0.
 - SpinetinglerTorchLight keeps each flame's range in its `BaseRange` attribute. Don't move it back into the weak table:
   entries were collected and every torch shrank to nothing.
@@ -113,9 +111,9 @@ identical extra ModificationConfig and ModService; all removed. After any Rojo c
 
 ## How the scripts talk
 All RemoteEvents/BindableEvents are created at runtime by the scripts (nothing to make by hand):
-`GameStarted`, `FlashlightFlash` (BruteAI), `DigScare` (DigAI), `SpinetinglerSFX`, `DropItem`,
+`GameStarted`, `FlashlightFlash` (BruteAI), `SpinetinglerSFX`, `DropItem`,
 `ServerStorage.PlankBreakSound` (TombGenerator), `ReturnToMenu` (SpinetinglerSession).
-`CultistScare` (CultistAI), `DemonKill` (DemonAI), `AdminCommand` (SpinetinglerAdmin: admins by UserId in its CONFIG; the menu is
+`CultistScare` (CultistAI), `Encounter` (EncounterAI), `AdminCommand` (SpinetinglerAdmin: admins by UserId in its CONFIG; the menu is
 `SpinetinglerAdminMenu`, key P), `ServerStorage.AdminTeleportToCave` (TombGenerator),
 `EntityDiscovered` (EntityIndex, server -> client only: the NEW ENTRY note).
 `AxeSwing` (TombGenerator, client -> server, optional hint = the plank hitbox / deposit whose E prompt was
@@ -140,31 +138,36 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 `MonsterStart` attribute (centre of the cultist chamber behind it), where the first monster spawns. Lights tagged
 `TombFlicker` are flickered client-side by `TorchFlicker`.
 
-## Dig (cave creature)
-- `DigRig.rbxm` / `DigClaw.rbxm`: meshes + basic joints. `DigModel.upgradeRig` adds the pelvis,
-  two-joint neck, big forearms and claw joints in code, so the binary rig rarely needs changing.
-  Rojo syncing `DigRig.rbxm` has wiped its joints' Part0/Part1 before (Dig then never came out):
-  `DigModel.repairJoints` relinks them by name, and the repo's .rbxm is the good copy to restore from.
-- `DigAnimator`: pose-key clips + procedural layers, run on every client. The server only sets
-  attributes on the model (`Clip`/`ClipT0`, or `State`/`T0`, `Event`, `Look`, `Root`, `Victim`).
-- Build order: rig/animation first, then AI, then jumpscares. Don't change all three at once.
-- Appearance cycle (DigModel.TIMING): DigAI's `approach` (a part tagged `DigTunnel` with a
-  `Strength` 0..1 attribute and looped rumble/claw sounds moves toward the player; DigClient
-  shakes the camera and sifts roof dirt off it), then `Burst` (clip DigOut), `Watch`, `Burrow`
-  (clip DigIn). Steam breath and claw dirt are client-side in DigClient.
+## The cave encounter: the Watcher, then the Demon (20 Dec 2026; replaced Dig and the old wandering Demon)
+- Every number and sound id: `ReplicatedStorage.EncounterConfig`. Cave rooms 60, 70, 80, 90, 150, 160... once each per run
+  (FIRST_ROOM, EVERY). Passing a due room during another encounter (or within REST 12 s of one) makes it wait, not skip.
+- `ServerScriptService.EncounterAI`, one state machine, one encounter at a time: Warning (cough 2.6 s, drone exactly 1 s) > Observe (2 s;
+  the first SETTLE 0.5 s is for stopping and crouching) > Released, or Scare (EVERYONE in it, never damage) > Grace (5 s) > Chase <> Kill >
+  Leaving > Idle. In it = everyone within TOGETHER (1) room of whoever walked in. Judged by the server: character `Crouching`,
+  not `Sliding`, and MOVE_LIMIT / SPEED_LIMIT on its own measure of their position.
+- The chase lasts CHASE_SHORT-CHASE_LONG by how far they got in the grace; its speed is whatever closes the gap to LOSE_GAP by then,
+  never under SPEED_MIN (39.5; sprint is 38). Kill = `KilledBy = "Demon"` + Health 0 at KILL.strike (downed, revive, spectating as usual).
+- Remote `Encounter` (server -> client only): "warning" | "pass" | "scare" | "kill" | "end". Player attribute `Adrenaline` (server time until which
+  stamina doesn't drain; SpinetinglerSprint also refills it when set). `workspace.Demon` (tag `Demon`) is one invisible `Root` part with State, T0,
+  Target, Victim; `DemonClient` draws the creature there. `WatcherClient` draws each player their own Watcher.
+- THE ROOF BUG: the old Demon asked "what's below me?" of everything, hit the TOP of the roof's collision, called it floor and stepped up onto it.
+  `ServerScriptService.CaveNav` only ever accepts `CaveFloorSolid` as ground and follows `CatacombKit.tunnelRoute` (the known middle line of each
+  section). Anything new that hunts in the caves should move with CaveNav, not with its own raycasts.
+- Creatures: one skinned MeshPart each in `ReplicatedStorage.CreatureRigs` (place only; models Watcher 113911958047185, Demon 94144505050260), posed every
+  frame by `CreatureRig` from `WatcherClipData` / `DemonClipData` (generated: don't edit by hand). Sources, sounds, README: `assets/WatcherDemon`.
+  Their SurfaceAppearance Color is tinted down in the place (the flashlight bleached them white).
+- Testing (Studio only): `ServerStorage.EncounterDebug:Invoke("start", player) | ("state") | ("stop")`. `StudioTestService:ExecuteMultiplayerTestAsync(2, {})`
+  from execute_luau (in a task.spawn) starts a server + 2 clients that list_roblox_studios then shows; end it with `EndTest` on the server.
+  Playtests SAVE the real profile: set `SpinetinglerProgress.Enabled = false` on the server first.
+- `src/ReplicatedStorage/EntityModels.rbxm` is out of date (still has Dig and the old Demon, no Watcher/Dormeur): connecting Rojo puts those old
+  previews back in Studio. Re-export it from Studio (right-click EntityModels > Save to File).
 
-## Singing Cultist (catacombs) and Angered Demon (caves)
-- Both are anchored models moved by the server with PivotTo; clients pose the Motor6Ds from
-  attributes (`State`, `T0`, `Pose`). They face -Z, so a plain `CFrame.Angles` pitch tips a joint
-  BACKWARDS: both modules negate pitch (`A()` in DemonModel, `pose()` in CultistModel).
-- Cultist: one statue per catacomb stretch (rooms 110-140, 210-240...), weeping angel. Sets
-  `ServerStorage` attribute `CultistActive` while hunting (BruteAI then chases at 18.9, 3 s grace).
-- Demon: cave stage 2 only (150-199), spawns once every living player is in 155+. Normal 25,
-  angered 38 (= SpinetinglerSprint SPRINT_SPEED). Kill = `KilledBy = "Demon"` + Health 0, so the
-  death screen, spectating and SpinetinglerRevive work as usual; then it retreats 5 rooms.
-  Frantic breathing (DemonClient) reads Dig's `Dig` tag + `Root`/`State` attributes; Dig is untouched.
-- Both route with PathfindingService; routes between rooms need the planks' PassThrough
-  PathfindingModifier (added by BruteAI, CultistAI and DemonAI).
+## Singing Cultist (catacombs)
+- An anchored model moved by the server with PivotTo; clients pose the Motor6Ds from attributes (`State`, `T0`, `Pose`). It faces -Z, so a
+  plain `CFrame.Angles` pitch tips a joint BACKWARDS: the module negates pitch (`pose()` in CultistModel).
+- One statue per catacomb stretch (rooms 110-140, 210-240...), weeping angel. Sets `ServerStorage` attribute `CultistActive` while hunting
+  (BruteAI then chases at 18.9, 3 s grace). It routes with PathfindingService; routes between rooms need the planks' PassThrough
+  PathfindingModifier (added by BruteAI and CultistAI).
 - Revive markers: SpinetinglerRevive tags them `ReviveMarker`; SpinetinglerReviveMarker draws them.
 
 ## Death, revive and the round start
@@ -194,7 +197,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   shake for nearby viewers. All parts are local, anchored, CanCollide/CanQuery/CanTouch off, in
   `workspace.BloodFx`, capped (MAX_STAINS, MAX_BURSTS), Debris-cleaned. Textures are uploaded images made
   by `assets/BloodFx/make_textures.py` (greyscale + alpha, tinted crimson in code); sounds are Pro Sound Effects.
-- Monster kill scripts (DigClient, WallCrawlerClient, HorrorDeathScreen, DemonAI) hand the camera
+- Monster kill scripts (WallCrawlerClient, HorrorDeathScreen, DemonClient) hand the camera
   back when the victim is only `Downed`.
 - The brute's death scare (HorrorDeathScreen `bruteScare`, tuned in `SCARE`) is staged on a local clone of
   `ReplicatedStorage.BrutePuppet`, posed by `BruteClips.posePuppet`. It plays when the brute is near OR hit you
@@ -279,15 +282,14 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   per room, and anything read before the lock is Normal. (Rooms/ore built before the lock, rooms 1-6 or so, are Normal.)
 - Where each multiplier acts:
   spawn: BruteAI reappear chance / rooms underground (fewer) / chase rooms (more); FrightAI per-room chance; CultistAI
-  hunt grace + return time (still one statue per stretch); DigAI first wait + gap; DemonAI retreat rooms (still once
-  per stage); WallCrawlerAI attack gaps, first delay, per-player cooldown; MimicAI spawn delay + throw gaps (still
+  hunt grace + return time (still one statue per stretch); the cave encounter isn't scaled (fixed rooms); WallCrawlerAI attack gaps, first delay, per-player cooldown; MimicAI spawn delay + throw gaps (still
   MAX_REVEALS); MansionAI spawn delay + stalk cooldown.
   damage: scaled ONCE, by each monster where it hits (not in SpinetinglerRevive, so the KilledBy marking stays right):
   Brute, Fright, Mimic limbs, WallCrawler grab, Sakasama catch, Cultist scare (never downs). Kills meant to kill (Demon,
-  Dig, Host, found in a mansion hide) still kill. AxeBlock / ModService absorb / Brawler guard see the scaled drop.
+  Host, found in a mansion hide) still kill. AxeBlock / ModService absorb / Brawler guard see the scaled drop.
   speed: every chase/hunt speed (Brute incl. cultist pace, Cultist, Demon, WallCrawler lurk, Mimic chase, Sakasama
   roam/search/chase/crawl); never sped up past 38. detection: Brute hearing + direct range, Fright look range, Cultist
-  direct, Dig trigger, Demon direct/anger/calm, WallCrawler detect, Mimic reveal/direct, Sakasama vision/hear/close.
+  direct, WallCrawler detect, Mimic reveal/direct, Sakasama vision/hear/close.
   stamina: SpinetinglerSprint `applyClassStamina` (after Scout x1.2 and chest +20, re-run on Class/Mod_chest/Difficulty).
   healing: revive health (SpinetinglerRevive) and the Studio-only `StarterCharacterScripts.Health` regen.
   resources: TombGenerator SYRINGE_CHANCE; Studio-only OreSystem pieces per deposit (`count`, never below 1; Miner bonus
@@ -394,7 +396,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 ## Stone Maze (room 201) and the Wall Crawler
 - `ReplicatedStorage.Biomes` sets the maze room (MAZE_FROM/MAZE_TO, both 201) and which monsters each
   biome allows. Every monster script asks `Biomes.allows("<Name>", room)` (BruteAI, CultistAI, FrightAI;
-  DemonAI/DigAI are already limited to 150-199 / Dirt Tunnels). New monsters must do the same.
+  EncounterAI only runs in cave rooms). New monsters must do the same.
 - TombGenerator builds room 201 (spec kind "maze") as ONE big room, MAZE_SIZE x MAZE_SIZE normal rooms
   (3.6 = 324 x 324 studs since 19 Dec 2026, MAZE_CELLS 15 x 15 corridors, pitch 21.07, ~18 studs clear: four abreast;
   walls MAZE_WALL_T 3, MAZE_H 36 high, its own ceiling; the rest of the tombs keep H = 26).
@@ -519,7 +521,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   behaviour, field notes, discovery radius, preview camera). The text must match what the scripts do.
 - Previews: `ReplicatedStorage.EntityModels` (`src/ReplicatedStorage/EntityModels.rbxm`), one anchored,
   script-free Model per creature named after the entry's `model`, facing -Z, feet on the origin. They were
-  baked in Studio from the real rigs/modules (BruteRig, CultistModel, DemonModel, DigModel, MimicModel,
+  baked in Studio from the real rigs/modules (BruteRig, CultistModel, the Watcher and Demon CreatureRigs, MimicModel,
   FrightModel, WallCrawlerModel) with their joints flattened. (The Wall of Flesh was removed on 17 Dec 2026: its
   module, client, registry entry and preview are gone from both places; the repo's EntityModels.rbxm may still hold its
   preview, harmless since only registry entries are drawn.) Re-bake if a creature's look changes.
@@ -564,7 +566,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Brawler: `ClassService.guard` is called from SpinetinglerRevive's HealthChanged before it downs anyone:
   one blow that would down them (a drop >= guardMinHit, or no other damage in guardDotGap) leaves them at
   guardHealth, then guardGrace seconds of immunity (the rest of the same attack). Not damage over time, not
-  `guardIgnores` kills (Demon, Dig, Host). Once per run.
+  `guardIgnores` kills (Demon, Host). Once per run.
 - Scout: SpinetinglerSprint (ClassConfig.stamina) and SpinetinglerExitMarker (exitLinger, exitRange).
   Carpenter: TombGenerator chopBarrier takes `ClassService.chopPower` off HitsLeft (3 -> 2 blows).
   Miner: Studio-only `OreSystem` (axeHit: `ClassService.oreBonus` credit, extra piece when it reaches 1,

@@ -55,7 +55,7 @@ local SOUND = { -- (all already used elsewhere in the project)
 	crackle = "rbxassetid://9118770347",
 }
 local TRACK_NAMES = {
-	Brute = "BRUTE", Fright = "FRIGHT", Cultist = "CULTIST", Demon = "DEMON", Dig = "DIG",
+	Brute = "BRUTE", Fright = "FRIGHT", Cultist = "CULTIST", Demon = "DEMON",
 	Mimic = "MIMIC", Sakasama = "SAKASAMA", TheHost = "THE HOST", WallCrawler = "CRAWLER",
 }
 local STUDS_TO_M = 0.28

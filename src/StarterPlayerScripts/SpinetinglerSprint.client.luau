@@ -445,6 +445,18 @@ player:GetAttributeChangedSignal("BoostAt"):Connect(function()
 	kickVel -= 40
 end)
 
+-- The Demon has got up behind you (EncounterAI): a full bar, and it doesn't drain until this server time
+local adrenalineUntil = 0
+player:GetAttributeChangedSignal("Adrenaline"):Connect(function()
+	local at = player:GetAttribute("Adrenaline")
+	adrenalineUntil = type(at) == "number" and at or 0
+	if adrenalineUntil > 0 then
+		stamina = MAX_STAMINA
+		exhausted = false
+		regenTimer = 0
+	end
+end)
+
 -- The server bumps this attribute when a stamina syringe is used
 player:GetAttributeChangedSignal("SyringeUsed"):Connect(function()
 	stamina = MAX_STAMINA
@@ -650,7 +662,7 @@ local function step(dt)
 	wasSprinting = wantSprint
 	if STAMINA_ENABLED then
 		if wantSprint then
-			if os.clock() >= boostUntil then
+			if os.clock() >= boostUntil and workspace:GetServerTimeNow() >= adrenalineUntil then
 				stamina = math.max(0, stamina - DRAIN * dt)
 			end
 			regenTimer = REGEN_DELAY

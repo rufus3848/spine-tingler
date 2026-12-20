@@ -94,7 +94,7 @@ local GROUND_FX = true -- false = no dust, stones or rumble
 local GROUND_FX_DUST_COLOR = Color3.fromRGB(64, 57, 49) -- dirty grey-brown
 local GROUND_FX_DUST_DARK = Color3.fromRGB(38, 34, 30) -- what the dust darkens to as it fades
 local GROUND_FX_STONES = 10 -- small stones thrown up (half at the start, half at the impact)
-local GROUND_FX_RUMBLE = "rbxassetid://9112775181" -- the low rumble while it rises (Dig's tunnelling rumble)
+local GROUND_FX_RUMBLE = "rbxassetid://9112775181" -- the low rumble while it rises (a deep earth rumble)
 local GROUND_FX_RUMBLE_VOLUME = 1.4
 local GROUND_FX_IMPACT = "rbxassetid://9120950231" -- the heavy thud when its body is fully out
 local GROUND_FX_IMPACT_VOLUME = 1.2

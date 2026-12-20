@@ -137,7 +137,7 @@ AxeConfig.BLOCK_COOLDOWN = 3 -- seconds after a blocked blow before you can rais
 AxeConfig.BLOCK_GRACE = 0.6 -- seconds after a block when the rest of the same attack can't hurt you
 AxeConfig.BLOCK_MIN_HIT = 10 -- a drop smaller than this soon after another (bleeding, fire...) can't be blocked
 AxeConfig.BLOCK_DOT_GAP = 1.0 -- ...where "soon" is this many seconds
-AxeConfig.BLOCK_IGNORES = { Demon = true, Dig = true, Host = true } -- kill sequences an axe can't stop
+AxeConfig.BLOCK_IGNORES = { Demon = true, Host = true } -- kill sequences an axe can't stop
 AxeConfig.BLOCK_WALK_SPEED = 8 -- you shuffle while blocking (no sprinting or sliding)
 
 -- The guard in first person. Where your right hand holds the axe (studs from the camera: right, up,

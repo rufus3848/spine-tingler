@@ -90,7 +90,7 @@ local PASSAGE_MAX_LENGTH = 3 -- a run of passages is 1..this many rooms long
 local PASSAGE_MIN_WIDTH = 6 -- studs; the narrowest tunnels
 local PASSAGE_MAX_WIDTH = 9
 local PASSAGE_CEILING = 10 -- studs; low ceiling over the passages
-local CAVE_CHAMBER_CHANCE = 0.8 -- chance a cave cell opens into a small chamber halfway (where Dig can come up)
+local CAVE_CHAMBER_CHANCE = 0.8 -- chance a cave cell opens into a small chamber halfway (room to stand and look round)
 local BIG_ROOM_CHANCE = 0.2 -- chance that a huge room begins here (long halls and 2x2 grand halls)
 local SYRINGE_CHANCE = 0.06 -- chance each new room (after the first) has a stamina syringe: about 1 room in 16
 local LOOSE_BONES = 0.4 -- how many loose bones lie around (floors, piles, tunnels, graves); 1 = the old amount

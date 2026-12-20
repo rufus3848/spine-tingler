@@ -896,7 +896,7 @@ end
 -- the scare itself: the brute in your face, or (killed by something with its own scare) nothing
 -- extra, or a red flash
 local function playScare(char, cam)
-	local killedBy = char:GetAttribute("KilledBy") -- (Dig, the demon... already did their own scare)
+	local killedBy = char:GetAttribute("KilledBy") -- (the demon... already did its own scare)
 	local brute = not killedBy and findBrute(char)
 	if not killedBy and (brute or os.clock() - lastBruteHit < BRUTE_KILL_WINDOW) then
 		-- tell any other scare on this screen (a Fright pinning you) to let go of the camera first
@@ -1071,10 +1071,10 @@ local function playScare(char, cam)
 		tint.BackgroundTransparency = 1
 	elseif char:GetAttribute("KilledBy") == "Demon" then
 		-- the demon plays its own kill (DemonClient): let it finish, no second scream over it
-		local K = require(game:GetService("ReplicatedStorage"):WaitForChild("DemonModel")).KILL
+		local K = require(game:GetService("ReplicatedStorage"):WaitForChild("EncounterConfig")).KILL
 		task.wait(K.length - K.strike)
 	elseif char:GetAttribute("KilledBy") then
-		-- (Dig plays its own: DigClient)
+		-- (it plays its own)
 		task.wait(0.8)
 	else
 		-- nothing to show: dim red flash
@@ -1102,7 +1102,7 @@ local function runScare(char, downed)
 	end
 
 	if downed then
-		-- Dig and the demon hand the camera back themselves; after the brute's (or the red
+		-- the demon hands the camera back itself; after the brute's (or the red
 		-- flash) it's ours to give back
 		if not char:GetAttribute("KilledBy") and char:GetAttribute("Downed") then
 			local hum = char:FindFirstChildOfClass("Humanoid")
