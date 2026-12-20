@@ -14,8 +14,9 @@
 	down there losing his mind. You never see him. He mutters, laughs, sobs, coughs,
 	always somewhere behind you, so quiet you're not sure you heard it. The longer you
 	stay, the closer he gets and the less he stops, until it's all at once, round your
-	head. Then nothing at all for a while, and it starts again. (The Watcher's own
-	cough and whisper are made to hide among these: EncounterConfig.)
+	head. Then nothing at all for a while, and it starts again. The Watcher's own
+	cough and whisper are made to hide among these (EncounterConfig), and every so often
+	his EXACT cough comes from the exact same place, and nobody comes.
 
 	In the Stone Maze (room 200) cold wind moans down the corridors, the
 	fog closes in grey, and the walls creak, settle and scratch. Some of that
@@ -25,9 +26,14 @@
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local CollectionService = game:GetService("CollectionService")
 local TweenService = game:GetService("TweenService")
 local Debris = game:GetService("Debris")
 local SoundService = game:GetService("SoundService")
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Encounter = require(ReplicatedStorage:WaitForChild("EncounterConfig"))
+local EncounterSound = require(ReplicatedStorage:WaitForChild("EncounterSound"))
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -96,6 +102,7 @@ local MAD_FAR = { 34, 9 } -- studs away: the same
 local MAD_TIME = 80 -- seconds from calm to his worst
 local MAD_LOUD = 1.7 -- how loud he is (all of him: keep it under the Watcher's cough)
 local MAD_CLOSE_CHANCE = 0.22 -- how often it's right behind you instead
+local FALSE_COUGH = { 18, 40 } -- seconds between false alarms: the Watcher's own cough, with no Watcher
 local MAD_FIT = 5 -- how many at once when he breaks
 local MAD_SILENCE = { 9, 15 } -- and then nothing, not even the drone, for this long
 -- how the air looks in the caves (the catacomb look is whatever the server set)
@@ -250,7 +257,7 @@ local function oneShot(z, at, pickOverride)
 end
 
 --// THE MAN IN THE CAVES -------------------------------------------------
-local mad = { nerve = 0, nextAt = 0, quietUntil = 0, last = nil }
+local mad = { nerve = 0, nextAt = 0, quietUntil = 0, coughAt = 0, last = nil }
 
 -- one sound from him: behind you (never where you're looking), or right at your ear
 local function madSound(close)
@@ -267,9 +274,36 @@ local function madSound(close)
 	oneShot("cave", cam.Position + back * dist, { pick[1], pick[2] * MAD_LOUD, pick[3], pick[4] })
 end
 
+-- the Watcher's cough, exactly as he does it (same recordings, same place, same loudness). Not while he's really here
+local function falseCough()
+	if workspace:FindFirstChild("WatcherCoughAt") or #CollectionService:GetTagged("Demon") > 0 then
+		return
+	end
+	local mouth = Instance.new("Part")
+	mouth.Name = "FalseCoughAt"
+	mouth.Size = Vector3.new(0.2, 0.2, 0.2)
+	mouth.Transparency = 1
+	mouth.Anchored, mouth.CanCollide, mouth.CanQuery, mouth.CanTouch = true, false, false, false
+	mouth.Parent = workspace
+	local at = CFrame.new(Encounter.COUGH_AT * Vector3.new(math.random() < 0.5 and -1 or 1, 1, 1))
+	mouth.CFrame = workspace.CurrentCamera.CFrame * at
+	EncounterSound.play("WatcherCough", mouth)
+	local follow = RunService.RenderStepped:Connect(function() -- (it stays behind you as you turn, like his)
+		mouth.CFrame = workspace.CurrentCamera.CFrame * at
+	end)
+	task.delay(4, function()
+		follow:Disconnect()
+		mouth:Destroy()
+	end)
+end
+
 local function madness(now, dt)
 	if now < mad.quietUntil then
 		return
+	end
+	if now >= mad.coughAt then
+		mad.coughAt = now + FALSE_COUGH[1] + math.random() * (FALSE_COUGH[2] - FALSE_COUGH[1])
+		falseCough()
 	end
 	setBed(caveBed, true)
 	mad.nerve = math.min(1, mad.nerve + dt / MAD_TIME)
@@ -310,6 +344,7 @@ RunService.Heartbeat:Connect(function(dt)
 	else
 		setBed(caveBed, false)
 		mad.nerve, mad.quietUntil, mad.nextAt = 0, 0, os.clock() + 6
+		mad.coughAt = os.clock() + FALSE_COUGH[1]
 	end
 	setAir((z == "cave" and "cave") or (z == "maze" and "maze") or (z == "mansion" and "mansion") or "stone")
 	if z and os.clock() >= nextShot then

@@ -5,10 +5,11 @@
 	everything and keeps the time), ReplicatedStorage > EncounterConfig, CreatureRig, WatcherClipData and CreatureRigs.Watcher.
 
 	Everyone in an encounter gets their own Watcher, on their own screen, down the tunnel from their own eyes:
-	- A dying man's cough behind you, among the cave's own noises, "don't move" whispered in your ear, one second of drone, then nothing at all.
+	- A dying man's cough behind you, among the cave's own noises, "don't move" whispered in your ear, half a second of drone, then nothing at all.
 	- The dark blinks, and he is far down the tunnel, looking at you. The whole game goes quiet but your own heart.
 	  Every time the light fails he's closer, until he's right in front of you. Your view closes in on him.
-	- You kept still: he folds up backwards into the dark. Then something breathes out behind you.
+	- You kept still: he folds up backwards into the dark. Then something breathes out behind you, while your eyes, the
+	  light and the caves ease back to normal.
 	- Somebody didn't: a beat of nothing, then he comes at your face from wherever he was (his Blender clip "Scare"),
 	  and when you can see again you're looking the way out, in silence. What gets up behind you is DemonClient's.
 	Whatever happens (you die, the server stops it, time runs out) the camera, light, colour and sounds are given back.
@@ -241,10 +242,10 @@ local function appear()
 	smoke:Emit(26)
 	for _, l in ipairs({ { RIM, 3, 8.2 }, { FILL, -3, 5.4 } }) do
 		local p = part("WatcherLight")
-		table.insert(W.lights, { part = p, along = l[2], up = l[3] })
 		local lamp = Instance.new("PointLight")
 		lamp.Color, lamp.Brightness, lamp.Range, lamp.Shadows = l[1].color, l[1].brightness, l[1].range, false
 		lamp.Parent = p
+		table.insert(W.lights, { part = p, along = l[2], up = l[3], lamp = lamp, bright = lamp.Brightness })
 	end
 end
 
@@ -339,7 +340,7 @@ local function update(dt)
 
 	if w.phase == "Warning" then
 		-- behind you, wherever you turn
-		w.mouth.CFrame = camera.CFrame * CFrame.new(w.side * 5, -0.3, 8)
+		w.mouth.CFrame = camera.CFrame * CFrame.new(C.COUGH_AT * Vector3.new(w.side, 1, 1))
 		local dark = math.clamp((t - C.COUGH) / C.DRONE, 0, 1)
 		if not w.whispered and t >= C.WHISPER then
 			w.whispered = true
@@ -424,18 +425,23 @@ local function update(dt)
 		if w.phase == "Leaving" then
 			local g = serverTime() - w.passAt
 			black.BackgroundTransparency = 1
-			camera.FieldOfView += (w.fov - camera.FieldOfView) * math.min(1, dt * 3)
 			if g > 1.05 and not w.behind then
 				w.behind = part("WatcherBehind")
 				w.behind.CFrame = camera.CFrame * CFrame.new(0.5, -0.2, 1.4)
 				w.sounds.behind = Sounds.play("WatcherBehind", w.behind)
 			end
 			rig:fadeTo(math.clamp((g - 0.5) / 0.45, 0, 1))
-			for _, e in ipairs(edges) do
-				e.BackgroundTransparency = math.min(1, e.BackgroundTransparency + dt)
+			local k = math.clamp(g / C.FADE, 0, 1)
+			k = k * k * (3 - 2 * k) -- (everything on one slow curve, so there's no moment you could call the end)
+			for i, e in ipairs(edges) do
+				e.BackgroundTransparency = w.was.edges[i] + (1 - w.was.edges[i]) * k
 			end
-			grade.Saturation *= math.exp(-dt * 4)
-			if g > C.RELEASE then
+			grade.Saturation, grade.Contrast, grade.Brightness = w.was.saturation * (1 - k), w.was.contrast * (1 - k), w.was.brightness * (1 - k)
+			camera.FieldOfView = w.was.fov + (w.fov - w.was.fov) * k
+			for _, l in ipairs(w.lights) do
+				l.lamp.Brightness = l.bright * math.clamp(1 - g / 1.2, 0, 1)
+			end
+			if g > C.FADE then
 				cleanup()
 				return
 			end
@@ -494,7 +500,12 @@ function ON.pass(id, t0)
 		W.phase, W.passAt = "Leaving", t0
 		W.rig:play("Vanish", { fade = 0.12 })
 		for _, s in pairs(W.sounds) do
-			s:stop(0.2)
+			s:stop(1.6)
+		end
+		Sounds.hush(1, C.FADE) -- (the caves come back up from nothing)
+		W.was = { fov = camera.FieldOfView, saturation = grade.Saturation, contrast = grade.Contrast, brightness = grade.Brightness, edges = {} }
+		for i, e in ipairs(edges) do
+			W.was.edges[i] = e.BackgroundTransparency
 		end
 		table.clear(W.sounds)
 		W.sounds.vanish = Sounds.play("WatcherVanish", SoundService)
@@ -538,6 +549,9 @@ end
 
 ON["end"] = function(id)
 	if W and W.id == id then
+		if W.phase == "Leaving" then
+			return -- still easing back to normal: it finishes by itself
+		end
 		cleanup()
 	end
 	Sounds.hush(1, 2)

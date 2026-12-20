@@ -141,7 +141,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 ## The cave encounter: the Watcher, then the Demon (20 Dec 2026; replaced Dig and the old wandering Demon)
 - Every number and sound id: `ReplicatedStorage.EncounterConfig`. Cave rooms 60, 70, 80, 90, 150, 160... once each per run
   (FIRST_ROOM, EVERY). Passing a due room during another encounter (or within REST 12 s of one) makes it wait, not skip.
-- `ServerScriptService.EncounterAI`, one state machine, one encounter at a time: Warning (cough + "don't move" whisper 3 s, drone exactly 1 s) > Observe
+- `ServerScriptService.EncounterAI`, one state machine, one encounter at a time: Warning (cough + "don't move" whisper 2.1 s, drone 0.5 s) > Observe
   (4 s; the first SETTLE 0.7 s is for stopping and crouching) > Released, or Scare (a SNAP of nothing, the lunge, HUSH; EVERYONE in it, never damage) > Grace (5 s) > Chase <> Kill >
   Leaving > Idle. In it = everyone within TOGETHER (1) room of whoever walked in. Judged by the server: character `Crouching`,
   not `Sliding`, and MOVE_LIMIT / SPEED_LIMIT on its own measure of their position.
@@ -155,7 +155,9 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   held by `EncounterSound.preload()`: a dropped Sound is unloaded again and plays late. `AssetService:SearchAudio` searches the libraries.
 - Cave ambience (SpinetinglerAmbience, CAVE_BED / CAVE_SHOTS / MAD*): an unseen man going mad, always behind you, nearer and more often over MAD_TIME 80 s,
   then everything at once and total silence, and again. Quiet on purpose (about 0.01-0.03 heard). The Watcher's cough and whisper are tuned to about
-  twice that (0.04-0.05) so you have to listen for them, and the man coughs too: keep that ratio if you change either (MAD_LOUD, EncounterConfig.SOUNDS).
+  twice that (cough 0.04) or below it (whisper, about 0.02), so you have to listen for them: keep that ratio if you change either (MAD_LOUD,
+  EncounterConfig.SOUNDS). Every FALSE_COUGH 18-40 s the EXACT WatcherCough plays from the exact same place (COUGH_AT) with no Watcher: change one, change both.
+- After a pass WatcherClient eases everything back over FADE 5.5 s by itself and ignores the server's "end" meanwhile.
 - Remote `Encounter` (server -> client only): "warning" | "here" | "pass" | "scare" | "kill" | "end". Player attribute `Adrenaline` (server time until which
   stamina doesn't drain; SpinetinglerSprint also refills it when set). `workspace.Demon` (tag `Demon`) is one invisible `Root` part with State, T0,
   Target, Victim; `DemonClient` draws the creature there. `WatcherClient` draws each player their own Watcher.

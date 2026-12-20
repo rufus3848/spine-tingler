@@ -26,14 +26,15 @@ C.EVERY = 10
 C.TOGETHER = 1 -- players within this many rooms of whoever walked in are in it together
 
 -- The Watcher (seconds)
-C.COUGH = 3
-C.WHISPER = 1.15 -- when the whisper starts, under the cough (you hear the words about 0.6 s later)
-C.DRONE = 1
+C.COUGH = 2.1
+C.COUGH_AT = Vector3.new(5, -0.3, 8) -- where the cough comes from: behind you, to one side or the other (the false alarms too)
+C.WHISPER = 0.8 -- when the whisper starts, under the cough (you hear the words about 0.6 s later)
+C.DRONE = 0.5
 C.OBSERVE = 4
 C.SETTLE = 0.7 -- of those four seconds, how long you have to stop and get down before it judges you
 C.MOVE_LIMIT = 1.1 -- studs: further than this from where you were when it started judging = you moved
 C.SPEED_LIMIT = 2.2 -- studs a second: faster than this = you moved (a crouched step is 7)
-C.DARK = 0.4 -- how long it's pitch black and silent before he's there
+C.DARK = 0.25 -- how long it's pitch black and silent before he's there
 C.WATCHER_FAR = 30 -- studs down the tunnel he first stands (nearer if it bends before that)
 C.CLOSER = { { 1.5, 1.95, 0.62 }, { 2.5, 2.85, 0.36 }, { 3.35, 3.55, 0 } } -- when the light fails (between these seconds) and how much of the distance is left after
 C.WATCHER_DISTANCE = 6.5 -- studs: as close as he comes (and where his jumpscare starts: it's animated for exactly this)
@@ -42,6 +43,7 @@ C.WATCHER_SCARE = 1.34 -- how long its jumpscare lasts
 C.WATCHER_HIT = 0.265 -- when it reaches your face (the scream in the sound is here too)
 C.HUSH = 0.9 -- dead silence after it, before the Demon
 C.RELEASE = 2.6 -- after a pass: he goes, and then the breath behind you
+C.FADE = 5.5 -- and this long for your eyes, the light and the sound of the caves to ease back to normal
 
 -- The Demon's head start for you
 C.GRACE = 5
@@ -82,12 +84,12 @@ C.SOUNDS = {
 	WatcherCough = {
 		{ 9116461801, 0.15, speed = 0.8, start = 0.3, length = 1.75, echo = true }, -- a man coughing his lungs up, slowed
 		{ 9126167604, 0.05, speed = 0.72, start = 1.2, length = 1.5, echo = true }, -- wet, underneath it
-		{ 9120659004, 0.6, speed = 0.85, delay = 1.5, length = 1.5 }, -- and the wheeze trying to get its air back
+		{ 9120659004, 0.6, speed = 0.85, delay = 1.5, length = 0.8 }, -- and the wheeze trying to get its air back
 	},
-	WatcherWhisper = { { 116162208114087, 0.13 } }, -- "don't move" (made for this: no library has it)
+	WatcherWhisper = { { 116162208114087, 0.05 } }, -- "don't move" (made for this: no library has it)
 	WatcherDrone = { -- everything sucked out of the room, then cut off
-		{ 9126102694, 0.5, start = 0.75, length = 1 },
-		{ 9112840575, 1.2, start = 2, length = 1 },
+		{ 9126102694, 0.5, start = 1.2, length = 0.5 },
+		{ 9112840575, 1.2, start = 2, length = 0.5 },
 	},
 	WatcherAppear = { { 9120575390, 1, speed = 0.9, echo = true } }, -- a bowed waterphone
 	WatcherCloser = { -- the light fails
@@ -99,7 +101,7 @@ C.SOUNDS = {
 	Dread = { { 9112840575, 1.1, start = 4, looped = true } }, -- an oppressive low presence
 	Heart = { { 9126087850, 2, speed = 0.8 }, { 9126087850, 1.3, speed = 0.72, delay = 0.2 } },
 	WatcherVanish = { { 9114039650, 4, start = 1.5, length = 1.8 }, { 9125442175, 1 } }, -- a voice, backwards
-	WatcherBehind = { { 9114573457, 6, start = 3.4, length = 3.6 } }, -- a long breath out, on your neck
+	WatcherBehind = { { 9114573457, 6, start = 3.4 } }, -- a long breath out, on your neck
 	WatcherScare = { -- loudest at WATCHER_HIT (0.265)
 		{ 9120769331, 1, start = 0.06, length = 1.3 }, -- a sonic boom
 		{ 1841093255, 1.2, start = 0.17, length = 1.3 }, -- a film horror hit
