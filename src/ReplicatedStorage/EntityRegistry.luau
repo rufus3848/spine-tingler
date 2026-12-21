@@ -62,10 +62,10 @@ EntityRegistry.ENTRIES = {
 		radius = 50,
 		model = "Cultist",
 		view = { yaw = 180, pitch = -4, zoom = 1 },
-		description = "A tall stone statue of a cloaked figure, head bowed, twice your height. Two pinpricks of red "
-			.. "burn deep inside the hood. Every time you look back it is standing in some new, worse pose.",
+		description = "A tall stone statue of a cloaked figure, head bowed, twice your height. Awake, it wears a long "
+			.. "mask of cracked clay with the jaw tied on, and there is only a throat behind it. Every time you look back it is standing in some new, worse pose.",
 		behaviour = "Each stretch of catacombs from room 110 onward keeps one statue. Walk past its room and it wakes.\n\n"
-			.. "It never moves while anyone is looking at it. Look away and it runs at you on wet, slapping feet, singing a "
+			.. "It never takes a step while anyone is looking at it. Look away and it runs at you on wet, slapping feet, singing a "
 			.. "hymn as it comes.\n\nWhen it reaches you it doesn't strike. It slips round behind your back and follows you "
 			.. "there, silent except for the faintest breath. Turn round and it is in your face, and you are left on half "
 			.. "your health. Then it is gone, and a while later it is a statue again somewhere behind you. Once everyone "

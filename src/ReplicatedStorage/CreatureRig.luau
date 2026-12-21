@@ -4,13 +4,16 @@
 	ModuleScript in ReplicatedStorage, used by WatcherClient and DemonClient. Client only.
 
 	ReplicatedStorage.CreatureRigs.<Name> is a Model standing on the origin facing -Z: one skinned MeshPart with its
-	Bones (assets/WatcherDemon). ReplicatedStorage.<Name>ClipData holds the clips, sampled from Blender: for every frame,
+	Bones (assets/WatcherDemon), or several that share a skeleton (the Singing Cultist, assets/SingingCultist). A MeshPart
+	without Bones rides on the bone named in its `Rides` attribute. ReplicatedStorage.<Name>ClipData holds the clips, sampled from Blender: for every frame,
 	each bone's turn relative to its parent. This poses the Bones from them every frame (no animation assets, nothing
 	over the network) and puts the burning white eyes in the head.
 
 	local rig = CreatureRig.new("Demon", workspace)
 	rig:play("Scream", { fade = 0.15, at = 0.8 })   -- once, or round and round if the clip loops
 	rig:step(dt, cframe, phase?)                     -- every frame; `phase` (0-1) drives the clip by distance instead of time
+	rig.layers.Breathe = { t = seconds, w = 0-1 }    -- a looping clip laid over whatever is playing (as its change from its first frame)
+	rig.turns.Jaw = Vector3                          -- one bone turned a bit further, by hand (a rotation vector, model axes)
 	rig:point("Head") > Vector3                      rig:destroy()
 ]]
 
@@ -25,6 +28,7 @@ CreatureRig.__index = CreatureRig
 local EYES = {
 	Watcher = { at = Vector3.new(0.205, 6.16, -0.755), size = 0.13 },
 	Demon = { at = Vector3.new(0.165, 6.17, -0.965), size = 0.075 },
+	-- (the Singing Cultist's eyes are wet black glass in its mesh: nothing glows)
 }
 --// END CONFIG --------------------------------------------------
 
@@ -36,7 +40,6 @@ local function load(name)
 	end
 	local data = require(ReplicatedStorage:WaitForChild(name .. "ClipData"))
 	local template = ReplicatedStorage:WaitForChild("CreatureRigs"):WaitForChild(name)
-	local mesh = template:FindFirstChildWhichIsA("MeshPart", true)
 	local rest = {} -- [bone name] = its rest frame in model space
 	local function walk(parent, cf)
 		for _, b in ipairs(parent:GetChildren()) do
@@ -46,7 +49,11 @@ local function load(name)
 			end
 		end
 	end
-	walk(mesh, template:GetPivot():ToObjectSpace(mesh.CFrame))
+	for _, p in ipairs(template:GetDescendants()) do
+		if p:IsA("MeshPart") then
+			walk(p, template:GetPivot():ToObjectSpace(p.CFrame))
+		end
+	end
 	local c = { template = template, rest = rest, names = data.BONES, fps = data.FPS, clips = {}, data = data }
 	for _, n in ipairs(data.BONES) do
 		assert(rest[n], ("CreatureRig: %s has no bone %s"):format(name, n))
@@ -84,7 +91,8 @@ local function clip(c, name)
 		pose[1] = CFrame.new(turn[1]:VectorToObjectSpace(vec(0) / 2000)) * pose[1]
 		frames[f + 1] = pose
 	end
-	k = { frames = frames, n = src.frames, loop = src.loop, length = src.frames / c.fps }
+	local fps = src.fps or c.fps
+	k = { frames = frames, n = src.frames, loop = src.loop, fps = fps, length = src.frames / fps }
 	c.clips[name] = k
 	return k
 end
@@ -106,20 +114,30 @@ function CreatureRig.new(name, parent)
 	local c = load(name)
 	local model = c.template:Clone()
 	local mesh = model:FindFirstChildWhichIsA("MeshPart", true)
-	local self = setmetatable({ model = model, mesh = mesh, c = c, bones = {}, pose = {}, t = 0, blend = 1, eyes = {} }, CreatureRig)
-	self.offset = model:GetPivot():ToObjectSpace(mesh.CFrame)
+	local self = setmetatable({ model = model, mesh = mesh, c = c, bones = {}, pose = {}, t = 0, blend = 1, eyes = {}, meshes = {}, riders = {}, layers = {}, turns = {} }, CreatureRig)
+	local index = {}
 	for i, n in ipairs(c.names) do
-		self.bones[i] = mesh:FindFirstChild(n, true)
+		self.bones[i] = {} -- (the same bone, in every mesh that has it)
 		self.pose[i] = CFrame.identity
+		index[n] = i
 	end
+	self.index = index
 	for _, p in ipairs(model:GetDescendants()) do
 		if p:IsA("BasePart") then
 			p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch = true, false, false, false
+			local offset, rides = model:GetPivot():ToObjectSpace(p.CFrame), p:GetAttribute("Rides")
+			if rides then
+				table.insert(self.riders, { part = p, bone = rides, at = c.rest[rides]:ToObjectSpace(offset) })
+			else
+				table.insert(self.meshes, { part = p, offset = offset })
+			end
+		elseif p:IsA("Bone") and index[p.Name] then
+			table.insert(self.bones[index[p.Name]], p)
 		end
 	end
 	local e = EYES[name]
 	local head = c.rest.Head
-	for _, side in ipairs({ -1, 1 }) do
+	for _, side in ipairs(e and { -1, 1 } or {}) do
 		local eye = Instance.new("Part")
 		eye.Name = "Eye"
 		eye.Shape = Enum.PartType.Ball
@@ -152,7 +170,7 @@ function CreatureRig:step(dt, cf, phase)
 	local k = self.clip
 	if k then
 		self.t += dt
-		local f = phase and phase * k.n or self.t * self.c.fps
+		local f = phase and phase * k.n or self.t * k.fps
 		f = k.loop and f % k.n or math.clamp(f, 0, k.n - 1)
 		local i = math.floor(f)
 		local a, b, u = k.frames[i + 1], k.frames[k.loop and (i + 1) % k.n + 1 or math.min(i + 2, k.n)], f - i
@@ -160,18 +178,49 @@ function CreatureRig:step(dt, cf, phase)
 			self.blend = math.min(1, self.blend + dt / self.fade)
 		end
 		local w = self.blend * self.blend * (3 - 2 * self.blend)
-		for j, bone in ipairs(self.bones) do
+		-- the layers over it: where each is in its loop
+		local over
+		for layer, o in pairs(self.layers) do
+			if o.w > 0.001 then
+				local l = clip(self.c, layer)
+				local lf = o.t * l.fps % l.n
+				local li = math.floor(lf)
+				over = over or {}
+				table.insert(over, { l.frames[1], l.frames[li + 1], l.frames[(li + 1) % l.n + 1], lf - li, o.w })
+			end
+		end
+		for j, bones in ipairs(self.bones) do
 			local p = a[j]:Lerp(b[j], u)
 			if w < 1 then
 				p = self.from[j]:Lerp(p, w)
 			end
 			self.pose[j] = p
-			bone.Transform = p
+			if over then
+				for _, o in ipairs(over) do
+					p *= CFrame.identity:Lerp(o[1][j]:Inverse() * o[2][j]:Lerp(o[3][j], o[4]), o[5])
+				end
+			end
+			local turn = self.turns[self.c.names[j]]
+			if turn and turn.Magnitude > 1e-4 then
+				local R = self.c.rest[self.c.names[j]].Rotation
+				p *= R:Inverse() * CFrame.fromAxisAngle(turn.Unit, turn.Magnitude) * R
+			end
+			for _, bone in ipairs(bones) do
+				bone.Transform = p
+			end
 		end
 	end
 	if cf then
 		self.cf = cf
-		self.mesh.CFrame = cf * self.offset
+		for _, m in ipairs(self.meshes) do
+			m.part.CFrame = cf * m.offset
+		end
+	end
+	for _, r in ipairs(self.riders) do
+		r.part.CFrame = self:frame(r.bone) * r.at
+	end
+	if #self.eyes == 0 then
+		return
 	end
 	-- the eyes ride on the head (worked out here: a Bone's world position is a frame behind)
 	local h = self:frame("Head")
@@ -182,12 +231,12 @@ end
 
 -- where a bone is right now, in the world
 function CreatureRig:frame(name)
-	local chain, b = {}, self.mesh:FindFirstChild(name, true)
+	local chain, b = {}, self.bones[self.index[name]][1]
 	while b and b:IsA("Bone") do
 		table.insert(chain, 1, b)
 		b = b.Parent
 	end
-	local cf = self.mesh.CFrame
+	local cf = b.CFrame
 	for _, x in ipairs(chain) do
 		cf = cf * x.CFrame * x.Transform
 	end
@@ -202,7 +251,11 @@ end
 function CreatureRig:fadeTo(x)
 	if self.shown ~= x then
 		self.shown = x
-		self.mesh.Transparency = x
+		for _, p in ipairs(self.model:GetDescendants()) do
+			if p:IsA("MeshPart") then
+				p.Transparency = x
+			end
+		end
 		for _, e in ipairs(self.eyes) do
 			e.part.Transparency = x > 0.97 and 1 or 0
 		end

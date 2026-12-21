@@ -2,7 +2,7 @@
 	SPINETINGLER - The Singing Cultist
 	------------------------------------------------------------
 	SETUP: Script in ServerScriptService. Needs ReplicatedStorage > CultistModel (ModuleScript),
-	StarterPlayerScripts > CultistClient (LocalScript) and the meshes in ServerStorage.CultistRig.
+	StarterPlayerScripts > CultistClient (LocalScript), which draws it (ReplicatedStorage.CreatureRigs.Cultist).
 
 	In every stretch of catacombs from room 110 on (110-149, 210-249, ...) one room holds a stone
 	statue of a tall cloaked cultist, head bowed. Once a player has gone past its room it wakes,
@@ -271,6 +271,7 @@ local function makeStatue(stretch, idx, cf)
 	model:SetAttribute("State", "Statue")
 	local root = model.PrimaryPart
 	c.sounds.chant = sound(CHANT_SOUND, root, CHANT_VOLUME, 0.92)
+	c.sounds.chant.Name = "Chant" -- (its jaw follows this on every screen: CultistClient)
 	c.sounds.run1 = sound(RUN_SOUNDS[1][1], root, RUN_SOUNDS[1][2], RUN_SOUNDS[1][3])
 	c.sounds.run2 = sound(RUN_SOUNDS[2][1], root, RUN_SOUNDS[2][2], RUN_SOUNDS[2][3])
 	c.sounds.breath = sound(BREATH_SOUND, root, BREATH_VOLUME, 0.8)
@@ -404,12 +405,14 @@ local function step(c, dt)
 		if seenAt(c.cf, model) then
 			setSounds(c, "seen")
 			c.moving = false
+			model:SetAttribute("Moving", false)
 			c.lastDist = nil -- (frozen in someone's sight isn't being stuck)
 			return
 		end
 		-- unseen: on the move. A new pose to be caught in next time (set now, while unseen).
 		if not c.moving then
 			c.moving = true
+			model:SetAttribute("Moving", true)
 			model:SetAttribute("Pose", CultistModel.HUNT_POSES[rng:NextInteger(1, #CultistModel.HUNT_POSES)])
 		end
 		setSounds(c, "hunt")
@@ -480,6 +483,8 @@ local function step(c, dt)
 			-- it's on you: behind your back it goes, where you can't see it
 			c.state, c.victim = "Behind", target
 			c.back = -flat(hrp.CFrame.LookVector).Unit
+			c.moving = false
+			model:SetAttribute("Moving", false)
 			model:SetAttribute("State", "Behind")
 			model:SetAttribute("Pose", "Reach")
 			dprint("behind " .. target.Name .. "'s back")

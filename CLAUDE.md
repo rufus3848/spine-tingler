@@ -80,8 +80,8 @@ identical extra ModificationConfig and ModService; all removed. After any Rojo c
   SpinetinglerSFX (`orePiece`, `oreDepleted`), falling back to its OreConfig sounds if SFX is missing. Since 13 Dec mining needs the axe:
   `OreConfig.ORES[ore].hits` blows per piece; OreSystem exposes `ServerStorage.OreAxe` (BindableFunction,
   `Invoke("hit", player, deposit)`), fires OreFx `"hit"` (model, ore, userId, progress) and the `oreHit` sound.
-- `ServerStorage.CultistRig` (Hood, Robe, ArmL, ArmR, HandL, HandR): a generated mesh, feet on the origin, facing -Z.
-  `CultistModel` adds joints, eyes and root in code.
+- `ServerStorage.CultistRig` and `ServerStorage.CultistPreviewOld`: the cultist (and its Entity Index preview) from before
+  21 Dec 2026, kept as backups; nothing uses them. The new one is `ReplicatedStorage.CreatureRigs.Cultist`.
 - `ServerStorage.PropModels`: prop meshes the generator clones by name (`prop()`, centred; `floorProp()`, standing); each is
   Model > `body` MeshPart + SurfaceAppearance. All 35 re-sculpted in Blender on 18 Dec 2026 (the old ones: `ServerStorage.RemovedProps`).
   Every visible thing in the tombs and caves is a mesh: no part-built fallbacks, so a missing prop is an error. Not redone
@@ -170,12 +170,17 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Testing (Studio only): `ServerStorage.EncounterDebug:Invoke("start", player) | ("state") | ("stop")`. `StudioTestService:ExecuteMultiplayerTestAsync(2, {})`
   from execute_luau (in a task.spawn) starts a server + 2 clients that list_roblox_studios then shows; end it with `EndTest` on the server.
   Playtests SAVE the real profile: set `SpinetinglerProgress.Enabled = false` on the server first.
-- `src/ReplicatedStorage/EntityModels.rbxm` is out of date (still has Dig and the old Demon, no Watcher/Dormeur): connecting Rojo puts those old
+- `src/ReplicatedStorage/EntityModels.rbxm` is out of date (still has Dig, the old Demon and the old Cultist, no Watcher/Dormeur): connecting Rojo puts those old
   previews back in Studio. Re-export it from Studio (right-click EntityModels > Save to File).
 
 ## Singing Cultist (catacombs)
-- An anchored model moved by the server with PivotTo; clients pose the Motor6Ds from attributes (`State`, `T0`, `Pose`). It faces -Z, so a
-  plain `CFrame.Angles` pitch tips a joint BACKWARDS: the module negates pitch (`pose()` in CultistModel).
+- Remade in Blender on 21 Dec 2026 (sources, asset ids and rebuild steps: `assets/SingingCultist/README.md`). The server moves an invisible
+  anchored Root (`CultistModel.build`) with PivotTo and sets attributes (`State`, `T0`, `Pose`, `Moving`, `Stone`); `CultistClient` draws
+  `ReplicatedStorage.CreatureRigs.Cultist` there with `CreatureRig` and the generated `CultistClipData` (about 2k characters under
+  Roblox's script limit: a new clip means sampling an old one less often). It faces -Z.
+- The jaw follows the hymn's real loudness (`Chant.PlaybackLoudness`), so changing CHANT_SOUND keeps it in time.
+- `CreatureRig` is shared with the Watcher and the Demon: test the cave encounter after changing it.
+- Statue / awake is a swap of SurfaceAppearances (the rig's `Stone` folder). Their Color tints keep the flashlight from bleaching it.
 - One statue per catacomb stretch (rooms 110-140, 210-240...), weeping angel. Sets `ServerStorage` attribute `CultistActive` while hunting
   (BruteAI then chases at 18.9, 3 s grace). It routes with PathfindingService; routes between rooms need the planks' PassThrough
   PathfindingModifier (added by BruteAI and CultistAI).
@@ -534,7 +539,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   behaviour, field notes, discovery radius, preview camera). The text must match what the scripts do.
 - Previews: `ReplicatedStorage.EntityModels` (`src/ReplicatedStorage/EntityModels.rbxm`), one anchored,
   script-free Model per creature named after the entry's `model`, facing -Z, feet on the origin. They were
-  baked in Studio from the real rigs/modules (BruteRig, CultistModel, the Watcher and Demon CreatureRigs, MimicModel,
+  baked in Studio from the real rigs/modules (BruteRig, the Cultist, Watcher and Demon CreatureRigs, MimicModel,
   FrightModel, WallCrawlerModel) with their joints flattened. (The Wall of Flesh was removed on 17 Dec 2026: its
   module, client, registry entry and preview are gone from both places; the repo's EntityModels.rbxm may still hold its
   preview, harmless since only registry entries are drawn.) Re-bake if a creature's look changes.
