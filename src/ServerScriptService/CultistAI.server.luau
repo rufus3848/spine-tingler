@@ -534,6 +534,25 @@ rooms.ChildAdded:Connect(function(r)
 	placing[stretch] = nil
 end)
 
+-- Admin (SpinetinglerAdmin "Cultist"): the cultist standing now (still a statue, or hunting), or failing
+-- that the room the next statue will stand in, from the room `fromRoom` on.
+local adminFind = Instance.new("BindableFunction")
+adminFind.Name = "AdminCultist"
+adminFind.OnInvoke = function(fromRoom)
+	for _, c in pairs(cultists) do
+		if type(c) == "table" and c.model.Parent and c.state ~= "Scare" then
+			return c.model
+		end
+	end
+	local stretch = math.max(stretchOf(tonumber(fromRoom) or 0), FIRST_STRETCH)
+	while cultists[stretch] ~= nil do -- (that stretch's statue is done with)
+		stretch += 1
+	end
+	picks[stretch] = picks[stretch] or stretch * 100 + rng:NextInteger(STATUE_ROOMS[1], STATUE_ROOMS[2])
+	return picks[stretch]
+end
+adminFind.Parent = ServerStorage
+
 -- a new game wipes the rooms: start again
 rooms.ChildRemoved:Connect(function()
 	if #rooms:GetChildren() == 0 then

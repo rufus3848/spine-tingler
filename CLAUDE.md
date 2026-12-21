@@ -180,6 +180,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   Roblox's script limit: a new clip means sampling an old one less often). It faces -Z.
 - The jaw follows the hymn's real loudness (`Chant.PlaybackLoudness`), so changing CHANT_SOUND keeps it in time.
 - `CreatureRig` is shared with the Watcher and the Demon: test the cave encounter after changing it.
+- Admin menu: "Teleport to the cultist" (`ServerStorage.AdminCultist`, made by CultistAI: the cultist standing now, or the room
+  the next statue will be in). Puts you 10 studs in front of it, still stone; the menu turns your camera to it.
 - Statue / awake is a swap of SurfaceAppearances (the rig's `Stone` folder). Their Color tints keep the flashlight from bleaching it.
 - One statue per catacomb stretch (rooms 110-140, 210-240...), weeping angel. Sets `ServerStorage` attribute `CultistActive` while hunting
   (BruteAI then chases at 18.9, 3 s grace). It routes with PathfindingService; routes between rooms need the planks' PassThrough

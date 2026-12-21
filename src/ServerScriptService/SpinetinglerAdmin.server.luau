@@ -18,6 +18,9 @@
 	  "Mansion" sends you to the Abandoned Mansion (right after the maze)
 	  "MansionPapers" collects all 5 of the mansion's papers at once (breaks the seal)
 	  "Sakasama" brings the mansion's creature out straight away (MansionAI)
+	  "Cultist" puts you in front of the Singing Cultist (walking you to the room of the next statue first
+	          if none stands yet; CultistAI). Stand still and look at it: it's only a statue while you're
+	          in its room or before it
 	  "Mimic"  sends you to the Stone Maze if you aren't there, then puts a fresh disguised
 	          Mimic a little way off (MimicAI; it replaces any Mimic already there)
 
@@ -85,6 +88,39 @@ local COMMANDS = {
 		if not (f and pcall(f.Invoke, f, plr, "spawn")) then
 			warn("[Admin] no mansion for the Sakasama (go there first)")
 		end
+	end,
+	Cultist = function(plr)
+		local find = ServerStorage:FindFirstChild("AdminCultist")
+		if not find then
+			warn("[Admin] CultistAI isn't running")
+			return
+		end
+		local ok, got = pcall(find.Invoke, find, plr:GetAttribute("TombRoom"))
+		if ok and type(got) == "number" then
+			-- It's put up half a second after its room is built. A room with no space for it (a narrow
+			-- passage) passes it on to the next room built, so after 2 s with nothing, walk one room on.
+			local toRoom = got
+			teleport(plr, toRoom)
+			for tries = 1, 24 do
+				task.wait(0.5)
+				ok, got = pcall(find.Invoke, find, toRoom)
+				if not ok or typeof(got) == "Instance" then
+					break
+				end
+				if tries % 4 == 0 then
+					toRoom += 1
+					teleport(plr, toRoom)
+				end
+			end
+		end
+		local char = plr.Character
+		if not (ok and typeof(got) == "Instance" and char and char.PrimaryPart) then
+			warn("[Admin] couldn't find the Singing Cultist for " .. plr.Name)
+			return
+		end
+		local at = got:GetPivot()
+		local stand = at.Position + at.LookVector * 10 + Vector3.new(0, 3.2, 0) -- 10 studs in front of its face
+		char:PivotTo(CFrame.lookAt(stand, at.Position + Vector3.new(0, 3.2, 0)))
 	end,
 	Mimic = function(plr)
 		local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))

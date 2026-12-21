@@ -10,6 +10,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+local CollectionService = game:GetService("CollectionService")
 
 --// CONFIG ------------------------------------------------------
 local TOGGLE_KEY = Enum.KeyCode.P
@@ -56,7 +57,7 @@ local open = button(gui, "ADMIN [P]", UDim2.new(0, 12, 0, 12), UDim2.fromOffset(
 
 local panel = Instance.new("Frame")
 panel.Position = UDim2.new(0, 12, 0, 44)
-panel.Size = UDim2.fromOffset(220, 452)
+panel.Size = UDim2.fromOffset(220, 498)
 panel.BackgroundColor3 = Color3.fromRGB(14, 11, 9)
 panel.BackgroundTransparency = 0.1
 panel.BorderSizePixel = 0
@@ -66,7 +67,7 @@ Instance.new("UICorner").Parent = panel
 
 local status = Instance.new("TextLabel")
 status.BackgroundTransparency = 1
-status.Position = UDim2.fromOffset(10, 422)
+status.Position = UDim2.fromOffset(10, 468)
 status.Size = UDim2.new(1, -20, 0, 22)
 status.Font = Enum.Font.Code
 status.TextSize = 14
@@ -75,9 +76,30 @@ status.TextXAlignment = Enum.TextXAlignment.Left
 status.Text = ""
 status.Parent = panel
 
-local function command(text, y, name, wait)
+-- The server puts you in front of the cultist but can't turn your camera (and in first person
+-- your body turns to the camera): once you're beside it, look at its face.
+local function faceCultist()
+	for _ = 1, 60 do
+		task.wait(0.25)
+		local m = CollectionService:GetTagged("Cultist")[1]
+		local char = player.Character
+		if m and char and (char:GetPivot().Position - m:GetPivot().Position).Magnitude < 13 then
+			local cam = workspace.CurrentCamera
+			for _ = 1, 5 do
+				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, m:GetPivot().Position + Vector3.new(0, 6.4, 0))
+				task.wait()
+			end
+			return
+		end
+	end
+end
+
+local function command(text, y, name, wait, after)
 	button(panel, text, UDim2.fromOffset(10, y), UDim2.new(1, -20, 0, 38)).Activated:Connect(function()
 		remote:FireServer(name)
+		if after then
+			task.spawn(after)
+		end
 		status.Text = wait
 		task.delay(4, function()
 			status.Text = ""
@@ -93,6 +115,7 @@ command("Teleport to the mansion", 240, "Mansion", "walking you to the mansion..
 command("Collect all 5 papers", 286, "MansionPapers", "the seal is breaking...")
 command("Spawn the Sakasama", 332, "Sakasama", "something is on the ceiling...")
 command("Teleport to the first lift", 378, "Lift", "walking you to room 200...")
+command("Teleport to the cultist", 424, "Cultist", "something is singing...", faceCultist)
 
 local function toggle()
 	panel.Visible = not panel.Visible
