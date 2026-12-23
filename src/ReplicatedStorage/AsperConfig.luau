@@ -35,6 +35,8 @@ AsperConfig.OBSERVER = {
 	APPROACH = 13, -- studs: come this near and it's gone
 	AHEAD = 0.7, -- how often it comes up somewhere in front of you...
 	SOLO_AHEAD = 0.92, -- ...and when you're on your own
+	CALM_SPEED = 15, -- studs a second: faster than this you're running (walking is 12), and none comes out: you'd never see it
+	CALM_TIME = 0.7, -- seconds you have to have been standing or walking first
 	FADE = 1.3, -- seconds it takes to come up out of the dark when that happens before your eyes
 	SIZE = 1.5, -- how big they are (1 = about 3 studs, 1.5 = 4.6; you are 5.3). The rig in CreatureRigs is scaled to match: its RigScale
 	CALLS = { 1.2, 3.5 }, -- seconds one stands there unnoticed before it clears its throat

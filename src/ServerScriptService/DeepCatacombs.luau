@@ -8,7 +8,7 @@
 	players (SOLID_IN / SOLID_OUT), and takes them away when nobody is left there; every screen draws the stone for itself from
 	the same seed (DeepClient). Nothing about the tunnels is ever sent, and nothing about them can be wrong on one screen.
 
-	THE FACES. Five, always five, in places the seed fixes. Each has a prompt (E: FACE_REACH, FACE_TOUCH_TIME; where
+	THE FACES. FACE_SPOTS of them, in places the seed fixes; any FACES (five) will do. Each has a prompt (E: FACE_REACH, FACE_TOUCH_TIME; where
 	the body is gets checked here) that wakes it, once, for everybody. The fifth starts the countdown.
 
 	THE WAY DOWN is always in the first chamber: the capped well everybody walks past on the way in. When the countdown ends
@@ -224,7 +224,7 @@ end
 
 local function wake(self, k, who)
 	local f = self.faces[k]
-	if not f or f.awake then
+	if not f or f.awake or self.awake >= DeepConfig.FACES then
 		return false
 	end
 	f.awake = true
@@ -232,8 +232,11 @@ local function wake(self, k, who)
 	self.awake += 1
 	publish("DeepFaceAt", now())
 	publishFaces(self)
-	print(("[Deep] %s woke face %d (%d of %d)"):format(who, k, self.awake, #self.faces))
-	if self.awake == #self.faces and not self.endsAt then
+	print(("[Deep] %s woke face %d (%d of %d)"):format(who, k, self.awake, DeepConfig.FACES))
+	if self.awake == DeepConfig.FACES then
+		for _, other in self.faces do
+			other.hand:Destroy() -- (five have heard: the rest sleep on)
+		end
 		self.endsAt = now() + DeepConfig.COUNTDOWN
 		publish("DeepEndsAt", self.endsAt)
 	end

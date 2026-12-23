@@ -142,15 +142,35 @@ function DeepLayout:exits(x: number, y: number): number
 	return n
 end
 
--- the five junctions with a stone face: one in each fifth of the half circle round the start, the same every time
+-- is there room for a face here: a chamber's worth of space, and a wide enough stretch of wall between two of the ways out?
+function DeepLayout:fitsFace(x: number, y: number): boolean
+	local t = {}
+	for _, s in SIDES do
+		if self:link(x, y, x + s[1], y + s[2]) == "open" then
+			local d = self:passage(x, y, x + s[1], y + s[2]).mid - self:at(x, y)
+			if flat(d).Magnitude < 17.7 then
+				return false -- (its passage's middle is too near: the chamber would be squeezed)
+			end
+			table.insert(t, math.atan2(d.Z, d.X))
+		end
+	end
+	table.sort(t)
+	local best = 0
+	for i, a in t do
+		best = math.max(best, (t[i + 1] or t[1] + 2 * math.pi) - a)
+	end
+	return best > 1.95
+end
+
+-- the junctions with a stone face (FACE_SPOTS of them, one in each slice of the half circle round the start, near and far by turns), the same every time
 function DeepLayout:faceCells(): { { number } }
 	if self.faces then
 		return self.faces
 	end
 	local list, used = {}, {}
-	for k = 1, DeepConfig.FACES do
-		local a = math.pi * (k - 0.5 + (hash(self.seed, k, 0, 6) - 0.5) * 0.5) / DeepConfig.FACES
-		local r = lerp(DeepConfig.FACE_RING[1], DeepConfig.FACE_RING[2], hash(self.seed, k, 0, 7))
+	for k = 1, DeepConfig.FACE_SPOTS do
+		local a = math.pi * (k - 0.5 + (hash(self.seed, k, 0, 6) - 0.5) * 0.5) / DeepConfig.FACE_SPOTS
+		local r = lerp(DeepConfig.FACE_RING[1], DeepConfig.FACE_RING[2], (k % 2 + hash(self.seed, k, 0, 7)) / 2)
 		local cx, cy = math.floor(math.cos(a) * r + 0.5), math.max(0, math.floor(math.sin(a) * r + 0.5))
 		-- the quietest junction round there: fewest ways in, so there's wall for the face
 		-- (one run in forty the faces before it have taken all of that: then one junction further out)
@@ -162,8 +182,11 @@ function DeepLayout:faceCells(): { { number } }
 				for dy = -reach, reach do
 					local x, y = cx + dx, cy + dy
 					local far = math.abs(x) + y
-					if y >= 0 and far >= 3 and not used[x .. "," .. y] then
+					if y >= 0 and far >= 2 and not used[x .. "," .. y] then
 						local score = self:exits(x, y) * 10 + math.abs(dx) + math.abs(dy) + hash(self.seed, x, y, 8)
+						if not self:fitsFace(x, y) then
+							score += 40
+						end
 						if self:at(x, y).Y < DeepConfig.WATER_LEVEL + 0.3 then
 							score += 15 -- (not under water)
 						end
@@ -298,6 +321,18 @@ function DeepLayout:node(x: number, y: number): Node
 			end
 		end
 	end
+	-- wide enough for wall to stand between any two of its passages (or they run into each other in front of the chamber)
+	if not root then
+		for _, a in arms do
+			for _, b in arms do
+				local d = math.abs(a.theta - b.theta)
+				d = math.min(d, 2 * math.pi - d)
+				if a ~= b and not a.blocked and not b.blocked and d > 0.05 then
+					radius = math.max(radius, (a.half + b.half + 2.6) / d * (1 + d * d / 24))
+				end
+			end
+		end
+	end
 	radius = math.max(math.min(radius, shortest - 9), widest * 1.08 + 0.5)
 	height = math.max(height, tallest + 0.35)
 
@@ -405,6 +440,16 @@ function DeepLayout:walls(node: Node): { Wall }
 		end
 	end
 	return out
+end
+
+-- from how low to how high the walls of a passage go, end to end: the same from both its junctions
+function DeepLayout:reach(node: Node, arm: Arm): (number, number)
+	local lo, hi = math.min(node.pos.Y, arm.y), math.max(node.pos.Y, arm.y)
+	if arm.to and not arm.blocked then
+		local y = self:at(arm.to[1], arm.to[2]).Y
+		lo, hi = math.min(lo, y), math.max(hi, y)
+	end
+	return lo - 1.3, hi + arm.height + 1
 end
 
 -- how high the floor is along an arm, `d` studs from the junction

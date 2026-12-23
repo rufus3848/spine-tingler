@@ -19,8 +19,8 @@ faces keep their emissive mask). Colour of all of it: .76 .755 .74.
 Roblox takes only a few new texture packs every few minutes and counts refused ones too: one at a time, a minute's quiet after a refusal.
 
 ## Assets
-Seamless stone (23 Dec 2026, evening): final shapes TilesA2 126504180554831, TilesB2 78951027493409, TilesC2 113784102247368 (wearing the texture maps that came with TilesA 91777361230235, TilesB 127464118120491, TilesC 103182941627559); maps StoneMaps1-3 132024537491332,
-89539394907860, 115926714266244 (`DeepStone` is the Stone card). Note 85808944977835. The kit before it (separate slabs) is `ServerStorage.DeepKitOld`; its files are below.
+Seamless stone (23 Dec 2026, evening): final shapes TilesA3 95839432272831, TilesB3 85644398848394, TilesC3 74792994668719, put on with MeshPart:ApplyMesh (keeps the SurfaceAppearance, so nothing is re-encoded) (wearing the texture maps that came with TilesA 91777361230235, TilesB 127464118120491, TilesC 103182941627559); maps StoneMaps1-3 132024537491332,
+89539394907860, 115926714266244 (`DeepStone` was the Stone card; now colour 109886513086887, normal 79705067914945, rough 77658141971320, StudsPerTile 8). Corner stones (`corners.py`): 122833240112125 (PivotOffset at the foot, material DeepStone. Note 85808944977835. The kit before it (separate slabs) is `ServerStorage.DeepKitOld`; its files are below.
 Models: WallsA 84214898309743, WallsB 104168773575581, Flats 75812424284031, Heap + Scatter 93959104886904, Collapse 80344708459123,
 Faces 138047372156026, Small (fossils, plaques) 108349470571915, Stones 116092675129714, Round 110500179135245.
 Textures: stone colour 96460421908308, normal 102625142030811, rough 111943519764997; damp rough 96834013691640; water normal 83917237568835;

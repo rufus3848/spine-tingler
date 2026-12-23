@@ -421,8 +421,9 @@ local function soundStep(w, rel, dt, inside)
 	-- the nearest face still asleep
 	local cam = workspace.CurrentCamera.CFrame.Position
 	local awake, best, dist = state("DeepFaces") or "", nil, math.huge
+	local asleep = not state("DeepEndsAt") -- (once five are awake the others have nothing more to say)
 	for k, at in w.facesAt do
-		if awake:sub(k, k) == "0" and (at - cam).Magnitude < dist then
+		if asleep and awake:sub(k, k) == "0" and (at - cam).Magnitude < dist then
 			best, dist = at, (at - cam).Magnitude
 		end
 	end
@@ -483,9 +484,9 @@ local function screenStep(dt, inside)
 	shownAlpha += ((showing and os.clock() < shownUntil and 1 or 0) - shownAlpha) * (1 - math.exp(-2.2 * dt))
 	box.Visible = shownAlpha > 0.01
 	if box.Visible then
-		local awake = state("DeepFaces") or ""
+		local awake = select(2, (state("DeepFaces") or ""):gsub("1", ""))
 		for i, m in marks do
-			local on = awake:sub(i, i) == "1"
+			local on = i <= awake
 			m.fill.BackgroundTransparency = 1 - shownAlpha * (on and 0.75 + 0.2 * math.sin(os.clock() * 1.7 + i) or 0)
 			m.stroke.Transparency = 1 - shownAlpha * 0.8
 			m.stroke.Color = on and EYE or C.muted
@@ -526,7 +527,7 @@ local function facesChanged(w)
 		if s:sub(k, k) == "1" and (first or before:sub(k, k) ~= "1") then
 			wokeAt[k] = first and -math.huge or os.clock()
 			if not first then
-				local last = count == #s
+				local last = count >= DeepConfig.FACES
 				playAt(last and "faceLast" or "faceWake", w.facesAt[k], last and 0.6 or 0.2)
 				if last then
 					wokeAt.all = os.clock()
@@ -844,7 +845,7 @@ RunService:BindToRenderStep("Deep", Enum.RenderPriority.Last.Value + 1, function
 		welcomed = true
 		task.delay(3, function()
 			if world == w and (state("DeepFaces") or ""):find("0") and not (state("DeepFaces") or ""):find("1") then
-				say("FIVE FACES SLEEP IN THE STONE", "Find them. Lay a hand on each.", 9)
+				say("FACES SLEEP IN THE STONE", "Find five. Lay a hand on each.", 9)
 			end
 		end)
 	end

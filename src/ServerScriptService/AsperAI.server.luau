@@ -27,6 +27,7 @@ local ServerStorage = game:GetService("ServerStorage")
 local RunService = game:GetService("RunService")
 
 local C = require(ReplicatedStorage:WaitForChild("AsperConfig"))
+local DeepConfig = require(ReplicatedStorage:WaitForChild("DeepConfig"))
 local DeepLayout = require(ReplicatedStorage:WaitForChild("DeepLayout"))
 local DeepPath = require(ReplicatedStorage:WaitForChild("DeepPath"))
 local AsperStalk = require(ServerScriptService:WaitForChild("AsperStalk"))
@@ -71,7 +72,7 @@ end
 local function facesAwake()
 	local s = ReplicatedStorage:GetAttribute("DeepFaces") or ""
 	local n = select(2, s:gsub("1", ""))
-	return n, #s > 0 and n == #s
+	return n, n >= DeepConfig.FACES
 end
 
 local function gapScale()

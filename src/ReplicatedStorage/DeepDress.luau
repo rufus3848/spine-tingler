@@ -9,7 +9,7 @@
 		solid  = { { size, CFrame, cylinder? } }
 		drips  = { Vector3 }   where water comes through the roof
 		finds  = { CFrame }    where a fossil could lie
-		face   = { piece, CFrame, normal }   (one of the five)
+		face   = { piece, CFrame, normal }   (one that can be woken)
 	}
 ]]
 
@@ -48,44 +48,116 @@ function DeepDress.build(layout, node)
 	end
 	local root = node.poi == "Root"
 
-	--// WALLS
-	local walls = layout:walls(node)
-	local laid = 0 -- pieces laid since the pattern last started: it runs on round corners
-	for k, w in walls do
-		local before, after = walls[k - 1], walls[k + 1]
+	--// WALLS. They stand upright on one level base for the whole passage, however its floor slopes: the pattern runs through its middle
+	-- unbroken, and what's below the floor or above the roof is in the rock. Wherever two walls turn a corner INTO the hollow a stack of
+	-- dressed stone (Quoin) stands on it, as the quarrymen built them: two raw edges never meet in the open
+	local walls = {}
+	for _, w in layout:walls(node) do
+		local last = walls[#walls]
+		if last and w.arm and last.arm == w.arm and last.n:Dot(w.n) > 0.999 and (last.b - w.a).Magnitude < 0.01 then
+			last.b, last.top, last.foot = w.b, math.max(last.top, w.top), math.min(last.foot, w.foot) -- (one side of a passage, cut where its floor begins to slope)
+		else
+			table.insert(walls, table.clone(w))
+		end
 		local along = flat(w.b) - flat(w.a)
-		local len, dir = along.Magnitude, along.Unit
-		local mid = (flat(w.a) + flat(w.b)) / 2
-		local h = w.top - w.foot
-		block(Vector3.new(len + 0.7, h + 6, 1.6), CFrame.lookAt(mid - w.n * 0.8 + UP * (w.foot + h / 2), mid + UP * (w.foot + h / 2)))
-		local joined = before and (before.b - w.a).Magnitude < 0.01
-		if after and (after.a - w.b).Magnitude < 0.01 and after.n:Dot(w.n) > 0.999 then
-			continue -- (drawn with the next: one straight wall, however the floor bends under it)
+		local mid, h = (flat(w.a) + flat(w.b)) / 2, w.top - w.foot
+		block(Vector3.new(along.Magnitude + 0.7, h + 6, 1.6), CFrame.lookAt(mid - w.n * 0.8 + UP * (w.foot + h / 2), mid + UP * (w.foot + h / 2)))
+	end
+	-- the corners: where walls end (a passage's far end, its middle, isn't one)
+	local corners = {}
+	for _, w in walls do
+		w.ends = {}
+		for e = 1, 2 do
+			local p, away = flat(e == 1 and w.a or w.b), (flat(w.b) - flat(w.a)).Unit * (e == 1 and 1 or -1)
+			if not (w.arm and e == 1) then
+				local c0
+				for _, q in corners do
+					if (q.p - p).Magnitude < 0.31 then
+						c0 = q
+					end
+				end
+				if not c0 then
+					c0 = { p = p, walls = {} }
+					table.insert(corners, c0)
+				end
+				table.insert(c0.walls, { w = w, away = away })
+				w.ends[e] = c0
+			end
 		end
-		local from = w.a
-		if joined and before.n:Dot(w.n) > 0.999 then
-			from, before = before.a, walls[k - 2]
-			joined = before and (before.b - from).Magnitude < 0.01
+	end
+	local function quoin(at, face, foot, top, s)
+		local rows = top - foot > 13 and 2 or 1
+		for row = 0, rows - 1 do -- (the one on top turned half round: not the same stones twice)
+			put("Quoin", CFrame.lookAlong(at + UP * (foot + row * (top - foot) / rows), face) * CFrame.Angles(0, row * math.pi, 0), Vector3.new(s, (top - foot) / rows / 10, s))
 		end
-		if not joined then
-			laid = 0 -- (a passage's middle: the other junction's half starts there too, so the two meet at the same edge)
+	end
+	for _, q in corners do
+		local w1, w2 = q.walls[1], q.walls[2]
+		local arm, other = w1.w.arm and w1 or w2, w1.w.arm and w2 or w1
+		-- (how far the second wall falls away behind the first: over 0 the corner stands in the hollow)
+		q.out = w2 and -w2.away:Dot(w1.w.n) or 1
+		if q.out > 0.12 then
+			q.stone = true
+			local top = (node.poi == "Fontis" and node.height + 3 or node.height) + 0.6
+			if arm and not (other and other.w.arm) then
+				-- a passage's mouth: square to the passage, a hand's breadth proud of both walls
+				quoin(q.p - arm.w.n * 0.85 + arm.away * 0.85, arm.w.n, c.Y - 1.2, c.Y + top, 1)
+			else
+				-- (two passages meeting in a point, or the chamber's own wall: set back along the middle of the corner)
+				local n = w2 and (w1.w.n + w2.w.n) or w1.w.n
+				quoin(q.p - n.Unit * 0.75, n.Unit, c.Y - 1.2, c.Y + top, arm and 0.75 or 1)
+			end
 		end
-		-- past a corner by a little, so the stone closes behind it
-		local a = flat(from) - dir * ((joined or w.arm and w.arm.blocked) and 0.3 or 0)
-		local b = flat(w.b) + dir * 0.3
-		local long, rise = (b - a).Magnitude, w.b.Y - from.Y
-		local tall = h - math.abs(w.b.Y - w.a.Y) + 2.3
-		local count = math.max(1, math.floor(long / PIECE + 0.5))
-		local rows = tall > 13.5 and 2 or 1
+	end
+	local laid = 0 -- pieces laid since the pattern last started: it runs on round the chamber's corners
+	for _, w in walls do
+		local dir = (flat(w.b) - flat(w.a)).Unit
+		local function past(e)
+			-- a corner of stone covers its end; into a corner that points away from you it runs on, behind the other wall
+			local q = w.ends[e]
+			return q and (q.stone and -0.35 or 0.9) or (w.arm and w.arm.blocked and 0.3 or 0)
+		end
+		local bend = 0
+		if w.arm and not w.arm.blocked and not w.arm.entry then
+			-- the passage's middle, where it may turn: the wall on the outside of the turn runs on a little, the one inside gets a stone
+			local a = w.arm
+			local on = a.stopN * (2 * a.stopN:Dot(a.dir)) - a.dir
+			bend = on:Dot(w.n)
+			if bend < -0.06 and a.first then
+				local n = (w.n - a.stopN * w.n:Dot(a.stopN)).Unit
+				local foot, top = layout:reach(node, a)
+				quoin(flat(w.a) - n * 0.8, n, math.max(foot, a.y - 1.5), a.y + a.height + 0.6, 1)
+			end
+		end
+		local a, b = flat(w.a) - dir * (w.arm and bend > 0.06 and 0.6 or past(1)), flat(w.b) + dir * past(2)
+		local long = (b - a):Dot(dir)
+		if long < 0.7 then
+			continue -- (the stones at its ends stand shoulder to shoulder)
+		end
+		local foot, top = c.Y - 1.3, c.Y + node.height + 1
+		if w.arm then
+			foot, top = layout:reach(node, w.arm)
+			laid = 0 -- (from the middle, where the other junction's half starts too: the two meet at the same edge)
+		end
+		local rows = math.max(1, math.ceil((top - foot) / 12.5))
+		local tall = (top - foot) / rows
 		local face = CFrame.lookAt(Vector3.zero, w.n)
-		local side = face.RightVector:Dot(dir) > 0 and 1 or -1
-		local lean = math.atan2(rise, long) -- (it climbs with the floor)
-		for i = 1, count do
-			local t = (i - 0.5) / count
-			local which = (side < 0 and laid + i - 1 or -laid - i) % 2 + 1
-			local cf = face * CFrame.Angles(0, 0, side * lean) + a:Lerp(b, t) - w.n * DeepLayout.INSET + UP * (from.Y + rise * t - 1.3)
+		local at = function(t)
+			return face + a + dir * (long * t) + UP * foot
+		end
+		if long < 4.6 then
+			-- too short for a tile of the rough wall (it would be squeezed): built up in cut stone
 			for row = 0, rows - 1 do
-				put("Wall" .. w.style .. which, cf * CFrame.new(0, row * tall / rows, 0), Vector3.new(long / count / math.cos(lean) / PIECE, tall / rows / 10, w.arm and w.arm.half < 2.2 and 0.6 or 0.85))
+				put("Pier", at(0.5) * CFrame.new(0, row * tall, 0.95), Vector3.new((long + 0.3) / 4, tall / 10, 1))
+			end
+			continue
+		end
+		local count = math.max(1, math.floor(long / PIECE + 0.5))
+		local side = face.RightVector:Dot(dir) > 0 and 1 or -1
+		for i = 1, count do
+			local which = (side < 0 and laid + i - 1 or -laid - i) % 2 + 1
+			for row = 0, rows - 1 do
+				put("Wall" .. w.style .. which, at((i - 0.5) / count) * CFrame.new(0, row * tall, DeepLayout.INSET), Vector3.new(long / count / PIECE, tall / 10, w.arm and w.arm.half < 2.2 and 0.6 or 0.85))
 			end
 		end
 		laid += count
@@ -167,16 +239,27 @@ function DeepDress.build(layout, node)
 		block(Vector3.new(a.half * 2 + 2, 2, long + 0.6), cf * CFrame.new(0, -1, 0))
 		cf, long = strip("Roof", mouth - 0.3, stopAt, c.Y + a.height, a.y + a.height, 0)
 		block(Vector3.new(a.half * 2 + 2, 1.4, long + 0.6), cf * CFrame.new(0, 0.95, 0))
-		-- the rock over the mouth of a low passage, where the chamber is higher
-		local gap = node.height - a.height
-		if gap > 0.55 then
-			local at = base + a.dir * (mouth + 0.45) + UP * (c.Y + a.height - 0.45)
-			local rows = gap > 9 and 2 or 1
-			for row = 1, rows do
-				local h = (gap + 1.6) / rows
-				put("WallCut" .. row, CFrame.lookAt(at, at - a.dir) + UP * (row - 1) * h, Vector3.new((a.half * 2 + 1.8) / 8, h / 10, 0.45))
+		-- over the mouth: a lintel from corner to corner, and what's above it up to the chamber's roof
+		if not a.entry then
+			local gap = node.height - a.height
+			local at = base + a.dir * (mouth + 0.75) + UP * (c.Y + a.height - 0.4)
+			local wide = (a.half * 2 + 2.4) / 8
+			local over = CFrame.lookAt(at, at - a.dir)
+			local rest = gap + 0.9 -- (still to fill, up into the roof)
+			local courses = rest < 6 and math.max(1, math.floor(rest / 1.25 + 0.5)) or 1
+			local tall = rest < 6 and math.max(1.2, rest / courses) or 1.2
+			for i = 1, courses do
+				put("Lintel", over * CFrame.new(0, (i - 1) * tall, 0.06 * (i % 2)) * CFrame.Angles(0, (i - 1) * math.pi, 0), Vector3.new(wide, tall / 1.2, 1))
 			end
-			block(Vector3.new(a.half * 2 + 2, gap + 1, 1), CFrame.lookAt(at + a.dir * 0.6 + UP * (gap / 2 + 0.6), at + a.dir * 9 + UP * (gap / 2 + 0.6)))
+			if rest >= 6 then
+				local rows = rest > 13 and 2 or 1
+				for row = 1, rows do
+					put("WallCut" .. row, over * CFrame.new(0, 1.1 + (row - 1) * (rest - 1.1) / rows, -0.1), Vector3.new(wide, (rest - 1.1) / rows / 10, 0.6))
+				end
+			end
+			if gap > 0.55 then
+				block(Vector3.new(a.half * 2 + 2, gap + 1, 1), CFrame.lookAt(at + a.dir * 0.3 + UP * (gap / 2 + 0.55), at + a.dir * 9 + UP * (gap / 2 + 0.55)))
+			end
 		end
 		if a.blocked then
 			-- the roof came down here
@@ -397,7 +480,7 @@ function DeepDress.build(layout, node)
 		local t = g and g.mid or (node.arms[1].theta + math.pi)
 		local dir = Vector3.new(math.cos(t), 0, math.sin(t))
 		local at = c + dir * (R - 0.35) + UP * 0.05
-		out.face = { FACES[node.face], CFrame.lookAt(at, at - dir), -dir }
+		out.face = { FACES[(node.face - 1) % #FACES + 1], CFrame.lookAt(at, at - dir), -dir }
 		block(Vector3.new(4.6, 8, 1.5), CFrame.lookAt(at - dir * 1.1 + UP * 4, c + UP * 4))
 		rock(1, R - 1.6, 0.95, 0.8)
 	elseif poi == "Plain" then

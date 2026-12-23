@@ -46,11 +46,12 @@ DeepConfig.POIS = {
 }
 
 --// THE FIVE FACES AND THE WAY DOWN ------------------------------
-DeepConfig.FACES = 5
-DeepConfig.FACE_RING = { 3, 5 } -- junctions from the start (one face in each fifth of the half circle)
+DeepConfig.FACES = 5 -- how many have to be woken
+DeepConfig.FACE_SPOTS = 12 -- how many there are to find (any FACES of them will do), spread evenly over the half circle round the start
+DeepConfig.FACE_RING = { 2, 6 } -- junctions from the start: the nearest and the furthest
 DeepConfig.FACE_REACH = 9 -- studs: how near you have to be for the prompt (E) to come up
 DeepConfig.FACE_TOUCH_TIME = 0.6 -- seconds you hold it: your hand on the stone
-DeepConfig.CARVINGS = 0 -- how often a junction has another, smaller face in its walls (never wakes). 0 = every face you find is one of the five
+DeepConfig.CARVINGS = 0 -- how often a junction has another, smaller face in its walls (never wakes). 0 = every face you find can be woken
 DeepConfig.COUNTDOWN = 600 -- seconds from the fifth face to the way down opening
 DeepConfig.EXIT_DEPTH = 12 -- studs down the shaft at which you're put in the next room
 

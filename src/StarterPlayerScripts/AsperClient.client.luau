@@ -331,11 +331,33 @@ local function perch(kind, inFront)
 	return choose(out, inFront)
 end
 
+-- the rock its feet are braced on, whichever foot is nearer to some: which way into it (a wall, the roof or the floor), how far from its hips
+local function footing(rig, cf)
+	local hips = rig:point("Hips")
+	local best, into, far = math.huge, -Vector3.yAxis, 0
+	for _, dir in { cf.RightVector, -cf.RightVector, Vector3.yAxis, -Vector3.yAxis } do
+		local hit = workspace:Raycast(hips, dir * 9, solids)
+		for _, foot in { "FootL", "FootR" } do
+			local short = hit and hit.Distance - (rig:point(foot) - hips):Dot(dir)
+			if short and short < best then
+				best, into, far = short, dir, hit.Distance
+			end
+		end
+	end
+	return into, far
+end
+
 local STAND = { End = { "Watch", "Watch", "Shift", "Tilt", "Wrong" }, Distant = { "Watch", "Tilt", "Wrong", "Shift" }, Corner = { "Cower" }, Cower = { "Cower" }, Wedge = { "Wedge" }, Peek = { "Tilt", "Watch" }, Behind = { "Watch", "Tilt", "Wrong" } }
 local KINDS = {}
 for k in STAND do
 	table.insert(KINDS, k)
 end
+-- standing still or walking (not sprinting, not sliding)
+local function unhurried()
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	return root ~= nil and flat(root.AssemblyLinearVelocity).Magnitude < C.OBSERVER.CALM_SPEED
+end
+
 local function observe(id, kind, window, alone)
 	if watching then
 		watching.stop = true
@@ -352,8 +374,17 @@ local function observe(id, kind, window, alone)
 			rig = nil
 		end
 	end
+	local tried, last = 0, os.clock() -- (how long it has looked for a place: only while you're in no hurry)
+	local calm = 0
 	while not me.stop and os.clock() < ends and not rig do
-		local tried = os.clock() - (ends - window)
+		local dt = os.clock() - last
+		last += dt
+		calm = unhurried() and calm + dt or 0
+		if calm < C.OBSERVER.CALM_TIME then
+			task.wait(0.1)
+			continue
+		end
+		tried += dt
 		if tried > (inFront and 0.7 or 4) then
 			kind = KINDS[rng:NextInteger(1, #KINDS)] -- (nowhere here for that: any other way of being seen will do)
 		end
@@ -430,7 +461,7 @@ local function observe(id, kind, window, alone)
 			calls = math.huge
 			A.play("Notice", p.head)
 		end
-		if (leaveAt and t > leaveAt) or t > dies or d < C.OBSERVER.APPROACH or d < first - 9 then
+		if (leaveAt and t > leaveAt and (visible or t > leaveAt + 3)) or t > dies or d < C.OBSERVER.APPROACH or d < first - 9 then
 			break
 		end
 	end
@@ -440,17 +471,25 @@ local function observe(id, kind, window, alone)
 			event:FireServer("missed", id)
 		end
 		local back = kind == "Corner" or kind == "Cower" or kind == "Peek"
+		local wedged = kind == "Wedge" -- (off the ground: it goes into whatever its feet are on, feet first, as the others go into the floor)
 		local clip = back and "Retreat" or "Vanish"
-		local length = CreatureRig.length("Observer", clip)
+		local length = wedged and 0.75 or CreatureRig.length("Observer", clip)
+		local into, far = Vector3.zero, 0
+		if wedged then
+			into, far = footing(rig, cf)
+			far += 2.2 * TALL -- (until its head has followed)
+		end
 		if seenAt and rng:NextNumber() < 0.7 then
 			A.play("Skitter", p.at + Vector3.new(0, 0.5, 0) + right * (back and 1.5 or 0))
 		end
-		rig:play(clip, { fade = 0.06 })
+		if not wedged then
+			rig:play(clip, { fade = 0.06 })
+		end
 		local t0 = os.clock()
 		while os.clock() - t0 < length and not me.stop do
 			local dt = math.min(0.1, RunService.RenderStepped:Wait())
 			local k = smooth((os.clock() - t0) / length)
-			rig:step(dt, cf + (back and right * (2.4 * TALL * k) or Vector3.zero))
+			rig:step(dt, cf + (back and right * (2.4 * TALL * k) or into * (far * k)))
 			light.Brightness = 0.2 * (1 - k)
 		end
 	end

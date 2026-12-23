@@ -48,8 +48,18 @@ def piece(name, r, how, target, x0=0., w=None, nx=40, ny=48, skirt=1.):
         for l in f.loops:
             near = min((k for k in f.loops if k.vert not in fresh), key=lambda k: (k.vert.co-l.vert.co).length); base = near[uvl].uv.copy() if l.vert not in fresh else rimuv[near.vert.index, round(near.vert.co.x > 0)]
             l[uvl].uv = (base[0]+du, base[1]+dv) if l.vert in fresh else base
+    for f in bm.faces: f.material_index = 1 if any(v in fresh for v in f.verts) else 0   # (only to tell them apart, just below)
     bm.to_mesh(me); bm.free()
-    for p in me.polygons: p.use_smooth = True
+    # the light must not bend at an edge either: every point of the front leans exactly as the stone does there, the same on both sides of a join
+    wrap = lambda g, x, y: float(g[int((1-y/H)*rows) % rows, int(x/W*cols) % cols])
+    gy, gx = (np.roll(h, -4, 0)-np.roll(h, 4, 0))/(8*H/rows), (np.roll(h, -4, 1)-np.roll(h, 4, 1))/(8*W/cols); N = []
+    for p in me.polygons:
+        p.use_smooth = True
+        for v in p.vertices:
+            c = me.vertices[v].co; x = x0+c.x+w/2; y = {"wall": c.z, "floor": c.y+H/2, "ceil": H/2-c.y}[how]; dx, dy = wrap(gx, x, y), -wrap(gy, x, y)
+            N.append(p.normal if p.material_index else {"wall": (-dx, -1, -dy), "floor": (-dx, -dy, 1), "ceil": (-dx, dy, -1)}[how])
+    for p in me.polygons: p.material_index = 0
+    me.normals_split_custom_set([np.array(n)/np.linalg.norm(n) for n in N])
     return ob
 if __name__ == "__main__":
     if "meshes" in sys.argv: save = lambda *a: None  # (new shapes on the pictures that are already uploaded)

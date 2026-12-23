@@ -9,11 +9,11 @@ def everything():
     for k, r in S.heaps().items(): yield k, r, False
     for p in S.FACES: yield "Face"+p["name"], S.face(p), False
     for k, (sd, d) in S.PLAQUES.items(): yield "Plaque"+k, S.plaque(sd, d), False
-def tile(a, k=128):
-    """blend the edges so it repeats"""
-    a = a.astype(np.float32); w = np.ones(a.shape[0], np.float32); w[:k] = np.linspace(0, 1, k); w = w*w*(3-2*w)
-    for ax in (0, 1): m = w.reshape((-1, 1) if ax == 0 else (1, -1)); m = m[..., None] if a.ndim == 3 else m; a = a*m+np.roll(a, k, ax)*(1-m) if False else a*m+np.roll(a, a.shape[ax]//2, ax)*(1-m)
-    return a.clip(0, 255).astype(np.uint8)
+def plain():
+    """dressed limestone with nothing on it that could be cut off (no beds, no cracks), 8 x 8 studs, and it really does repeat: the DeepStone material"""
+    R.WRAP = True; W = H = 8; rng = np.random.default_rng(77); X, Y = R.grid(W, H); s = X.shape; o = np.zeros(s, np.float32)
+    h = .05*R.noise(rng, s, (5, 5), 5)+.05*R.noise(rng, s, (22, 22), 5)-.05*R.smooth(.35, .8, R.noise(rng, s, (14, 14), 4))
+    m = R.maps(dict(h=h.astype(np.float32), id=np.zeros(s, int), n=1, joint=o, W=W, H=H, rng=rng, kind="masonry")); R.WRAP = False; return m
 def write(n, m, size=1024):
     for k, a in m.items():
         a = a[..., ::-1] if a.ndim == 3 else a; z = size if k in ("color", "normal", "dampcolor") else 512
@@ -29,7 +29,7 @@ if __name__ == "__main__":
     for n, r, damp in everything():
         if "pack" not in sys.argv: write(n, R.maps(r), 512 if n.startswith("Plaque") else 1024)
         names.append((n, damp)); print(n, flush=True)
-    write("Stone", {k: tile(v) for k, v in R.maps(R.cut(77)).items()}); names.append(("Stone", False))
+    write("Stone", plain()); names.append(("Stone", False))
     bpy.ops.wm.read_factory_settings(use_empty=True); cards = [(n+t, n+c, n+"_normal", n+q) for n, d in names for t, c, q in ([("", "_color", "_rough")]+([("_Damp", "_dampcolor", "_damp")] if d else []))]
     # (more than about 15 pictures in one file and Roblox's importer gives up)
     packs, group, pics = [], [], set()

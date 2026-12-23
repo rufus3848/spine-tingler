@@ -512,6 +512,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Every junction has a parent one step nearer the start, so any spot can be walked back from. 90 junctions out (about 4,700 studs) it ends in falls.
 - State = ReplicatedStorage attributes, so late joiners are in step: DeepSeed, DeepOrigin, DeepFaces ("01001"), DeepFaceAt, DeepEndsAt, DeepOpenAt, DeepSealed.
   Clients send nothing: each real face has a server-made ProximityPrompt (`FaceTouch`, gone once awake); the server decides who is down the well.
+- FACE_SPOTS (12) faces to find, any FACES (5) will do; DeepFaces has one digit per spot. Once five are awake the other prompts are destroyed.
 - Fifth face -> COUNTDOWN 600 s -> the capped well in the first chamber breaks open. Arrows cut in the walls always point back to it.
 - Fossils are ordinary loot (`QuotaConfig` kind "Quarry Fossil", `only = true` keeps them out of coffins).
 - The lift: ElevatorService state `Descending` + attribute `Deep`, LiftClient moves the shaft, DeepClient shows the title.
@@ -523,12 +524,16 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `DeepTakes` = where each recording really starts and ends and how loud it is, so "level" means the same for every take. A new sound needs a line there
   (measure with `AudioPlayer:GetWaveformAsync`, 1 s at a time: it returns 8,192 samples at most). Quiet is the design: mean about 0.005.
 - Light: `DeepConfig.AIR` and `TORCH` (shares of the normal torch). `TorchShare` on the player = what's left of it while something dims it.
-- Only the five faces count. The small worn carvings (`CARVINGS`) are off (0): people took them for real faces, and they clipped into the walls.
+- The small worn carvings (`CARVINGS`) are off (0): people took them for real faces, and they clipped into the walls.
 - SpingtinglerFootsteps deletes every sound made inside a character except its own and AudioEmitters in the group "Deep" (it ate the water steps once).
 - THE STONE IS ONE PIECE (owner's rule, 23 Dec 2026). Walls are pairs (`WallCut1`, `WallCut2`...) that run on into each other for ever, floors and roofs
   repeat every 12 studs (`assets/DeepCatacombs/source/tiles.py`). DeepDress lays them IN ORDER, starting from each passage's middle, never stretched past
   what fits, turned, shuffled, overlapped or mixed with a second "wet" set. One kind of wall per district (`styleAt` in DeepLayout). Loose stone, faces and
   plaques share the palette (`retexture.py`). Keep the tiles' RenderFidelity Precise: a simplified edge no longer meets its neighbour.
+- CORNERS (`corners.py`: Quoin, Pier, Lintel, wearing DeepStone). Two raw wall edges may never meet in the open: every corner that stands out into the hollow
+  gets a Quoin, every mouth a Lintel, a bend in a passage a Quoin on its inner side, and a stretch under 4.6 studs a Pier (a squeezed tile looks smeared).
+  Walls stand UPRIGHT from `DeepLayout:reach()` (one base for the whole passage): tilting them with the floor opened a wedge wherever the slope changed.
+  Tiles carry their own normals at the rim and DeepStone must really repeat (`retexture.plain`), or every join shows as a line in the torch.
 - The torch (SpinetinglerFlashlight, whole game): `FlashlightBounce` was a copy of the torch WITH its lamps, a phantom second torch that jumped about where
   the beam landed. It is only a dim PointLight now; what the beam aims at, its brightness and the bounce are eased.
 
@@ -536,12 +541,14 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - A creature's texture loads only once it's drawn (white until then): AsperClient draws Observer and Asper all but see-through on arrival (`Warming`).
 - Observers are 1.5 x their model (`RigScale` on the rig, OBSERVER.SIZE in AsperConfig: keep them equal), mostly come up before your eyes (AHEAD, SOLO_AHEAD),
   have faint eyes (CreatureRig EYES) and clear their throat if you haven't noticed them (`Notice`, a real recording).
+- Observers come out only while you stand or walk (CALM_SPEED, CALM_TIME) and wait up to 3 s for you to look before they go. A Wedge goes feet first into
+  whatever its feet are braced on (`footing`: a wall or the roof); the others fold into the floor or slip back round their corner.
 - Observers: seven kinds (Peek leans round a corner, Behind hides behind something; both go sooner if stared at). One that finds no spot of its kind in 4 s
   takes any other. OBSERVER.RANGE 40 = as far as the torch shows one (checked on screen); darker air or torch means a shorter RANGE, or unseen ones count.
   The note ("Stay together, and travel in straight lines", `AsperConfig.NOTE`, `DeepNote`) is the ONE thing of his that is shared:
   an ordinary object in the room, first to pick it up has it. The television static (`STATIC`) plays only during visions.
 - WATCHED (own observers) > HAUNTED (he exists for you: visions, five at most) > INSANE (`AsperMad`, 0.8 speed) > ENRAGED for everybody
-  (everyone in Layer 2 insane, or all five faces awake). Every number, line and sound: `ReplicatedStorage.AsperConfig`.
+  (everyone in Layer 2 insane, or five faces awake). Every number, line and sound: `ReplicatedStorage.AsperConfig`.
 - Three rules bring him, each with its own number, none writes to another's (`AsperStalk`, self-tested in Studio): solo 8 (`since`, only while nobody
   else has ever been in Layer 2 this run), separated 3 (`since`), after 300 s together two more (`groupLeft`). Under 300 s together: no rule, sightings still count.
 - PRIVATE: observers, visions and the first manifestation go to one client only. Asper is no instance on the server (`AsperBody` is numbers):
