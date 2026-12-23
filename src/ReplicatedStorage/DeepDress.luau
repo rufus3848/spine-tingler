@@ -405,6 +405,34 @@ function DeepDress.build(layout, node)
 	if node.damp then
 		table.insert(drips, c + Vector3.new(rnd(-0.4, 0.4) * R, node.height - 0.3, rnd(-0.4, 0.4) * R))
 	end
+
+	--// OTHER FACES. Smaller, worn, sunk in the wall, tipped by the ground moving: they never wake and don't count. Whoever cut the five
+	-- practised. (Last, and from their own numbers, so nothing above moves)
+	if poi ~= "Root" and poi ~= "Face" and math.abs(node.x) + node.y >= 1 then
+		local h = function(k)
+			return DeepLayout.hash(seed, node.x, node.y, 700 + k)
+		end
+		local walls = {}
+		for _, w in layout:walls(node) do
+			if (flat(w.b) - flat(w.a)).Magnitude > 3.6 and w.top - w.foot > 5 and not (w.arm and (w.arm.half < 2.3 or w.arm.blocked)) then
+				table.insert(walls, w)
+			end
+		end
+		local used = {}
+		for k = 0, R > 8 and 1 or 0 do
+			local i = math.floor(h(k * 10 + 1) * #walls) + 1
+			local w = walls[i]
+			if w and not used[i] and h(k * 10) < DeepConfig.CARVINGS then
+				used[i] = true
+				local s = 0.36 + 0.26 * h(k * 10 + 2)
+				local at = flat(w.a):Lerp(flat(w.b), 0.3 + 0.4 * h(k * 10 + 3)) - w.n * 0.12
+				local low = h(k * 10 + 4) < 0.25 -- (now and then the floor has come up over the chin)
+				local up = w.foot + (low and -2.2 * s or math.max(0.3, 2.1 + 1.6 * h(k * 10 + 5) - 4.2 * s))
+				local face = CFrame.lookAt(at, at + w.n) + UP * up
+				put(FACES[math.floor(h(k * 10 + 6) * #FACES) + 1], face * CFrame.Angles(0, 0, (h(k * 10 + 7) - 0.5) * 0.3), Vector3.new(s, s, s * 0.85))
+			end
+		end
+	end
 	return out
 end
 

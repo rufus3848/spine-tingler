@@ -50,6 +50,7 @@ DeepConfig.FACES = 5
 DeepConfig.FACE_RING = { 3, 5 } -- junctions from the start (one face in each fifth of the half circle)
 DeepConfig.FACE_REACH = 3.6 -- studs from the stone: walk up to it and put your hand on it
 DeepConfig.FACE_TOUCH_TIME = 0.35 -- seconds you have to stay there
+DeepConfig.CARVINGS = 0.34 -- how often a junction has another, smaller face in its walls (never wakes, never counts)
 DeepConfig.COUNTDOWN = 600 -- seconds from the fifth face to the way down opening
 DeepConfig.EXIT_DEPTH = 12 -- studs down the shaft at which you're put in the next room
 
@@ -62,50 +63,66 @@ DeepConfig.SOLID_IN, DeepConfig.SOLID_OUT = 125, 165 -- server: collisions exist
 DeepConfig.DRAW_IN, DeepConfig.DRAW_OUT = 92, 118 -- your screen: stone is drawn this close / goes beyond this
 DeepConfig.DRAW_PER_FRAME = 45 -- pieces placed a frame at most
 
---// THE AIR ------------------------------------------------------
-DeepConfig.AIR = { fogEnd = 72, density = 0.36, haze = 1.5, color = Color3.fromRGB(26, 22, 17), tint = Color3.fromRGB(240, 232, 216), ambient = Color3.fromRGB(17, 15, 13) }
+--// THE AIR AND THE DARK -----------------------------------------
+-- exposure = how far your eyes have opened (0.6 everywhere else in the game: down here they get nothing to open for)
+DeepConfig.AIR = { fogEnd = 58, density = 0.42, haze = 1.1, color = Color3.fromRGB(9, 9, 9), tint = Color3.fromRGB(236, 236, 230), ambient = Color3.fromRGB(3, 3, 4), exposure = 0.12 }
+-- your torch down here (shares of what it is in the rest of the game): near stone clear, the far end of a passage a guess.
+-- glint = the light that comes off wet rock; nearDim = how far it eases down on a wall in front of your face
+DeepConfig.TORCH = { reach = 0.72, beam = 0.95, core = 1.1, spill = 0.34, bounce = 0.55 }
 
---// SOUND (Pro Sound Effects, licensed through Roblox) -----------
--- Each was measured (peak loudness), so the volumes even them out. { id, volume, slowest, fastest }
+--// SOUND --------------------------------------------------------
+-- Real recordings only (Pro Sound Effects, licensed through Roblox): stones, water, timber, a pipe, breath. No made sounds and no
+-- horror tones: the owner's rule (23 Dec 2026). Where each starts and how loud it is: DeepTakes. Played by DeepSound, which bends
+-- and echoes them through the real tunnels. { id, level (1 loud, 0.3 ordinary, 0.05 barely there), slowest, fastest }
 DeepConfig.SOUNDS = {
-	crumble = { { 9118690959, 0.5, 0.6, 0.85 }, { 9118692384, 0.6, 0.55, 0.8 }, { 9116327919, 0.9, 0.55, 0.8 }, { 9116328255, 0.95, 0.55, 0.8 }, { 9118691818, 0.35, 0.5, 0.7 }, { 9118689425, 0.6, 0.55, 0.8 } },
-	slide = { { 9113223786, 1.5, 0.45, 0.65 }, { 9125881620, 0.8, 0.45, 0.65 }, { 9125882559, 0.75, 0.42, 0.6 } }, -- a lot of rock, a long way off
-	pebble = { { 9118588165, 0.4, 0.85, 1.25 }, { 9118587494, 0.38, 0.85, 1.25 }, { 9118587698, 0.4, 0.85, 1.25 }, { 9118608146, 0.36, 0.8, 1.2 }, { 9118691819, 0.25, 0.9, 1.2 } },
-	drip = { { 9126190654, 0.3, 0.8, 1.05 }, { 9126190492, 0.3, 0.8, 1.05 }, { 9126190343, 0.3, 0.8, 1.05 }, { 9126190246, 0.5, 0.8, 1.05 }, { 9126190341, 0.32, 0.8, 1.05 }, { 9126191004, 0.3, 0.8, 1.05 }, { 9126190364, 0.3, 0.8, 1.1 }, { 9126190441, 0.45, 0.8, 1.05 }, { 9114226496, 0.8, 0.8, 1 }, { 9114226523, 0.9, 0.8, 1 } },
-	groan = { { 9126239755, 1.6, 0.3, 0.42 }, { 9120838740, 2.6, 0.28, 0.4 }, { 9120839552, 2.4, 0.26, 0.38 }, { 9116327919, 0.7, 0.3, 0.4 } }, -- the weight of the roof
-	rumble = { { 9114344096, 0.5, 0.4, 0.55 }, { 9114343925, 1.8, 0.45, 0.6 }, { 9113223786, 0.9, 0.3, 0.4 } },
-	air = { { 9114229142, 1.3, 0.55, 0.8 } },
-	water = { { 9120582260, 0.8, 0.6, 0.8 }, { 9120609628, 0.35, 0.55, 0.75 }, { 9113363856, 1.1, 0.6, 0.8 } }, -- something moves the water, far away
-	grind = { { 9113807070, 1.1, 0.5, 0.55 } }, -- the capstone
-	fall = { { 9118588165, 0.9, 0.45, 0.55 }, { 9118587494, 0.9, 0.42, 0.5 } },
+	crumble = { { 9118690959, 0.4, 0.6, 0.85 }, { 9118692384, 0.42, 0.55, 0.8 }, { 9116327919, 0.4, 0.55, 0.8 }, { 9116328255, 0.42, 0.55, 0.8 }, { 9118691818, 0.4, 0.5, 0.7 }, { 9118689425, 0.38, 0.55, 0.8 }, { 9118589474, 0.4, 0.6, 0.85 }, { 9118588970, 0.36, 0.6, 0.9 }, { 9118586430, 0.36, 0.6, 0.85 } }, -- loose stone letting go
+	slide = { { 9113223786, 0.7, 0.45, 0.65 }, { 9125881620, 0.65, 0.45, 0.65 }, { 9125882559, 0.65, 0.42, 0.6 }, { 9125392745, 0.7, 0.45, 0.6 }, { 9125392674, 0.65, 0.45, 0.6 }, { 9125870440, 0.6, 0.6, 0.8 } }, -- a lot of rock, a long way off
+	pebble = { { 9118588165, 0.26, 0.85, 1.25 }, { 9118587494, 0.24, 0.85, 1.25 }, { 9118587698, 0.24, 0.85, 1.25 }, { 9118608146, 0.2, 0.8, 1.2 }, { 9118691819, 0.2, 0.9, 1.2 }, { 9117266254, 0.2, 0.8, 1.1 }, { 9117266497, 0.16, 0.8, 1.1 } },
+	grit = { { 9114034463, 0.2, 0.7, 0.95 }, { 9114034406, 0.16, 0.7, 1 }, { 9118770617, 0.16, 0.8, 1.05 } }, -- a handful of dirt off the roof
+	drip = { { 9126190654, 0.3, 0.8, 1.05 }, { 9126190492, 0.26, 0.8, 1.05 }, { 9126190343, 0.26, 0.8, 1.05 }, { 9126190246, 0.3, 0.8, 1.05 }, { 9126190341, 0.28, 0.8, 1.05 }, { 9126191004, 0.3, 0.8, 1.05 }, { 9126190364, 0.3, 0.8, 1.1 }, { 9126190441, 0.2, 0.8, 1.05 } },
+	groan = { { 9126282484, 0.34, 0.42, 0.55 }, { 9126282061, 0.32, 0.4, 0.55 }, { 9126282111, 0.32, 0.4, 0.55 }, { 9126239755, 0.3, 0.45, 0.65 }, { 9125883255, 0.4, 0.4, 0.55 }, { 9125876219, 0.34, 0.4, 0.55 } }, -- the weight of the roof: old props, then the rock itself
+	rumble = { { 9113221411, 0.5, 0.4, 0.55 }, { 9113222322, 0.5, 0.4, 0.55 }, { 9113223222, 0.5, 0.4, 0.55 }, { 9114362615, 0.5, 0.35, 0.5 } }, -- under everything
+	air = { { 9126166848, 0.2, 0.42, 0.6 }, { 9126167059, 0.16, 0.42, 0.6 } }, -- a draught finding its way through. (It is a person breathing out, slowed: is it the place, or somebody?)
+	water = { { 9120582260, 0.3, 0.55, 0.75 }, { 9113363856, 0.22, 0.6, 0.8 }, { 9126194982, 0.2, 0.55, 0.75 } }, -- something moves the water, far away
+	unknown = { { 9113135641, 0.34, 0.6, 0.8 }, { 9113134899, 0.3, 0.55, 0.75 }, { 9113135630, 0.3, 0.55, 0.75 }, { 9116549551, 0.26, 0.6, 0.8 }, { 9125874341, 0.26, 0.6, 0.8 }, { 9113531800, 0.24, 0.6, 0.8 }, { 9113470969, 0.24, 0.6, 0.75 } }, -- knocks, a drag, a weight set down. Nobody will ever tell you
+	grind = { { { 9113807070, 0.8, 0.5, 0.55 }, { 9125883521, 0.9, 0.5, 0.55, at = 0.5 } } }, -- the capstone
+	fall = { { 9125392275, 0.8, 0.55, 0.65 }, { 9125392439, 0.8, 0.55, 0.65 }, { 9118588165, 0.7, 0.45, 0.55 } },
+	-- a face wakes: the slab shifts in its bed, something behind it settles, dust, and it draws a breath
+	faceWake = { { { 9118582680, 0.85, 0.72 }, { 9125874341, 0.6, 0.6, at = 0.35 }, { 9114034463, 0.35, 0.75, at = 1.9 }, { 9125873702, 0.4, 0.55, at = 2.4 }, { 9114554782, 0.3, 0.42, at = 3.4 } } },
+	-- the fifth: the whole quarry shifts its weight
+	faceLast = { { { 9118582680, 0.9, 0.55 }, { 9113221683, 1, 0.55, at = 0.8 }, { 9113219397, 0.7, 0.6, at = 2.4 }, { 9125392745, 0.9, 0.5, at = 4.2 }, { 9114555214, 0.4, 0.36, at = 7 }, { 9113222322, 0.7, 0.45, at = 8 } } },
 }
--- the game's own, made for the faces (assets/DeepCatacombs/source/sound.py)
-DeepConfig.FACE_WAKE = { id = 116001841690355, volume = 0.9 }
-DeepConfig.FACE_LAST = { id = 130935716335816, volume = 1.1 }
-DeepConfig.FACE_HUM = { id = 9112863325, volume = 0.16, speed = 0.42, range = 62 } -- a sleeping face can be heard, just, if you stand still
--- always there (looped): volume in a wide place / in a squeeze
+-- a sleeping face can be heard, just, if you stand still: a low hollow draught behind the stone
+DeepConfig.FACE_HUM = { take = { 9112775414, 0.12, 1.25 }, range = 58 }
+-- always there (looped): level in a wide place / in a squeeze. The inside of a long pipe, and air in a deep shaft
 DeepConfig.BEDS = {
-	{ id = 9114625552, speed = 0.62, wide = 0.05, tight = 0.17 }, -- air being drawn through narrow passages
-	{ id = 9112840575, speed = 0.48, wide = 0.3, tight = 0.2 }, -- the ground itself
+	{ take = { 9112775175, 1, 0.7 }, wide = 0.17, tight = 0.11 },
+	{ take = { 9118747859, 1, 0.62 }, wide = 0.05, tight = 0.11 },
 }
-DeepConfig.TRICKLE = { id = 9120607704, volume = 0.2, speed = 0.8, range = 60 } -- by the nearest flooded junction
--- how often each thing is heard (seconds, fewest and most) and from how far (studs along the tunnels)
+DeepConfig.TRICKLES = { { 9120607704, 0.2, 0.85 }, { 9120607665, 0.18, 0.8 } } -- by the two nearest flooded junctions
+DeepConfig.TRICKLE_RANGE = 64
+-- how often each thing is heard (seconds, fewest and most) and from how far (studs)
 DeepConfig.EVENTS = {
-	drip = { gap = { 1.6, 6 }, range = { 6, 55 } },
-	pebble = { gap = { 11, 32 }, range = { 8, 60 } },
-	crumble = { gap = { 34, 85 }, range = { 28, 95 } },
-	crumbleNear = { gap = { 75, 190 }, range = { 7, 16 }, use = "crumble", dust = true },
-	slide = { gap = { 80, 200 }, range = { 80, 130 } },
-	groan = { gap = { 28, 75 }, range = { 14, 60 } },
-	rumble = { gap = { 70, 170 }, range = { 40, 90 } },
-	air = { gap = { 18, 50 }, range = { 14, 45 } },
-	water = { gap = { 40, 100 }, range = { 35, 90 }, wetOnly = true },
+	drip = { gap = { 1.8, 8 }, range = { 6, 60 } },
+	pebble = { gap = { 14, 42 }, range = { 8, 60 } },
+	grit = { gap = { 40, 110 }, range = { 6, 24 }, dust = 0.5 },
+	crumble = { gap = { 45, 110 }, range = { 28, 95 } },
+	crumbleNear = { gap = { 95, 230 }, range = { 7, 18 }, use = "crumble", dust = 1 },
+	slide = { gap = { 110, 260 }, range = { 80, 130 } },
+	groan = { gap = { 45, 120 }, range = { 14, 60 }, after = 0.55 }, -- (after: how often stone answers it, a moment later, from the same place)
+	rumble = { gap = { 90, 210 }, range = { 40, 90 }, after = 0.35 },
+	air = { gap = { 30, 85 }, range = { 14, 48 } },
+	water = { gap = { 45, 120 }, range = { 35, 90 }, wetOnly = true },
+	unknown = { gap = { 75, 200 }, range = { 34, 95 } },
 }
+DeepConfig.FAINT = 0.3 -- this share of them is so quiet you won't be sure
+-- every so often the whole place holds its breath: nothing at all, then one small sound
+DeepConfig.HUSH = { every = { 100, 220 }, length = { 16, 38 }, beds = 0.3 }
 -- footsteps (SpingtinglerFootsteps lays these over the step)
 DeepConfig.STEPS = {
-	debris = { { 9118770617, 0.2, 0.9, 1.15, 0.45, 0.8 }, { 9118691819, 0.13, 1, 1.25 }, { 9118608146, 0.1, 1.1, 1.4 } }, -- (id, volume, slowest, fastest, from, to)
-	water = { { 9119481001, 2.2, 0.8, 1 }, { 9119480292, 2.6, 0.8, 1 }, { 9119480297, 2, 0.8, 1 }, { 9119481268, 1.2, 0.8, 1 }, { 9119480570, 1.3, 0.8, 1 }, { 9119480584, 1.9, 0.8, 1 } },
-	deep = { { 9120609652, 0.65, 0.7, 0.85 }, { 9120583277, 1.6, 0.6, 0.75 }, { 9120582975, 1.7, 0.6, 0.75 }, { 9120583261, 1.6, 0.6, 0.75 }, { 9120582976, 1.8, 0.6, 0.75 } },
+	debris = { { 9118770617, 0.14, 0.9, 1.15 }, { 9118691819, 0.13, 1, 1.25 }, { 9118608146, 0.1, 1.1, 1.4 }, { 9117268552, 0.14, 0.9, 1.15 }, { 9117267146, 0.12, 0.9, 1.15 } },
+	water = { { 9119481001, 0.3, 0.8, 1 }, { 9119480292, 0.3, 0.8, 1 }, { 9119480297, 0.3, 0.8, 1 }, { 9119481268, 0.3, 0.8, 1 }, { 9119480570, 0.3, 0.8, 1 }, { 9119480584, 0.3, 0.8, 1 } },
+	deep = { { 9120609652, 0.4, 0.7, 0.85 }, { 9120583277, 0.4, 0.6, 0.75 }, { 9120582975, 0.4, 0.6, 0.75 }, { 9120583261, 0.4, 0.6, 0.75 }, { 9120582976, 0.4, 0.6, 0.75 } },
 }
 --// END CONFIG --------------------------------------------------
 

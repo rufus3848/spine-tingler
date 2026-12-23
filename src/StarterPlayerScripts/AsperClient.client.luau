@@ -7,6 +7,7 @@
 	  OBSERVERS   finds a place your own observer could really be, stands it there, and tells the server when you've truly seen it
 	  HIM         draws Asper from ten positions a second (only sent to those who can see him), walking by the distance he covers
 	  THE FIRST TIME, THE VISIONS (AsperVisions), the thoughts that aren't yours, INSANITY, THE GRABS
+	  THE STATIC  an old set left on in another room, only while a vision lasts (AsperSound.static)
 	  THE SCREEN  one place (`fx` step) adds up everything he does to your colours, your view and the air, and takes it off again
 
 	With Reduced Motion on (Roblox settings) the camera moves a quarter as much. Numbers and sounds: ReplicatedStorage.AsperConfig.
@@ -16,13 +17,15 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
-local SoundService = game:GetService("SoundService")
 local GuiService = game:GetService("GuiService")
 
 local C = require(ReplicatedStorage:WaitForChild("AsperConfig"))
 local A = require(ReplicatedStorage:WaitForChild("AsperSound"))
+local DeepSound = require(ReplicatedStorage:WaitForChild("DeepSound"))
+local DeepNote = require(ReplicatedStorage:WaitForChild("DeepNote"))
 local V = require(ReplicatedStorage:WaitForChild("AsperVisions"))
 local CreatureRig = require(ReplicatedStorage:WaitForChild("CreatureRig"))
+local DeepConfig = require(ReplicatedStorage:WaitForChild("DeepConfig"))
 local DeepLayout = require(ReplicatedStorage:WaitForChild("DeepLayout"))
 local DeepPath = require(ReplicatedStorage:WaitForChild("DeepPath"))
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
@@ -101,7 +104,8 @@ end
 
 --// WHAT HE DOES TO YOUR SCREEN ---------------------------------------------
 -- fx.<name> is what the vision or the moment that's on asks for; everything else is worked out from where he is and how far gone you are
-local fx = { fov = 0, sway = 0, dark = 0, drain = 0, down = 0 }
+-- (static: how loud the old set is; torch: what is left of your light)
+local fx = { fov = 0, sway = 0, dark = 0, drain = 0, down = 0, static = 0, torch = 1 }
 local mad, near, haunted, faces, rage = 0, 0, 0, 0, 0 -- (eased, 0-1)
 local grade = make("ColorCorrectionEffect", { Name = "AsperGrade", Enabled = false }, Lighting)
 local blur = make("BlurEffect", { Name = "AsperBlur", Size = 0, Enabled = false }, Lighting)
@@ -213,7 +217,11 @@ local function stepHim(dt)
 			local loud = (told.clip == "CrawlFast" and 1.7) or (told.clip == "Walk" and 0.55) or ((told.clip == "Slow" or told.clip == "Near") and 0.35) or 1
 			A.play("Slap", rig.mesh, { volume = loud, speed = rng:NextNumber(0.85, 1.1), muffled = blocked(cam().CFrame.Position, face) and 0.6 or 0 })
 			if (told.clip == "Climb" or told.clip == "Ceiling") and rng:NextNumber() < 0.4 then
-				A.play("Scrape", rig.mesh, { volume = 0.5 })
+				A.play("Scrape", rig.mesh, { volume = 0.8 })
+				if rng:NextNumber() < 0.4 then -- (his weight on old stone: the same small falls the place makes by itself)
+					local list = DeepConfig.SOUNDS.pebble
+					DeepSound.play(list[rng:NextInteger(1, #list)], face - Vector3.new(0, 3, 0), { volume = 0.6, near = 5, far = 80 })
+				end
 			end
 		end
 	end
@@ -222,13 +230,42 @@ local function stepHim(dt)
 		local close = 1 - smooth((d - 5) / 50)
 		local quiet = told.clip == "Follow" and 0.35 or 1
 		local s = A.play("Breath", rig.mesh, { volume = (0.25 + 0.95 * close) * quiet, speed = rng:NextNumber(0.86, 1), muffled = math.clamp(0.85 - close + (blocked(cam().CFrame.Position, face) and 0.35 or 0), 0, 1) })
-		breathAt = t + s.PlaybackRegion.Max - s.PlaybackRegion.Min + rng:NextNumber(0.2, 3.2) -- (sometimes he just doesn't)
+		breathAt = t + s.length + rng:NextNumber(0.3, 3.6) -- (sometimes he just doesn't)
+		if close > 0.45 and rng:NextNumber() < 0.16 then
+			A.play("Throat", rig.mesh, { volume = 0.8 * quiet })
+		end
 	end
 	return d
 end
 
 --// YOUR OBSERVER -------------------------------------------------------------------
 local watching -- the one that's out: { id, stop }
+local room = OverlapParams.new()
+room.FilterType = Enum.RaycastFilterType.Include
+
+-- behind something in a chamber (a pillar, a heap, a block): its body hidden, its face not
+local function hiding(layout, origin, eye, out)
+	room.FilterDescendantsInstances = { workspace:FindFirstChild("TombRooms") }
+	for _, c in layout:near(eye - origin, 40) do
+		local node = layout:node(c[1], c[2])
+		if node.radius > 6 and node.poi ~= "Root" then
+			for k = 0, 9 do
+				local a = k * math.pi / 5 + rng:NextNumber(0, 0.6)
+				local pos = origin + node.pos + Vector3.new(math.cos(a), 0, math.sin(a)) * node.radius * rng:NextNumber(0.35, 0.82)
+				local d = (pos - eye).Magnitude
+				if d > 10 and d < 34 and pos.Y > origin.Y - 6.5 and blocked(eye, pos + Vector3.new(0, 1, 0)) then
+					local toYou = flat(eye - pos).Unit
+					local side = toYou:Cross(Vector3.yAxis) * 0.42
+					local head = pos + Vector3.new(0, 2.6, 0)
+					local shows = not blocked(eye, head) or not blocked(eye, head + side) or not blocked(eye, head - side)
+					if shows and not onScreen(head) and #workspace:GetPartBoundsInRadius(pos + Vector3.new(0, 1.7, 0), 0.65, room) == 0 then
+						table.insert(out, { at = pos, look = toYou, head = head })
+					end
+				end
+			end
+		end
+	end
+end
 
 -- where one could stand for this kind of sighting right now, or nil
 local function perch(kind)
@@ -239,7 +276,11 @@ local function perch(kind)
 	local eye = cam().CFrame.Position
 	local rel = eye - origin
 	local out = {}
-	for _, s in DeepPath.samples(layout, rel, kind == "End" and 58 or (kind == "Distant" and 50 or 34)) do
+	if kind == "Behind" then
+		hiding(layout, origin, eye, out)
+		return out[rng:NextInteger(1, math.max(1, #out))]
+	end
+	for _, s in DeepPath.samples(layout, rel, (kind == "End" or kind == "Distant") and C.OBSERVER.RANGE or 34) do
 		local pos = origin + s.pos
 		local d = (pos - eye).Magnitude
 		local head = pos + Vector3.new(0, 2.6, 0)
@@ -249,9 +290,9 @@ local function perch(kind)
 		if (s.pos.Y + origin.Y) < origin.Y - 6.5 then
 			ok = false -- (not standing under water)
 		elseif kind == "End" then
-			ok = s.arm and d > 28 and not blocked(eye, head)
+			ok = s.arm and d > 24 and not blocked(eye, head)
 		elseif kind == "Distant" then
-			ok = not s.arm and d > 20 and not blocked(eye, head + s.dir * 2)
+			ok = not s.arm and d > 18 and not blocked(eye, head + s.dir * 2)
 			at = pos + s.dir * math.min(3, s.half * 0.4)
 		elseif kind == "Wedge" then
 			ok = s.arm and d > 13 and s.half < 4 and not blocked(eye, pos + Vector3.new(0, s.height - 1.6, 0))
@@ -270,14 +311,20 @@ local function perch(kind)
 		end
 		at = at or pos
 		-- never stepping out of nothing while you look: out of view, or far off in the dark
-		if ok and (d > 40 or not onScreen(at + Vector3.new(0, 2, 0))) then
+		-- (one that leans out starts behind the rock: that may happen in front of your eyes)
+		local out0 = kind == "Peek" and ok and blocked(eye, at + Vector3.new(0, 1.9, 0) + toYou:Cross(Vector3.yAxis) * 1.3)
+		if ok and (out0 or d > 36 or not onScreen(at + Vector3.new(0, 2, 0))) then
 			table.insert(out, { at = at, look = toYou, head = at + Vector3.new(0, kind == "Wedge" and 0.6 or 2.4, 0) })
 		end
 	end
 	return out[rng:NextInteger(1, math.max(1, #out))]
 end
 
-local STAND = { End = { "Watch", "Watch", "Shift", "Tilt", "Wrong" }, Distant = { "Watch", "Tilt", "Wrong", "Shift" }, Corner = { "Cower" }, Cower = { "Cower" }, Wedge = { "Wedge" } }
+local STAND = { End = { "Watch", "Watch", "Shift", "Tilt", "Wrong" }, Distant = { "Watch", "Tilt", "Wrong", "Shift" }, Corner = { "Cower" }, Cower = { "Cower" }, Wedge = { "Wedge" }, Peek = { "Tilt", "Watch" }, Behind = { "Watch", "Tilt", "Wrong" } }
+local KINDS = {}
+for k in STAND do
+	table.insert(KINDS, k)
+end
 local function observe(id, kind, window)
 	if watching then
 		watching.stop = true
@@ -294,6 +341,9 @@ local function observe(id, kind, window)
 		end
 	end
 	while not me.stop and os.clock() < ends and not rig do
+		if os.clock() > ends - window + 4 then
+			kind = KINDS[rng:NextInteger(1, #KINDS)] -- (nowhere here for that: any other way of being seen will do)
+		end
 		p = not hidden and UIState.gameplay() and perch(kind)
 		if p then
 			rig = CreatureRig.new("Observer", workspace)
@@ -314,6 +364,11 @@ local function observe(id, kind, window)
 	rig:play(clips[rng:NextInteger(1, #clips)])
 	local cf = CFrame.lookAlong(p.at, p.look)
 	local seenFor, seenAt, leaveAt = 0, nil, nil
+	local right = p.look:Cross(Vector3.yAxis)
+	local lean, stared = kind == "Peek" and 0 or 1, 0 -- (how far out it has leaned; how long you've looked straight at it)
+	if rng:NextNumber() < 0.5 then
+		A.play("Mask", p.head, { volume = 0.8 }) -- (stone on stone, once. It might be anything)
+	end
 	local first = (cam().CFrame.Position - p.at).Magnitude
 	local dies = ends + 12 -- (stood somewhere good: a little longer to be found)
 	while not me.stop do
@@ -321,16 +376,27 @@ local function observe(id, kind, window)
 		if rig:done() then
 			rig:play("Watch", { fade = 0.4 })
 		end
-		rig:step(dt, cf)
+		if lean < 1 then
+			lean = math.min(1, lean + dt / 2.6)
+		end
+		rig:step(dt, cf + right * (1.7 * (1 - smooth(lean))))
 		-- its head is always turned to you
 		local eye = cam().CFrame.Position
 		local d = (eye - p.at).Magnitude
 		lightAt.WorldPosition = p.head + p.look * 1.3
-		light.Brightness = 0.22 + 0.2 * smooth((d - 14) / 30)
+		light.Brightness = 0.22 + 0.9 * smooth((d - 14) / 26)
 		local visible = d < C.OBSERVER.RANGE and onScreen(p.head) and not blocked(eye, p.head)
-		if not visible and (kind == "Corner" or kind == "Cower") then
+		if not visible and (kind == "Corner" or kind == "Cower" or kind == "Peek" or kind == "Behind") then
 			local side = p.look:Cross(Vector3.yAxis) * -0.42
 			visible = d < C.OBSERVER.RANGE and onScreen(p.head + side) and not blocked(eye, p.head + side - Vector3.new(0, 0.5, 0))
+		end
+		if visible and lean < 0.55 then
+			visible = false -- (hardly any of it has come round the edge yet)
+		end
+		-- caught out: look straight at one that's hiding and it goes sooner
+		stared = visible and (sees(p.head) or 0) > 0.985 and stared + dt or 0
+		if seenAt and stared > 0.45 and (kind == "Peek" or kind == "Behind") then
+			leaveAt = math.min(leaveAt, os.clock() + rng:NextNumber(0.1, 0.5))
 		end
 		seenFor = visible and seenFor + dt or math.max(0, seenFor - dt)
 		if not seenAt and seenFor >= C.OBSERVER.SEEN_TIME then
@@ -352,10 +418,12 @@ local function observe(id, kind, window)
 		if seenAt == nil then
 			event:FireServer("missed", id)
 		end
-		local back = kind == "Corner" or kind == "Cower"
+		local back = kind == "Corner" or kind == "Cower" or kind == "Peek"
 		local clip = back and "Retreat" or "Vanish"
 		local length = CreatureRig.length("Observer", clip)
-		local right = p.look:Cross(Vector3.yAxis)
+		if seenAt and rng:NextNumber() < 0.7 then
+			A.play("Skitter", p.at + Vector3.new(0, 0.5, 0) + right * (back and 1.5 or 0))
+		end
 		rig:play(clip, { fade = 0.06 })
 		local t0 = os.clock()
 		while os.clock() - t0 < length and not me.stop do
@@ -384,7 +452,7 @@ local function endMoment()
 		b.box:Destroy()
 	end
 	table.clear(boxes)
-	fx.fov, fx.sway, fx.dark, fx.drain, fx.down, fx.hush = 0, 0, 0, 0, 0, nil
+	fx.fov, fx.sway, fx.dark, fx.drain, fx.down, fx.hush, fx.static, fx.torch = 0, 0, 0, 0, 0, nil, 0, 1
 end
 
 local function begin()
@@ -462,6 +530,7 @@ local function manifest()
 		end
 		local k = smooth(t / 6) * (1 - smooth((t - M.LENGTH + 2.5) / 2.5))
 		fx.dark, fx.drain, fx.sway, fx.hush = 0.72 * k, k, 1.3 * k, 1 - 0.85 * k
+		fx.static, fx.depth, fx.torch = C.STATIC.LEVEL[1] * k, 1, 1 - 0.45 * k * (0.75 + 0.5 * math.noise(t * 2.3, 4))
 		-- your head goes down. You didn't do that
 		fx.down = smooth((t - 6.4) / 0.7) * (1 - smooth((t - 6.4 - M.LOOK_DOWN) / 0.9))
 		if not shown and t > M.EMERGE - 0.3 then
@@ -486,6 +555,7 @@ local function vision(n, kind, pose, length, seed)
 	v.level, v.rng = n, Random.new(seed)
 	hidden = true
 	fx.drain = 0.35 + 0.1 * n
+	fx.static, fx.depth = C.STATIC.LEVEL[n], n -- (the set comes on before he does, and goes off after everything else has stopped)
 	blink(0.09)
 	appear(v, pose, C.VISION.POSE, 8, 17)
 	if not v.on() then
@@ -494,7 +564,7 @@ local function vision(n, kind, pose, length, seed)
 	blink(0.14)
 	A.play("VisionIn", nil, { volume = 0.7 + 0.1 * n })
 	v.t0, v.length = os.clock(), length
-	fx.drain, fx.sway, fx.dark = 0.4 + 0.12 * n, 0.25 * n, 0.06 * n
+	fx.drain, fx.sway, fx.dark, fx.torch = 0.4 + 0.12 * n, 0.25 * n, 0.06 * n, 1 - 0.07 * n
 	if n >= 2 then
 		thought(0.6 + 0.1 * n)
 	end
@@ -596,7 +666,10 @@ event.OnClientEvent:Connect(function(what, a, b, c, d, e)
 		if what == "reset" then
 			haunted, told = 0, nil
 		end
+	elseif what == "note" then
+		DeepNote.show()
 	elseif what == "kill" then
+		DeepNote.close()
 		caught(a, b, c)
 	elseif what == "reveal" then
 		-- he's shown himself: two seconds
@@ -621,7 +694,8 @@ RunService:BindToRenderStep("AsperPre", Enum.RenderPriority.Camera.Value - 7, fu
 	end
 end)
 
-local loop, roomEq, thoughtAt, glitchAt, glitchUntil, seenRage = nil, nil, 0, 0, 0, nil
+local loop, thoughtAt, glitchAt, glitchUntil, seenRage = nil, 0, 0, 0, nil
+local stirAt, torch, hush = 0, 1, 1
 local function ease(x, want, rate, dt)
 	return x + (want - x) * (1 - math.exp(-rate * dt))
 end
@@ -637,13 +711,13 @@ RunService:BindToRenderStep("Asper", Enum.RenderPriority.Last.Value + 2, functio
 			dropHim()
 			grade.Enabled, blur.Enabled, gui.Enabled = false, false, false
 			if loop then
-				loop:Destroy()
+				loop.stop()
 				loop = nil
 			end
-			if roomEq then
-				roomEq:Destroy()
-				roomEq = nil
-			end
+			A.stopStatic()
+			DeepNote.close()
+			torch = 1
+			player:SetAttribute("TorchShare", nil)
 			mad, near, rage, faces, isMad = 0, 0, 0, 0, false
 		end
 		return
@@ -655,9 +729,21 @@ RunService:BindToRenderStep("Asper", Enum.RenderPriority.Last.Value + 2, functio
 		task.spawn(function()
 			CreatureRig.preload("Observer")
 			CreatureRig.preload("Asper")
+			-- a texture only comes once it's drawn, and until then they're plain white: so each stands before you for a moment as you
+			-- arrive, all but see-through
+			for _, name in { "Observer", "Asper" } do
+				local rig = CreatureRig.new(name, workspace)
+				rig.model.Name = "Warming"
+				rig:fadeTo(0.985)
+				local ends = os.clock() + 5
+				while ready and os.clock() < ends do
+					rig:step(RunService.RenderStepped:Wait(), cam().CFrame * CFrame.new(0, -3.5, -9) * CFrame.Angles(0, math.pi, 0))
+				end
+				rig:destroy()
+			end
 		end)
-		loop = make("Sound", { Name = "AsperPresence", SoundId = "rbxassetid://" .. C.LOOP, Looped = true, Volume = 0, SoundGroup = A.group(), PlaybackRegionsEnabled = true, LoopRegion = NumberRange.new(0.2, 12.2) }, SoundService)
-		loop:Play()
+		loop = DeepSound.loop(C.LOOP)
+		stirAt = t + rng:NextNumber(20, 40)
 	end
 	local d = stepHim(dt)
 	local char = player.Character
@@ -687,6 +773,23 @@ RunService:BindToRenderStep("Asper", Enum.RenderPriority.Last.Value + 2, functio
 	if (near > 0.55 or mad > 0.5) and up and #boxes == 0 and t > thoughtAt then
 		thoughtAt = t + rng:NextNumber(16, 42)
 		thought(0.7)
+	end
+
+	-- one of them, somewhere you aren't looking. Nothing to see
+	if up and #boxes == 0 and t > stirAt then
+		stirAt = t + rng:NextNumber(C.OBSERVER.STIR[1], C.OBSERVER.STIR[2])
+		local layout, origin = DeepLayout.current()
+		local eye, places = cam().CFrame.Position, {}
+		for _, s in layout and not watching and DeepPath.samples(layout, eye - origin, 36) or {} do
+			local pos = origin + s.pos + Vector3.new(0, 1.2, 0)
+			if (pos - eye).Magnitude > 11 and (sees(pos) or -1) < 0.3 then
+				table.insert(places, pos)
+			end
+		end
+		if #places > 0 then
+			local r = rng:NextNumber()
+			A.play(r < 0.45 and "Skitter" or r < 0.75 and "Mask" or "Whisper", places[rng:NextInteger(1, #places)], { volume = rng:NextNumber(0.5, 0.95) })
+		end
 	end
 
 	-- colour and light: added up once, here
@@ -722,18 +825,16 @@ RunService:BindToRenderStep("Asper", Enum.RenderPriority.Last.Value + 2, functio
 		end
 	end
 
-	-- the air: his own tone comes up, and everything else goes further away
-	loop.Volume = (0.5 * near + 0.16 * mad + 0.1 * faces + 0.12 * rage) * (0.85 + 0.3 * math.noise(t * 0.3, 2))
-	loop.PlaybackSpeed = 1 - 0.14 * near
-	local master = SoundService:FindFirstChild("SpinetinglerMaster")
-	local room = master and master:FindFirstChild("DeepRoom")
-	if room then
-		if not roomEq or roomEq.Parent ~= room then
-			roomEq = make("EqualizerSoundEffect", { Name = "AsperEar", HighGain = 0, MidGain = 0, LowGain = 0 }, room)
-		end
-		roomEq.HighGain = -16 * near - 9 * mad - 14 * fx.drain
-		roomEq.MidGain = -5 * near + 3 * mad * math.sin(t * 0.9)
-		roomEq.LowGain = 3 * near + 2 * mad
-		room.Volume = ease(room.Volume, fx.hush or 1, 2, dt)
+	-- the air: the pipe comes up under everything, and the place goes further away. While a vision's on, the static
+	loop.level((0.3 * near + 0.1 * mad + 0.05 * faces + 0.08 * rage) * (0.85 + 0.3 * math.noise(t * 0.3, 2)))
+	loop.player.PlaybackSpeed = C.LOOP[3] * (1 - 0.14 * near)
+	hush = ease(hush, fx.hush or 1, 2, dt)
+	DeepSound.ear(-16 * near - 9 * mad - 14 * fx.drain, -5 * near + 3 * mad * math.sin(t * 0.9), 3 * near + 2 * mad, hush)
+	A.static(up and fx.static or 0, fx.depth or 1, dt)
+	-- (your light: SpinetinglerFlashlight reads this)
+	local want = (up and fx.torch or 1) * (1 - 0.12 * near) * (slip > 0 and 0.35 or 1)
+	torch = ease(torch, want, 9, dt)
+	if math.abs((player:GetAttribute("TorchShare") or 1) - torch) > 0.01 then
+		player:SetAttribute("TorchShare", torch)
 	end
 end)

@@ -161,30 +161,54 @@ def rubble(seed, W, H, base, sizes=(1.7, .8, .35)):
     return dict(h=h, id=ident, n=n0+1, joint=joint*.7*live, stone=(ident > 0).astype(np.float32), W=W, H=H, rng=rng, kind="rubble")
 
 # ---------------------------------------------------------------- maps
+def speckle(rng, s, n, lo, hi):
+    """n little flecks, lo..hi pixels long, soft edged: shell fragments, pores"""
+    im = np.zeros(s, np.float32)
+    for x, y, a, l, w in zip(rng.integers(0, s[1], n), rng.integers(0, s[0], n), rng.normal(0, 24, n), rng.uniform(lo, hi, n), rng.uniform(.25, .6, n)):
+        cv2.ellipse(im, (int(x), int(y)), (max(1, int(l)), max(1, int(l*w))), float(a), 0, 360, float(.5+.5*rng.random()), -1, cv2.LINE_AA)
+    return cv2.GaussianBlur(im, (0, 0), .7)
+
 def maps(r, seed=0, wet=False):
+    """Lutetian limestone as it is under Paris: pale, grey to buff, laid down in thin beds full of broken shell. Iron has bled
+    into it, two centuries of lamp soot lie on what sticks out, and where water runs it leaves a white skin of calcite."""
     h, rng, s = r["h"].astype(np.float32), r["rng"], r["h"].shape; px = r["W"]/s[1]; py = r["H"]/s[0]
-    lowpass = gaussian_filter(h, 7); d = h-lowpass*.55
+    kind = r["kind"]; upright = kind in ("hague", "cut", "masonry", "broken"); Y = np.linspace(1, 0, s[0], dtype=np.float32)[:, None]
+    ident = np.clip(r["id"], 0, r["n"]+1); fine = noise(rng, s, (60, 60), 4); grain = noise(rng, s, (300, 300), 2); big = noise(rng, s, (3, 3), 4)
+    # beds: level in the living rock, tipped a little differently in every loose stone
+    tilt = (rng.random(r["n"]+2)-.5)[ident]*(0 if kind == "cut" else .9); X = np.linspace(0, 1, s[1], dtype=np.float32)[None]
+    t = (Y+X*tilt+rng.random(r["n"]+2)[ident])*r["H"]+.16*noise(rng, s, (4, 4), 4)
+    beds = np.sin(t*7.5+2.2*np.sin(t*2.3))*.6+np.sin(t*23+3*np.sin(t*5.1))*.4
+    shell, pore = speckle(rng, s, 5200, 1.5, 6), speckle(rng, s, 6500, .8, 2.6)
+    micro = .010*grain+.012*fine+.010*np.clip(beds, -.4, 1)*(1 if upright else .4)+.020*shell-.030*pore
+    d = h-gaussian_filter(h, 7)*.55+micro
     gx = np.gradient(d, axis=1)/px; gy = -np.gradient(d, axis=0)/py
-    k = .95; n = np.stack([-gx*k, -gy*k, np.ones(s, np.float32)], -1); n /= np.linalg.norm(n, axis=-1, keepdims=True)
-    cav = np.clip((gaussian_filter(h, 14)-h)*2.0, 0, 1); cav2 = np.clip((gaussian_filter(h, 4)-h)*6, 0, 1)
-    ridge = np.clip((h-gaussian_filter(h, 5))*5, 0, 1)
-    # Lutetian limestone under lamplight: warm ochre, each stone its own shade, brown clay in every hollow
-    a, b, c = np.array([.60, .475, .335]), np.array([.47, .365, .255]), np.array([.70, .60, .455])
-    v = rng.random(r["n"]+2)[np.clip(r["id"], 0, r["n"]+1)]; v = gaussian_filter(v.astype(np.float32), 1.5)
-    big = noise(rng, s, (3, 3), 4)*.5+.5; fine = noise(rng, s, (60, 60), 4); mix = np.clip(.2+.55*v+.35*(big-.5), 0, 1)[..., None]
-    col = a*(1-mix)+np.where(mix > .5, c, b)*mix; col *= (1+.13*fine+.10*noise(rng, s, (200, 200), 2))[..., None]
-    if r["kind"] in ("floor", "rubble"):
-        soil = np.array([.30, .225, .15])*(1+.22*noise(rng, s, (24, 24), 5))[..., None]; st = r["stone"][..., None]*.8; col = soil*(1-st)+col*.86*st
-    if "fresh" in r: f = r["fresh"][..., None]*.45; col = col*(1-f)+np.array([.74, .66, .53])*f
-    clay = np.clip(cav*.75+r["joint"]*.75+cav2*.35, 0, 1)[..., None]; col = col*(1-clay)+np.array([.135, .098, .066])*clay
-    col += (ridge*.12)[..., None]*np.array([1, .9, .7])
-    if r["kind"] in ("hague", "masonry", "broken"):               # the thin green bloom on a few stones of the photo
-        g = (smooth(.38, .75, noise(rng, s, (3, 3), 4))*ridge.clip(0, .5)*.8+smooth(.55, .8, noise(rng, s, (4, 3), 5))*.28)[..., None]; col = col*(1-g)+np.array([.36, .39, .2])*g
-    if r["kind"] in ("hague", "cut", "masonry", "broken"):        # soot and seepage
-        Y = np.linspace(1, 0, s[0])[:, None]; st = smooth(.2, .7, noise(rng, s, (1.5, 9), 4))[..., None]*.32; col *= 1-st*np.array([1, 1, .92]); col *= (1-.22*smooth(.22, 0, Y))[..., None]
-    rough = np.clip(.88+.08*fine-.1*ridge, .6, 1)
-    dampR = np.clip(.30+.22*noise(rng, s, (6, 6), 4)+.25*cav, .12, .75)
-    return dict(color=(np.clip(col, 0, 1)*255).astype(np.uint8), normal=((n*.5+.5)*255).astype(np.uint8), rough=(rough*255).astype(np.uint8), damp=(dampR*255).astype(np.uint8))
+    k = .9; n = np.stack([-gx*k, -gy*k, np.ones(s, np.float32)], -1); n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    cav = np.clip((gaussian_filter(h, 14)-h)*2.0, 0, 1); cav2 = np.clip((gaussian_filter(h, 4)-h)*6, 0, 1); ridge = np.clip((h-gaussian_filter(h, 5))*5, 0, 1)
+    a, b, c = np.array([.615, .585, .515]), np.array([.475, .455, .410]), np.array([.745, .720, .650])
+    v = gaussian_filter(rng.random(r["n"]+2)[ident].astype(np.float32), 1.5); mix = np.clip(.2+.55*v+.3*big, 0, 1)[..., None]
+    col = a*(1-mix)+np.where(mix > .5, c, b)*mix; col = col*(1+.085*fine+.075*grain+.055*beds)[..., None]
+    over = lambda col, m, rgb: col*(1-m[..., None])+np.array(rgb)*m[..., None]
+    if kind in ("floor", "rubble"):
+        soil = np.array([.375, .345, .295])*(1+.2*noise(rng, s, (24, 24), 5)+.08*grain)[..., None]; st = r["stone"][..., None]*.85; col = soil*(1-st)+col*.92*st
+    if "fresh" in r: col = over(col, r["fresh"]*.4, [.80, .78, .71])
+    col = over(col, shell*.34, [.80, .785, .73]); col = over(col, pore*.42, [.27, .25, .22])
+    iron = smooth(.30, .85, noise(rng, s, (3, 4), 5))*.24*(1 if upright else .55)+smooth(.4, .95, noise(rng, s, (14, 3), 4))*.20; col = over(col, iron, [.56, .435, .27])  # rust bleeding along the beds
+    col = over(col, np.clip(cav*.7+r["joint"]*.75+cav2*.35, 0, 1), [.165, .147, .122])                                                   # clay packed in every hollow
+    col = col+(ridge*.09)[..., None]*np.array([1, .98, .92])
+    lime = np.zeros(s, np.float32)
+    if upright:
+        soot = smooth(.15, .75, noise(rng, s, (2, 7), 4))*(.18+.34*smooth(.55, 1, Y)); col = col*(1-soot)[..., None]
+        run = gaussian_filter(smooth(.2, .95, noise(rng, s, (1.4, 26), 4)), (18, 2.5))*smooth(.0, .5, Y+.35*big); lime = run*smooth(.2, .7, noise(rng, s, (5, 5), 4))
+        col = over(col, lime*.30, [.80, .80, .765]); col = col*(1-.25*smooth(.2, 0, Y))[..., None]                                          # calcite runs; dirt splashed up the foot
+    rough = np.clip(.90+.05*fine-.05*ridge+.04*pore, .7, 1)
+    # wet: the same stone soaked. Darker, deeper in colour, a film where the water stands or runs, white where it dries
+    soak = np.clip(.62+.5*noise(rng, s, (4, 4), 4)+.35*cav+(.35*smooth(.45, 0, Y) if upright else 0), 0, 1); film = smooth(.45, .95, soak+.25*cav)
+    if upright: film = np.clip(film+gaussian_filter(smooth(.2, .9, noise(rng, s, (1.2, 22), 4)), (14, 2.5))*.8, 0, 1)
+    g = col.mean(-1, keepdims=True); deep = np.clip(g+(col-g)*1.45, 0, 1)*np.array([.385, .375, .345]); wetc = col*(1-soak[..., None])*.86+deep*soak[..., None]
+    wetc = over(wetc, lime*.42*(1-film*.5), [.70, .71, .67]); wetc = over(wetc, smooth(.5, .9, noise(rng, s, (5, 5), 5))*film*.16, [.17, .19, .13])  # (and the faintest slime)
+    dampR = .46+.55*(np.clip(.78-.58*film+.08*fine+.10*lime, .14, .85)-.14)  # (any shinier and far walls glitter like stars under the torch)
+    im = lambda x: (np.clip(x, 0, 1)*255).astype(np.uint8)
+    return dict(color=im(col), normal=im(n*.5+.5), rough=im(rough), damp=im(dampR), dampcolor=im(wetc))
 def save(name, m, size=None):
     for k, a in m.items():
         a = a[..., ::-1] if a.ndim == 3 else a

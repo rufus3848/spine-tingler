@@ -9,8 +9,8 @@
 	  THE WELL the capstone breaking and falling in when the countdown ends
 	  WATER    one sheet at the water table that follows you: rock hides it wherever the floor is higher
 	  AIR      motes that only show in a torch beam, mist over water, grit falling when the roof settles
-	  SOUND    no music. Two quiet beds, a trickle by water, and single sounds that come from somewhere real in the tunnels,
-	           duller the more rock is in the way, in a reverb that grows from a squeeze to a great chamber
+	  SOUND    no music and nothing made up: real recordings (DeepConfig.SOUNDS) from real places in the tunnels, bent and echoed
+	           by the rock itself (DeepSound). One thing sets off another, and now and then all of it stops
 	  SCREEN   the title as the lift goes down, the five marks, the countdown, the fade on the ladder
 
 	Every number and sound is in ReplicatedStorage.DeepConfig. State comes from ReplicatedStorage attributes (DeepCatacombs).
@@ -20,13 +20,12 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local CollectionService = game:GetService("CollectionService")
-local SoundService = game:GetService("SoundService")
-local ContentProvider = game:GetService("ContentProvider")
 local Debris = game:GetService("Debris")
 
 local DeepConfig = require(ReplicatedStorage:WaitForChild("DeepConfig"))
 local DeepLayout = require(ReplicatedStorage:WaitForChild("DeepLayout"))
 local DeepDress = require(ReplicatedStorage:WaitForChild("DeepDress"))
+local DeepSound = require(ReplicatedStorage:WaitForChild("DeepSound"))
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
 local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
@@ -171,7 +170,7 @@ local function openWorld(layout, origin)
 	})
 	-- what hangs in the air round you (LightInfluence 1: it only shows where a torch falls on it)
 	w.air = make("Part", { Name = "DeepAir", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, Transparency = 1, Size = Vector3.new(26, 9, 26) }, workspace)
-	w.motes = make("ParticleEmitter", {
+	w.motes = make("ParticleEmitter", { -- (dust: more of it where something has just moved)
 		Texture = "rbxasset://textures/particles/smoke_main.dds", Rate = 26, Lifetime = NumberRange.new(5, 9), Speed = NumberRange.new(0.05, 0.3), SpreadAngle = Vector2.new(180, 180), Shape = Enum.ParticleEmitterShape.Box,
 		ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume, Size = NumberSequence.new(0.045), Color = ColorSequence.new(Color3.fromRGB(214, 200, 176)), LightInfluence = 1, LightEmission = 0,
 		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0.45), NumberSequenceKeypoint.new(0.7, 0.45), NumberSequenceKeypoint.new(1, 1) }),
@@ -219,48 +218,19 @@ local function chooseCells(w, rel)
 end
 
 --// SOUND --------------------------------------------------------------
-local group -- everything down here: inside the game's master, with its own reverb
-local reverb
-task.spawn(function()
-	local master = SoundService:WaitForChild("SpinetinglerMaster", 30) or SoundService
-	group = make("SoundGroup", { Name = "DeepRoom", Volume = 1 }, master)
-	reverb = make("ReverbSoundEffect", { DecayTime = 1.2, Density = 1, Diffusion = 0.85, DryLevel = 0, WetLevel = -14 }, group)
-end)
-
 local solidOnly = RaycastParams.new()
 solidOnly.FilterType = Enum.RaycastFilterType.Include
 local lastTake = {}
 
--- how much rock is between you and `pos`: 0 (in sight) to 1
-local function buried(w, pos)
-	local cam = workspace.CurrentCamera.CFrame.Position
-	local room = workspace:FindFirstChild("TombRooms")
-	solidOnly.FilterDescendantsInstances = { room }
-	if not room or not workspace:Raycast(cam, pos - cam, solidOnly) then
-		return 0
-	end
-	return math.clamp((pos - cam).Magnitude / 80, 0.3, 1)
-end
-
--- one of the takes of `kind` at `pos` (world). Rock in the way takes the edge off it, then most of it
-local function emit(w, kind, pos, loud, range)
+-- one of the takes of `kind` at `pos` (world). (What the rock does to it on its way to you is DeepSound's business)
+local function emit(kind, pos, loud, range)
 	local list = DeepConfig.SOUNDS[kind]
 	local i = rng:NextInteger(1, #list)
 	if i == lastTake[kind] and #list > 1 then
 		i = i % #list + 1
 	end
 	lastTake[kind] = i
-	local d = list[i]
-	local deep = buried(w, pos)
-	local at = make("Attachment", { WorldPosition = pos }, workspace.Terrain)
-	local s = make("Sound", {
-		SoundId = "rbxassetid://" .. d[1], Volume = d[2] * (loud or 1) * (1 - 0.35 * deep) * rng:NextNumber(0.75, 1.1), PlaybackSpeed = rng:NextNumber(d[3], d[4]), SoundGroup = group,
-		RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = 9, RollOffMaxDistance = range or 150,
-	}, at)
-	make("EqualizerSoundEffect", { LowGain = 1.5 * deep, MidGain = -7 * deep, HighGain = -4 - 26 * deep }, s)
-	s:Play()
-	Debris:AddItem(at, 16)
-	return s
+	return DeepSound.play(list[i], pos, { volume = (loud or 1) * rng:NextNumber(0.75, 1.1), near = 9, far = range or 150 })
 end
 
 -- somewhere in the hollow of the tunnels, between `near` and `far` studs from you
@@ -316,7 +286,7 @@ local function drip(w)
 	if not best then
 		local p = somewhere(w, 10, 55)
 		if p then
-			emit(w, "drip", p, 0.7, 90)
+			emit("drip", p, 0.7, 90)
 		end
 		return
 	end
@@ -334,56 +304,68 @@ local function drip(w)
 	end
 	task.delay(fall, function()
 		if world == w then
-			emit(w, "drip", Vector3.new(from.X, y, from.Z), 1, 90)
+			emit("drip", Vector3.new(from.X, y, from.Z), 1, 90)
 		end
 	end)
 end
 
-local beds, trickle, hum
+local beds, trickles, hum
 local nextAt = {}
+local hushAt, hushUntil = 0, 0
 local function startSound()
-	if beds or not group then
+	if beds then
 		return
 	end
+	DeepSound.start()
 	beds = {}
 	for _, b in DeepConfig.BEDS do
-		local s = make("Sound", { Name = "DeepBed", SoundId = "rbxassetid://" .. b.id, Looped = true, Volume = 0, PlaybackSpeed = b.speed, SoundGroup = group }, SoundService)
-		s:Play()
-		s.TimePosition = rng:NextNumber(0, 20)
-		table.insert(beds, { s = s, def = b, v = 0 })
+		table.insert(beds, { s = DeepSound.loop(b.take), def = b, v = 0 })
 	end
-	local function loop(def)
-		local at = make("Attachment", { Name = "DeepLoop" }, workspace.Terrain)
-		local s = make("Sound", { SoundId = "rbxassetid://" .. def.id, Looped = true, Volume = 0, PlaybackSpeed = def.speed, SoundGroup = group, RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = 6, RollOffMaxDistance = def.range }, at)
-		local eq = make("EqualizerSoundEffect", { HighGain = -10, MidGain = 0, LowGain = 0 }, s)
-		s:Play()
-		return { at = at, s = s, eq = eq, v = 0 }
+	trickles = {}
+	for i, take in DeepConfig.TRICKLES do
+		trickles[i] = { s = DeepSound.loop(take, Vector3.zero, { near = 6, far = DeepConfig.TRICKLE_RANGE }), take = take, v = 0 }
 	end
-	trickle, hum = loop(DeepConfig.TRICKLE), loop(DeepConfig.FACE_HUM)
-	hum.s.Name = "FaceHum"
+	hum = { s = DeepSound.loop(DeepConfig.FACE_HUM.take, Vector3.zero, { near = 5, far = DeepConfig.FACE_HUM.range }), v = 0 }
 	for kind, e in DeepConfig.EVENTS do
 		nextAt[kind] = os.clock() + rng:NextNumber(e.gap[1], e.gap[2]) * 0.6
 	end
+	hushAt = os.clock() + rng:NextNumber(DeepConfig.HUSH.every[1], DeepConfig.HUSH.every[2])
 end
 local function stopSound()
 	if beds then
-		for _, b in beds do
-			b.s:Destroy()
+		beds, trickles, hum = nil, nil, nil
+		DeepSound.stop() -- (takes everything with it)
+	end
+end
+
+-- something happens at `pos`, and what comes of it
+local function happen(w, kind, e, pos, loud)
+	emit(e.use or kind, pos, loud, e.range[2] * 1.9)
+	if e.dust or kind == "pebble" then
+		fallingDust(pos, e.dust or 0.35)
+	end
+	local function later(wait, what, spread, share)
+		task.delay(wait, function()
+			if world == w then
+				emit(what, pos + Vector3.new(rng:NextNumber(-spread, spread), -1, rng:NextNumber(-spread, spread)), loud * share, 100)
+			end
+		end)
+	end
+	-- (a fall is rarely one stone: a few more let go after it)
+	if kind == "crumble" or kind == "crumbleNear" then
+		for i = 1, rng:NextInteger(1, 3) do
+			later(0.6 + i * rng:NextNumber(0.4, 1.1), "pebble", 3, 0.6)
 		end
-		trickle.at:Destroy()
-		hum.at:Destroy()
-		beds, trickle, hum = nil, nil, nil
+	elseif e.after and rng:NextNumber() < e.after then
+		later(rng:NextNumber(1.2, 3.4), rng:NextNumber() < 0.5 and "grit" or "crumble", 5, 0.6)
 	end
 end
 
 local open = 0 -- how open the place you're in is: 0 a squeeze .. 1 a great chamber (eased)
 local function soundStep(w, rel, dt, inside)
 	startSound()
-	if not beds then
-		return
-	end
 	-- the space round you: the chamber you're in, or the passage
-	local want, wetAt, wetDist = 0.2, nil, math.huge
+	local want, wet = 0.2, {}
 	for _, cell in w.cells do
 		local n = cell.node
 		local off = Vector3.new(rel.X - n.pos.X, 0, rel.Z - n.pos.Z)
@@ -398,24 +380,44 @@ local function soundStep(w, rel, dt, inside)
 				end
 			end
 		end
-		if n.wet and d < wetDist then
-			wetAt, wetDist = n.pos, d
+		if n.wet then
+			table.insert(wet, { n.pos, d })
 		end
 	end
+	table.sort(wet, function(a, b)
+		return a[2] < b[2]
+	end)
 	open += (want - open) * (1 - math.exp(-1.6 * dt))
-	reverb.DecayTime = 0.9 + 3.6 * open
-	reverb.WetLevel = -15 + 9 * open
+	local t = os.clock()
+	-- the place holds its breath
+	local H = DeepConfig.HUSH
+	if t >= hushAt then
+		hushUntil = t + rng:NextNumber(H.length[1], H.length[2])
+		hushAt = hushUntil + rng:NextNumber(H.every[1], H.every[2])
+		task.delay(hushUntil - t - 1, function() -- (and what ends it is small, and far off)
+			local pos = world == w and somewhere(w, 22, 60)
+			if pos then
+				emit(rng:NextNumber() < 0.5 and "unknown" or "pebble", pos, 0.7, 130)
+			end
+		end)
+	end
+	local hushed = t < hushUntil
 	local on = inside and 1 or 0
 	for _, b in beds do
-		b.v += ((b.def.tight + (b.def.wide - b.def.tight) * open) * on - b.v) * (1 - math.exp(-0.8 * dt))
+		b.v += ((b.def.tight + (b.def.wide - b.def.tight) * open) * on * (hushed and H.beds or 1) - b.v) * (1 - math.exp(-0.6 * dt))
 		-- (the draught never blows evenly)
-		b.s.Volume = b.v * (0.75 + 0.5 * math.noise(os.clock() * 0.13, b.def.id % 97))
+		b.s.level(b.v * (0.75 + 0.5 * math.noise(t * 0.13, b.def.take[1] % 97)))
 	end
-	trickle.v += ((wetAt and on or 0) - trickle.v) * (1 - math.exp(-1.2 * dt))
-	if wetAt then
-		trickle.at.WorldPosition = w.origin + Vector3.new(wetAt.X, DeepConfig.WATER_LEVEL, wetAt.Z)
+	for i, x in trickles do
+		local at = wet[i]
+		if at and x.at ~= at[1] and x.v < 0.02 then
+			x.at = at[1]
+			x.s.move(w.origin + Vector3.new(at[1].X, DeepConfig.WATER_LEVEL, at[1].Z))
+		end
+		-- (it fades before it moves: water doesn't jump)
+		x.v += ((at and x.at == at[1] and on or 0) - x.v) * (1 - math.exp(-1.6 * dt))
+		x.s.level(x.take[2] * x.v)
 	end
-	trickle.s.Volume = DeepConfig.TRICKLE.volume * trickle.v
 	-- the nearest face still asleep
 	local cam = workspace.CurrentCamera.CFrame.Position
 	local awake, best, dist = state("DeepFaces") or "", nil, math.huge
@@ -426,37 +428,25 @@ local function soundStep(w, rel, dt, inside)
 	end
 	local heard = best and dist < DeepConfig.FACE_HUM.range and on or 0
 	if heard == 1 then
-		hum.at.WorldPosition = best
+		hum.s.move(best)
 	end
 	hum.v += (heard - hum.v) * (1 - math.exp(-0.7 * dt))
-	hum.s.Volume = DeepConfig.FACE_HUM.volume * hum.v
+	hum.s.level(DeepConfig.FACE_HUM.take[2] * hum.v)
 
 	if not inside then
 		return
 	end
-	local t = os.clock()
 	for kind, e in DeepConfig.EVENTS do
 		if t >= nextAt[kind] then
 			nextAt[kind] = t + rng:NextNumber(e.gap[1], e.gap[2])
-			if kind == "drip" then
+			if hushed then
+				nextAt[kind] = math.max(nextAt[kind], hushUntil + rng:NextNumber(1, 8))
+			elseif kind == "drip" then
 				drip(w)
 			else
 				local pos = somewhere(w, e.range[1], e.range[2], e.wetOnly)
 				if pos then
-					emit(w, e.use or kind, pos, 1, e.range[2] * 1.9)
-					if e.dust or kind == "pebble" then
-						fallingDust(pos, e.dust and 1 or 0.35)
-					end
-					-- (a fall is rarely one stone: a few more let go after it)
-					if kind == "crumble" or kind == "crumbleNear" then
-						for i = 1, rng:NextInteger(1, 3) do
-							task.delay(0.6 + i * rng:NextNumber(0.3, 0.9), function()
-								if world == w then
-									emit(w, "pebble", pos + Vector3.new(rng:NextNumber(-3, 3), -1, rng:NextNumber(-3, 3)), 0.6, 90)
-								end
-							end)
-						end
-					end
+					happen(w, kind, e, pos, rng:NextNumber() < DeepConfig.FAINT and rng:NextNumber(0.18, 0.4) or 1)
 				end
 			end
 		end
@@ -517,16 +507,11 @@ end
 --// THE FACES --------------------------------------------------------------
 local seenFaces, wokeAt = nil, {}
 local shake = 0
-local function playAt(def, pos, flatToo)
-	local at = make("Attachment", { WorldPosition = pos }, workspace.Terrain)
-	local s = make("Sound", { SoundId = "rbxassetid://" .. def.id, Volume = def.volume, SoundGroup = group, RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = 14, RollOffMaxDistance = 260 }, at)
-	s:Play()
-	Debris:AddItem(at, 18)
+local function playAt(kind, pos, flatToo)
+	local take = DeepConfig.SOUNDS[kind][1]
+	DeepSound.play(take, pos, { near = 14, far = 260 })
 	if flatToo then -- (and in the rock itself, wherever you are)
-		local f = make("Sound", { SoundId = s.SoundId, Volume = flatToo, SoundGroup = group }, SoundService)
-		make("EqualizerSoundEffect", { HighGain = -22, MidGain = -8, LowGain = 2 }, f)
-		f:Play()
-		Debris:AddItem(f, 18)
+		DeepSound.play(take, nil, { volume = flatToo, muffled = 0.75 })
 	end
 end
 
@@ -542,7 +527,7 @@ local function facesChanged(w)
 			wokeAt[k] = first and -math.huge or os.clock()
 			if not first then
 				local last = count == #s
-				playAt(last and DeepConfig.FACE_LAST or DeepConfig.FACE_WAKE, w.facesAt[k], last and 0.55 or 0.16)
+				playAt(last and "faceLast" or "faceWake", w.facesAt[k], last and 0.6 or 0.2)
 				if last then
 					wokeAt.all = os.clock()
 					say("THE STONE HAS HEARD YOU", "It will take a little while to answer.", 11)
@@ -554,7 +539,7 @@ local function facesChanged(w)
 								local p = world == w and somewhere(w, 3, 30)
 								if p then
 									fallingDust(p + Vector3.new(0, 2, 0), 1.2)
-									emit(w, i % 2 == 0 and "crumble" or "slide", p, 0.9, 120)
+									emit(i % 2 == 0 and "crumble" or "slide", p, 0.9, 120)
 								end
 							end)
 						end
@@ -571,7 +556,6 @@ local function facesChanged(w)
 end
 
 local function faceStep(w)
-	local calling = wokeAt.all and os.clock() - wokeAt.all < 8
 	local calling = wokeAt.all and os.clock() - wokeAt.all < 8
 	for _, cell in w.cells do
 		local f = cell.face
@@ -613,14 +597,14 @@ local function wellStep(w)
 		openHandled = true
 		if t < 5 then
 			say("THE WELL IS OPEN", "Where you first came in.", 10)
-			emit(w, "grind", w.wellAt.Position + Vector3.new(0, 3, 0), 1.2, 320)
+			emit("grind", w.wellAt.Position + Vector3.new(0, 3, 0), 1.2, 320)
 			shake = math.max(shake, 0.7)
 			task.delay(2.1, function()
 				for i = 0, 5 do
-					task.delay(i * 0.16, emit, w, "fall", w.wellAt.Position + Vector3.new(0, -i * 3, 0), 1.2 - i * 0.12, 300)
+					task.delay(i * 0.16, emit, "fall", w.wellAt.Position + Vector3.new(0, -i * 3, 0), 1.2 - i * 0.12, 300)
 				end
 				fallingDust(w.wellAt.Position + Vector3.new(0, 4, 0), 3)
-				emit(w, "slide", w.wellAt.Position, 1.3, 320)
+				emit("slide", w.wellAt.Position, 1.3, 320)
 			end)
 		end
 	end
@@ -679,8 +663,8 @@ local function title(seconds)
 	make("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) }) }, rule)
 	row("THE DEEP CATACOMBS", 76, 92, 7, C.text, F.title)
 	local begin, out = seconds * 0.36, seconds * 0.84
-	local rumble = make("Sound", { SoundId = "rbxassetid://9112840575", Volume = 0, PlaybackSpeed = 0.42, Looped = true, SoundGroup = group }, SoundService)
-	rumble:Play()
+	startSound()
+	local rumble = DeepSound.loop({ DeepConfig.BEDS[1].take[1], 1, 0.5 })
 	local t0 = os.clock()
 	local rang = false
 	task.delay(seconds * 0.2, function() -- the sounds of the place come up the shaft to meet you
@@ -688,7 +672,7 @@ local function title(seconds)
 			task.delay(i * rng:NextNumber(1.2, 2), function()
 				local cam = workspace.CurrentCamera.CFrame.Position
 				local kinds = { "drip", "crumble", "groan", "drip", "slide", "pebble" }
-				emit({}, kinds[i + 1], cam + Vector3.new(rng:NextNumber(-14, 14), -18, rng:NextNumber(-14, 14)), 0.8, 120)
+				emit(kinds[i + 1], cam + Vector3.new(rng:NextNumber(-14, 14), -18, rng:NextNumber(-14, 14)), 0.8, 120)
 			end)
 		end
 	end)
@@ -699,10 +683,10 @@ local function title(seconds)
 			break
 		end
 		dark.BackgroundTransparency = 1 - 0.62 * smooth((e - 1) / (begin - 1)) * (1 - smooth((e - out) / (seconds - out)))
-		rumble.Volume = 0.5 * smooth(e / begin) * (1 - smooth((e - out) / (seconds - out)))
+		rumble.level(0.45 * smooth(e / begin) * (1 - smooth((e - out) / (seconds - out))))
 		if e > begin and not rang then
 			rang = true
-			playAt({ id = DeepConfig.FACE_WAKE.id, volume = 0.5 }, workspace.CurrentCamera.CFrame.Position - Vector3.new(0, 16, 0))
+			emit("groan", workspace.CurrentCamera.CFrame.Position - Vector3.new(0, 16, 0), 1.2, 120)
 		end
 		local gone = smooth((e - out) / 2)
 		for _, x in letters do
@@ -715,7 +699,7 @@ local function title(seconds)
 		rule.Size = UDim2.fromOffset(780 * smooth((e - begin) / 2.6), 1)
 		rule.BackgroundTransparency = gone
 	end
-	rumble:Destroy()
+	rumble.stop()
 	t:Destroy()
 	titleOn = false
 end
@@ -756,25 +740,26 @@ local function fetch()
 	end
 	fetched = true
 	local list = {}
-	local function add(id)
-		table.insert(list, make("Sound", { SoundId = "rbxassetid://" .. id }))
-	end
-	for _, takes in DeepConfig.SOUNDS do
-		for _, d in takes do
-			add(d[1])
+	local function add(take)
+		for _, x in type(take[1]) == "number" and { take } or take do
+			table.insert(list, x[1])
 		end
 	end
-	for _, takes in DeepConfig.STEPS do
-		for _, d in takes do
-			add(d[1])
+	for _, set in { DeepConfig.SOUNDS, DeepConfig.STEPS } do
+		for _, takes in set do
+			for _, take in takes do
+				add(take)
+			end
 		end
 	end
-	for _, d in { DeepConfig.FACE_WAKE, DeepConfig.FACE_LAST, DeepConfig.FACE_HUM, DeepConfig.TRICKLE, DeepConfig.BEDS[1], DeepConfig.BEDS[2] } do
-		add(d.id)
+	for _, b in DeepConfig.BEDS do
+		add(b.take)
 	end
-	task.spawn(function()
-		pcall(ContentProvider.PreloadAsync, ContentProvider, list)
-	end)
+	add(DeepConfig.FACE_HUM.take)
+	for _, take in DeepConfig.TRICKLES do
+		add(take)
+	end
+	DeepSound.hold(list)
 end
 
 local chooseAt, welcomed = 0, false
@@ -792,7 +777,9 @@ RunService:BindToRenderStep("Deep", Enum.RenderPriority.Last.Value + 1, function
 	local here = rel and rel.Y > -45 and rel.Y < 70 and rel.Z < 110
 	if world and (not here or world.layout ~= layout) then
 		closeWorld()
-		stopSound()
+		if not titleOn then
+			stopSound()
+		end
 		seenFaces, wokeAt, welcomed = nil, {}, false
 	end
 	if not here then

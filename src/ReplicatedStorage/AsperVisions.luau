@@ -4,7 +4,7 @@
 	ModuleScript in ReplicatedStorage, client only: everything made here exists on one screen, can't be touched, and is gone when
 	the vision ends or is cut short (`v.box` is destroyed). To add one: a function here and its name in AsperConfig.VISION.TIERS.
 
-	v (made by AsperClient): level 1-5, length (seconds), rng, box (Folder), fx (table of what the screen should do: fov, sway, dark, drain),
+	v (made by AsperClient): level 1-5, length (seconds), rng, box (Folder), fx (table of what the screen should do: fov, sway, dark, drain, torch 1-0),
 	  on() is it still going, sleep(seconds) > on(), spot(near, far, angle) > a place in sight { pos, dir, half, height },
 	  sees(position) > dot of where you look (nil: rock in the way), eye() > camera position, blink(seconds) black for a moment
 
@@ -134,8 +134,62 @@ function V.Voice(v)
 			return
 		end
 	end
-	A.play("Whisper", v.eye() - workspace.CurrentCamera.CFrame.LookVector * 1.5, { volume = 1.2 })
+	A.play("Whisper", v.eye() - workspace.CurrentCamera.CFrame.LookVector * 1.5, { volume = 1.1 })
 	v.sleep(v.length / 3)
+end
+
+-- J. bare feet behind you, at your pace. They stop when they've caught up
+function V.Steps(v)
+	local n = 5 + v.level
+	for i = 1, n do
+		local look = workspace.CurrentCamera.CFrame.LookVector
+		local back = -Vector3.new(look.X, 0, look.Z).Unit
+		local side = Vector3.new(-back.Z, 0, back.X) * (i % 2 == 0 and 0.5 or -0.5)
+		A.play("Slap", v.eye() + back * math.max(1.6, 15 * (1 - i / n)) + side - Vector3.new(0, 4.4, 0), { volume = 0.9 + 0.5 * i / n })
+		if not v.sleep(v.length * 0.62 / n * v.rng:NextNumber(0.85, 1.15)) then
+			return
+		end
+	end
+	v.fx.sway = 0
+	if v.sleep(0.9) then
+		local look = workspace.CurrentCamera.CFrame.LookVector
+		A.play("Breath", v.eye() - look * 1.2, { volume = 0.9 })
+		v.sleep(1.4)
+	end
+end
+
+-- K. your light gutters. Every time it catches again there is somebody there, and they're nearer
+function V.Gutter(v)
+	local s = v.spot(16, 30, 40)
+	local f = s and figure(v)
+	if not f then
+		return
+	end
+	f.model.Parent = nil
+	local times = 3
+	for i = 1, times do
+		v.fx.torch, v.fx.dark = 0, 1
+		A.play("Skitter", s.pos + Vector3.new(0, 0.5, 0), { volume = 0.9 })
+		if not v.sleep(v.length * 0.16) then
+			break
+		end
+		local toYou = Vector3.new(v.eye().X - s.pos.X, 0, v.eye().Z - s.pos.Z)
+		local at = s.pos + toYou * ({ 0, 0.4, 0.72 })[i]
+		if v.sees(at + Vector3.new(0, 4, 0)) then -- (never inside the rock)
+			f.model.Parent = v.box
+			stand(f, at, v.eye())
+		end
+		A.play("Bones", f.root, { volume = 0.5 + 0.2 * i })
+		v.fx.torch, v.fx.dark = 0.75, 0.15
+		if not v.sleep(v.length * (i == times and 0.1 or 0.14)) then
+			break
+		end
+		f.model.Parent = nil
+	end
+	v.fx.torch, v.fx.dark = 0, 1
+	v.sleep(0.5)
+	gone(f)
+	v.fx.torch, v.fx.dark = 0.9, 0.1
 end
 
 -- F. a teammate, where they can't be, looking at the wall. Alone down here, it's you

@@ -24,18 +24,30 @@ AsperConfig.STALK = {
 
 --// THE OBSERVERS ---------------------------------------------------
 AsperConfig.OBSERVER = {
-	FIRST = { 40, 75 }, -- seconds after you arrive
-	GAP = { 55, 140 }, -- between one sighting and the next chance of one
-	SOLO_GAP = { 38, 90 }, -- (alone you need eight)
-	MISS_GAP = { 10, 24 }, -- it was there and you never looked
+	FIRST = { 22, 42 }, -- seconds after you arrive
+	GAP = { 26, 62 }, -- between one sighting and the next chance of one
+	SOLO_GAP = { 20, 48 }, -- (alone you need eight)
+	MISS_GAP = { 5, 12 }, -- it was there and you never looked
 	FACE_FASTER = 0.09, -- every awake face takes this share off the gaps
 	WINDOW = 26, -- seconds it has to find a good place and be noticed
 	SEEN_TIME = 0.28, -- seconds it has to be plainly on your screen to count
-	RANGE = 64, -- studs: further than this isn't a sighting
+	RANGE = 40, -- studs: further than this isn't a sighting (past it the dark hides them: DeepConfig.AIR, TORCH)
 	APPROACH = 13, -- studs: come this near and it's gone
-	WHISPER = 0.55, -- how often it says something
-	KINDS = { End = 5, Distant = 4, Corner = 5, Cower = 4, Wedge = 2 }, -- how often each (never the same twice running)
-	HOLD = { End = { 1.6, 4 }, Distant = { 2.2, 5 }, Corner = { 0.35, 0.8 }, Cower = { 0.9, 2.2 }, Wedge = { 1.2, 2.6 } }, -- seconds it stays once seen
+	WHISPER = 0.65, -- how often it says something
+	STIR = { 30, 85 }, -- between the small sounds of one you never see
+	KINDS = { End = 4, Distant = 4, Corner = 4, Cower = 3, Wedge = 2, Peek = 5, Behind = 5 }, -- how often each (never the same twice running)
+	HOLD = { End = { 1.6, 4 }, Distant = { 2.2, 5 }, Corner = { 0.35, 0.8 }, Cower = { 0.9, 2.2 }, Wedge = { 1.2, 2.6 }, Peek = { 1.4, 3.2 }, Behind = { 1.2, 3 } }, -- seconds it stays once seen
+}
+
+--// THE NOTE ----------------------------------------------------------------
+-- a scrap of paper somebody left, lying where one of them stood. Rare: a find, not a pick-up
+AsperConfig.NOTE = {
+	CHANCE = 0.09, -- per sighting
+	FROM = 3, -- never before anybody's third sighting
+	GAP = 240, -- seconds between two of them
+	MOST = 2, -- in one run
+	AFTER = 9, -- seconds after the sighting (whatever stood there has gone by then)
+	REACH = 9, -- studs
 }
 
 --// THE FIRST TIME ------------------------------------------------------
@@ -57,8 +69,8 @@ AsperConfig.VISION = {
 	LENGTH = { 4.5, 5.5, 6.5, 8, 10 }, -- the first to the fifth
 	-- which visions can be the first, second... (never the same one twice for one player)
 	TIERS = {
-		{ "Silhouette", "Movement", "Voice" }, { "Teammate", "Hanging", "WrongWalls", "Silhouette" }, { "Stretch", "Taken", "Teammate", "WrongWalls" },
-		{ "Taken", "Stretch", "Hall", "Hanging" }, { "Hall", "Taken", "Stretch" },
+		{ "Silhouette", "Movement", "Voice", "Steps" }, { "Teammate", "Hanging", "WrongWalls", "Silhouette", "Steps" }, { "Stretch", "Taken", "Teammate", "WrongWalls", "Gutter" },
+		{ "Taken", "Stretch", "Hall", "Hanging", "Gutter" }, { "Hall", "Taken", "Stretch", "Gutter" },
 	},
 	POSES = { "PoseStill", "PoseNeck", "PoseLimbs", "PoseFold", "PoseTwist", "PoseShrink" },
 	BACK_TO_YOU = { PoseFold = true }, -- (he bends over backwards until his face is looking at you, upside down)
@@ -89,62 +101,55 @@ AsperConfig.GRAB = { clip = "Grab", length = 2.4, hit = 2.1, from = Vector3.new(
 AsperConfig.DEAD_END = { clip = "DeadEnd", length = 7.9, hit = 7.6, from = Vector3.new(0, 4.9, -3.2), to = Vector3.new(0, 5.32, -1.85), move = { 0.5, 3.2 } }
 
 --// SOUND ---------------------------------------------------------------
--- original, made for him (assets/Asper/source/sound.py). Each file holds many: { file, start, length } in seconds
-local W, B = 81006168647858, 129453248285510
-AsperConfig.LOOP = 88250814818747 -- the air itself, near him
-AsperConfig.WHISPERS = {}
-for i, s in {
-	{ 0.2, 2.202, "How did you make it this far?" },
-	{ 2.702, 2.931, "You're not supposed to be here." },
-	{ 5.933, 3.295, "You should have stayed above." },
-	{ 9.528, 1.295, "I can see you." },
-	{ 11.122, 1.873, "He knows you're here." },
-	{ 13.295, 2.76, "You shouldn't have followed." },
-	{ 16.355, 1.9, "It's not safe down here." },
-	{ 18.554, 1.808, "Don't look behind you." },
-	{ 20.662, 2.644, "You have been here before." },
-	{ 23.606, 3.011, "He is waiting." },
-	{ 26.917, 2.032, "He counts your steps." },
-	{ 29.249, 2.975, "There was only ever one of you." },
-	{ 32.525, 2.267, "They can't see me. Only you." },
-	{ 35.092, 3.059, "Your light is getting smaller." },
-	{ 38.451, 4.095, "He came down for a drink, and never went back up." },
-	{ 42.846, 3.009, "He had his keys in his hand." },
-	{ 46.155, 2.934, "Eleven years. Nobody came." },
-	{ 49.389, 2.908, "The door was right there." },
-	{ 52.597, 1.608, "Don't tell the others." },
-	{ 54.505, 2.942, "We used to have faces." },
-	{ 57.748, 2.456, "You've passed this wall already." },
-	{ 60.504, 2.619, "That wasn't your friend." },
-	{ 63.423, 3.176, "Stand still. He likes it when you stand still." },
-	{ 66.899, 3.483, "Put your hand on the stone." },
-	{ 70.682, 1.877, "Tu n'aurais pas dû descendre." },
-	{ 72.859, 1.846, "Il t'attend." },
-	{ 75.005, 1.519, "Où sont mes clés ?" },
-	{ 76.824, 1.901, "Ne te retourne pas." },
-	{ 79.025, 1.678, "Encore un pas." },
-	{ 81.003, 2.897, "Je suis tout près de la sortie." },
-} do
-	AsperConfig.WHISPERS[i] = { W, s[1], s[2], s[3] }
+-- Real recordings only (Pro Sound Effects, licensed through Roblox): people breathing and whispering, joints, palms, skin, stone. Nothing
+-- made by a computer: the owner's rule (23 Dec 2026). Played by DeepSound. A take is { id, level, slowest, fastest }, or several played
+-- together, each `at` its own second. Where each recording starts and how loud it is: DeepTakes (measure a new one before adding it).
+local function one(level, slow, fast, ids)
+	local out = {}
+	for i, id in ids do
+		out[i] = { id, level, slow, fast }
+	end
+	return out
 end
 AsperConfig.SOUNDS = {
-	Breath = { { B, 0.2, 6.174 }, { B, 6.674, 5.782 }, { B, 12.756, 4.891 }, { B, 17.947, 5.747 }, { B, 23.994, 5.71 } },
-	Bones = { { B, 30.003, 2.1 }, { B, 32.403, 2.1 }, { B, 34.803, 2.1 }, { B, 37.203, 2.1 }, { B, 39.603, 2.1 } },
-	Slap = { { B, 42.003, 0.85 }, { B, 43.153, 0.85 }, { B, 44.303, 0.85 }, { B, 45.453, 0.85 } },
-	Scrape = { { B, 46.603, 2.3 }, { B, 49.203, 2.3 } },
-	Reveal = { { B, 51.803, 2.95 } },
-	Impact = { { B, 55.053, 3.0 } },
-	Manifest = { { B, 58.353, 14.2 } },
-	VisionIn = { { B, 72.853, 4.0 }, { B, 77.153, 4.0 } },
-	VisionOut = { { B, 81.453, 3.3 } },
-	DeadEnd = { { B, 85.053, 9.2 } },
-	Rage = { { B, 94.553, 8.5 } },
-	Voice = { { B, 103.353, 3.477 }, { B, 107.13, 3.961 }, { B, 111.392, 2.949 } },
+	-- whispers with no words you can make out: the last ones have the echo of a room you aren't in
+	Whisper = one(0.24, 0.78, 0.98, { 9126213995, 9126213744, 9126213993, 9126214321, 9126213992, 9126214304, 9126213984, 9114228524, 9126214616, 9126214611, 9126214610, 9114228525 }),
+	-- HIM: slow, wet, too deep a chest for how thin he is
+	Breath = one(0.34, 0.55, 0.7, { 9114554782, 9114555214, 9120659004, 9120658787, 9114554949, 9114556036, 9114555699 }),
+	Bones = one(0.4, 0.68, 0.9, { 9113546532, 9113540587, 9113547606, 9113538757, 9113547596, 9113540932, 9113540935, 9119560180, 9119558965 }),
+	Slap = one(0.26, 0.62, 0.82, { 9120085853, 9113532901, 9113534543, 9113531800 }), -- a bare palm set down on stone
+	Scrape = one(0.24, 0.6, 0.82, { 9118747222, 9118746991, 9118656216, 9118655385, 9125873702 }), -- skin and nail dragged along it
+	Throat = one(0.2, 0.55, 0.7, { 9120441684, 9120442051, 9125583637, 9120005523 }), -- something catching in there
+	Voice = one(0.26, 0.82, 0.94, { 9126165262, 9126166220, 9126166225, 9126165595, 9126166224 }), -- a man calling, too far down a tunnel to make out
+	-- THE OBSERVERS: small, dry, stone against stone
+	Mask = one(0.16, 0.95, 1.25, { 9125874628, 9125873702, 9119071703, 9125876389 }),
+	Skitter = one(0.2, 0.95, 1.25, { 9117267146, 9117268552, 9117270219, 9117266497 }),
+	-- THE MOMENTS
+	Reveal = { { { 9114029789, 2.2, 0.5 }, { 9119560180, 1.8, 0.75 }, { 9125392439, 1.9, 0.6 }, { 9125874341, 0.5, 0.6, at = 0.12 }, { 9114554782, 0.5, 0.45, at = 1.1 } } },
+	Impact = { { { 9113470802, 3, 0.7 }, { 9125392940, 2.6, 0.55 }, { 9113540935, 2.2, 0.6 } } },
+	Manifest = { { { 9113221411, 0.5, 0.55 }, { 9126214616, 0.2, 0.72, at = 1.6 }, { 9126214610, 0.24, 0.72, at = 4.4 }, { 9125873702, 0.34, 0.5, at = 6.2 }, { 9114228525, 0.28, 0.7, at = 6.8 }, { 9118655911, 0.4, 0.6, at = 7.6 }, { 9113547606, 0.7, 0.62, at = 9.3 }, { 9119560180, 0.6, 0.62, at = 10.2 }, { 9114554782, 0.55, 0.42, at = 10.9 } } },
+	VisionIn = { { { 9114555214, 0.4, 0.5 }, { 9126214611, 0.22, 0.72, at = 0.5 }, { 9125876389, 0.3, 0.45, at = 0.2 } }, { { 9114554949, 0.4, 0.42 }, { 9126214610, 0.22, 0.75, at = 0.4 }, { 9125873702, 0.32, 0.45, at = 0.3 } } },
+	VisionOut = { { { 9114556036, 0.32, 0.55 }, { 9126190364, 0.25, 0.85, at = 1.1 } }, { { 9114555699, 0.32, 0.55 }, { 9126190246, 0.25, 0.85, at = 1.2 } } },
+	-- timed to the clip: lifted at 0.5, looks at 3.6 and 4.6, opens from 5, closes at 7.6
+	DeadEnd = { { { 9113532901, 0.4, 0.6, at = 0.15 }, { 9118747222, 0.25, 0.55, at = 0.6 }, { 9114554782, 0.6, 0.42, at = 1.3 }, { 9113540935, 0.6, 0.7, at = 3.62 }, { 9113547596, 0.6, 0.65, at = 4.52 }, { 9120005523, 0.42, 0.7, at = 4.2 }, { 9120659004, 0.4, 0.55, at = 2.9 }, { 9119558969, 0.45, 0.8, at = 5 }, { 9114558319, 1.8, 0.45, at = 7.25 }, { 9113470802, 3, 0.7, at = 7.6 }, { 9125392940, 2.6, 0.55, at = 7.6 } } },
+	Rage = { { { 9113221683, 1.8, 0.6 }, { 9118582680, 1.5, 0.6, at = 0.6 }, { 9114029889, 0.6, 0.34, at = 1.3 }, { 9125392745, 0.8, 0.5, at = 2.6 }, { 9120005523, 0.3, 0.45, at = 3 }, { 9113222322, 0.7, 0.45, at = 5 } } },
 }
--- how loud each is and from how far it carries: { volume, near, far }
-AsperConfig.MIX = {
-	Whisper = { 0.34, 3, 46 }, Breath = { 0.55, 4, 60 }, Bones = { 0.5, 6, 70 }, Slap = { 0.32, 4, 55 }, Scrape = { 0.4, 5, 70 }, Voice = { 0.4, 6, 70 },
-	Reveal = { 1.5, 16, 160 }, Impact = { 1.9 }, Manifest = { 0.9 }, VisionIn = { 0.75 }, VisionOut = { 0.7 }, DeadEnd = { 1.7 }, Rage = { 1.2 },
+-- from how near and how far each carries (studs); not here = in your head
+AsperConfig.REACH = {
+	Whisper = { 3, 46 }, Breath = { 4, 60 }, Bones = { 6, 70 }, Slap = { 4, 58 }, Scrape = { 5, 64 }, Throat = { 4, 50 }, Voice = { 7, 90 }, Mask = { 4, 44 }, Skitter = { 4, 52 }, Reveal = { 16, 160 },
+}
+-- near him: the air of a very long pipe, under everything
+AsperConfig.LOOP = { 9112775414, 1, 0.82 }
+-- WHILE A VISION IS ON: an old set left on in another room. Real television and shortwave recordings, thinned to a bad line and kept
+-- under the breathing and the whispers. level = the first vision to the fifth; bursts = seconds between the crackles
+AsperConfig.STATIC = {
+	BED = { { take = { 9126097283, 1, 0.92 }, from = 1, to = 6.7 }, { take = { 9126097291, 1, 0.84 }, from = 1.6, to = 8.8 } },
+	SIGNAL = { take = { 9119108923, 1, 0.7 }, share = 0.55 }, -- something almost being received, from the second vision on
+	BURSTS = { { 9120424284, 0.5, 0.7, 0.9 }, { 9120424781, 0.5, 0.7, 0.9 }, { 9117060042, 0.4, 0.6, 0.8 }, { 9117059851, 0.4, 0.6, 0.8 } },
+	LEVEL = { 0.07, 0.085, 0.105, 0.125, 0.15 },
+	GAP = { 2.2, 6 },
+	IN = 0.55, OUT = 0.8, -- how fast it comes and goes (higher = faster)
+	THIN = { low = -26, mid = -2, high = -15 }, -- dB: a small old speaker
 }
 --// END CONFIG --------------------------------------------------------
 

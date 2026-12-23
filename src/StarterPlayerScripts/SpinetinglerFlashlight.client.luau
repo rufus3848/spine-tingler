@@ -73,6 +73,7 @@ local BEAM_LAG = 22
 
 -- Optional click sound: paste an "rbxassetid://..." id between the quotes
 local CLICK_SOUND_ID = ""
+-- Layer 2 is darker: the torch's shares down there are ReplicatedStorage.DeepConfig.TORCH
 --// END CONFIG --------------------------------------------------
 
 local Players = game:GetService("Players")
@@ -284,6 +285,11 @@ local charging = false
 local updateMeter -- (defined below, with the charge meter)
 local rng = Random.new()
 local flickerIn, flickerFor = rng:NextNumber(10, 25), 0
+local DEEP = require(game:GetService("ReplicatedStorage"):WaitForChild("DeepConfig")).TORCH
+local deep = 0 -- 0 the rest of the game .. 1 the Deep Catacombs (eased as you go down)
+local function share(name)
+	return 1 + (DEEP[name] - 1) * deep
+end
 RunService.RenderStepped:Connect(function(dt)
 	local since = os.clock() - lastFlash
 	if since < FLASH_HOLD then
@@ -308,11 +314,14 @@ RunService.RenderStepped:Connect(function(dt)
 			recharge *= rng:NextNumber() < 0.5 and rng:NextNumber(0.05, 0.35) or 1
 		end
 	end
+	recharge *= player:GetAttribute("TorchShare") or 1 -- (AsperClient: what he leaves you of it)
 	local tierLight = 1 + TIER_BRIGHTER * tierExtra()
-	spot.Brightness = BRIGHTNESS * tierLight * recharge * near + (FLASH_BRIGHTNESS - BRIGHTNESS) * k
-	core.Brightness = CORE_BRIGHTNESS * tierLight * recharge * near + (FLASH_BRIGHTNESS - CORE_BRIGHTNESS) * k
-	spill.Brightness = SPILL_BRIGHTNESS * recharge + 4 * k
-	bounce.Brightness = BOUNCE_BRIGHTNESS * bounceAmt * (recharge + 6 * k)
+	deep += ((player:GetAttribute("Biome") == "Catacombs" and 1 or 0) - deep) * (1 - math.exp(-0.7 * dt))
+	spot.Range, core.Range, spill.Range = RANGE * share("reach"), RANGE * share("reach"), 30 * share("reach")
+	spot.Brightness = BRIGHTNESS * share("beam") * tierLight * recharge * near + (FLASH_BRIGHTNESS - BRIGHTNESS) * k
+	core.Brightness = CORE_BRIGHTNESS * share("core") * tierLight * recharge * near + (FLASH_BRIGHTNESS - CORE_BRIGHTNESS) * k
+	spill.Brightness = SPILL_BRIGHTNESS * share("spill") * recharge + 4 * k
+	bounce.Brightness = BOUNCE_BRIGHTNESS * share("bounce") * bounceAmt * (recharge + 6 * k)
 	spot.Angle = ANGLE + (FLASH_ANGLE - ANGLE) * k
 	burst.Brightness = FLASH_ROOM_LIGHT * k
 	whiteout.BackgroundTransparency = 1 - FLASH_SCREEN * k

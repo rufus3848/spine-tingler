@@ -213,12 +213,12 @@ local function setAir(kind) -- "stone", "cave", "maze" or "mansion"
 	if not (atmo and grade) then
 		return
 	end
-	stoneAir = stoneAir or { fogEnd = Lighting.FogEnd, density = atmo.Density, haze = atmo.Haze, color = atmo.Color, tint = grade.TintColor, ambient = Lighting.Ambient }
+	stoneAir = stoneAir or { fogEnd = Lighting.FogEnd, density = atmo.Density, haze = atmo.Haze, color = atmo.Color, tint = grade.TintColor, ambient = Lighting.Ambient, exposure = Lighting.ExposureCompensation }
 	airNow = kind
 	local a = (kind == "cave" and CAVE_AIR) or (kind == "maze" and MAZE_AIR) or (kind == "mansion" and MANSION_AIR) or (kind == "deep" and DEEP_AIR) or stoneAir
 	local info = TweenInfo.new(kind ~= "stone" and 3 or 4)
 	local ambient = a.ambient or stoneAir.ambient
-	TweenService:Create(Lighting, info, { FogEnd = a.fogEnd, Ambient = ambient, OutdoorAmbient = ambient }):Play()
+	TweenService:Create(Lighting, info, { FogEnd = a.fogEnd, Ambient = ambient, OutdoorAmbient = ambient, ExposureCompensation = a.exposure or stoneAir.exposure }):Play()
 	TweenService:Create(atmo, info, { Density = a.density, Haze = a.haze, Color = a.color }):Play()
 	TweenService:Create(grade, info, { TintColor = a.tint }):Play()
 end

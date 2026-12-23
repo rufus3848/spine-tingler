@@ -15,9 +15,9 @@
 	tunnels, in range and not behind rock.
 
 	Remote `Asper`, server > one client: "observe" id kind seconds | "manifest" | "vision" n kind pose seconds seed | "mad" | "calm" (stop
-	  whatever is on: they went down) | "reset" (out of Layer 2) | "kill" ... | "cue" ... (AsperHunt).    Client > server: "seen" id place | "missed" id
+	  whatever is on: they went down) | "reset" (out of Layer 2) | "kill" ... | "cue" ... (AsperHunt) | "note" (they've picked up the paper).    Client > server: "seen" id place | "missed" id
 	Remote `AsperAt` (unreliable, 10 a second): where he is. Player attribute `AsperMad`: insane (SpinetinglerSprint slows you).
-	Testing (Studio, or an admin): ServerStorage.AsperDebug:Invoke(player, "state" | "observe" | "sight" | "haunt" | "vision" | "mad" | "rage" | "here" | ...)
+	Testing (Studio, or an admin): ServerStorage.AsperDebug:Invoke(player, "state" | "observe" | "sight" | "haunt" | "vision" | "mad" | "rage" | "note" | "here" | ...)
 ]]
 
 local Players = game:GetService("Players")
@@ -159,6 +159,63 @@ local function haunt(plr, why)
 	end
 end
 
+--// THE NOTE ----------------------------------------------------------------------
+-- Now and then, where one of them stood, there is a scrap of paper. A real thing in the world, the same for everybody: one player picks it up,
+-- it is gone, and only they read it. (It gives nothing, so there is nothing to duplicate)
+local solids = RaycastParams.new()
+solids.FilterType = Enum.RaycastFilterType.Include
+local function dropNote(run, place)
+	local rooms = workspace:FindFirstChild("TombRooms")
+	local kit = ReplicatedStorage:FindFirstChild("DeepKit")
+	local paper = kit and kit:FindFirstChild("Note")
+	if S ~= run or not rooms or not paper then
+		return false
+	end
+	solids.FilterDescendantsInstances = { rooms }
+	local floor = workspace:Raycast(place + Vector3.new(0, 2.5, 0), Vector3.new(0, -7, 0), solids)
+	if not floor or floor.Position.Y < S.origin.Y - 4.6 then
+		return false -- (nothing to lie on, or it would be under water)
+	end
+	local note = paper:Clone()
+	note.Anchored, note.CanCollide, note.CanQuery, note.CanTouch = true, false, false, false
+	note.CFrame = CFrame.new(floor.Position + Vector3.new(0, 0.12, 0)) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0) * CFrame.Angles(math.rad(86), 0, 0)
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText, prompt.ObjectText = "Pick up", "Scrap of paper"
+	prompt.HoldDuration, prompt.MaxActivationDistance, prompt.RequiresLineOfSight = 0.3, C.NOTE.REACH, false
+	prompt.Parent = note
+	local taken = false
+	prompt.Triggered:Connect(function(plr)
+		local hrp = standing(plr)
+		if taken or not hrp or (hrp.Position - note.Position).Magnitude > C.NOTE.REACH + 5 then
+			return
+		end
+		taken = true -- (two hands at once: the first has it)
+		note:Destroy()
+		event:FireClient(plr, "note")
+		log(plr.Name .. " picked up the note")
+	end)
+	local _, room = next(rooms:GetChildren())
+	for _, r in rooms:GetChildren() do
+		room = r:GetAttribute("Biome") == "Catacombs" and r or room
+	end
+	note.Parent = room -- (goes when the catacombs go)
+	log("a note is lying at " .. tostring(floor.Position))
+	return true
+end
+local function maybeNote(info, place)
+	local N, t = C.NOTE, os.clock()
+	if (S.notes or 0) >= N.MOST or t < (S.noteAt or 0) or info.r.seen < N.FROM or rng:NextNumber() > N.CHANCE then
+		return
+	end
+	S.notes, S.noteAt = (S.notes or 0) + 1, t + N.GAP
+	local run = S
+	task.delay(N.AFTER, function()
+		if not dropNote(run, place) then
+			run.notes -= 1
+		end
+	end)
+end
+
 local function sighting(plr)
 	local info = S.who[plr]
 	local comes, rule = S.stalk:sighting(plr.UserId)
@@ -227,6 +284,7 @@ event.OnServerEvent:Connect(function(plr, what, id, pos)
 			info.out = nil
 			nextGap(info)
 			sighting(plr)
+			maybeNote(info, there)
 		end
 	end
 end)
@@ -518,6 +576,9 @@ debugging.OnInvoke = function(plr, what, arg)
 		S.stalk:haunt(id)
 		info.r.visions = C.VISION.MAX
 		madden(plr, info)
+	elseif what == "note" then
+		local hrp = standing(plr)
+		return hrp ~= nil and dropNote(S, hrp.Position + hrp.CFrame.LookVector * (arg or 4))
 	elseif what == "rage" then
 		enrage("admin")
 	elseif what == "clock" then

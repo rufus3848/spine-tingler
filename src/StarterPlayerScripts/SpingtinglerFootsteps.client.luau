@@ -455,6 +455,7 @@ end
 -- over the step and returns how much of the ordinary step is left
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local DeepLayout = require(ReplicatedStorage:WaitForChild("DeepLayout"))
+local DeepSound = require(ReplicatedStorage:WaitForChild("DeepSound"))
 local DEEP_STEPS = require(ReplicatedStorage:WaitForChild("DeepConfig")).STEPS
 local function surfaceStep(tr, volume, crouched)
 	local layout, origin = DeepLayout.current()
@@ -470,32 +471,13 @@ local function surfaceStep(tr, volume, crouched)
 	if not takes then
 		return 1
 	end
-	tr.deep = tr.deep or {}
 	local i = rng:NextInteger(1, #takes)
 	if i == tr.lastTake then
 		i = i % #takes + 1
 	end
 	tr.lastTake = i
-	local d = takes[i]
-	local s = tr.deep[d[1]]
-	if not s then
-		s = Instance.new("Sound")
-		s.Name = "Footstep" -- (the silencer leaves our own sounds alone)
-		s.SoundId = "rbxassetid://" .. d[1]
-		s.RollOffMode = Enum.RollOffMode.InverseTapered
-		s.RollOffMinDistance, s.RollOffMaxDistance = 6, tr.hearing
-		s.SoundGroup = SoundService:FindFirstChild("DeepRoom", true)
-		s.Parent = tr.root
-		tr.deep[d[1]] = s
-	end
-	if d[5] then
-		s.PlaybackRegionsEnabled = true
-		s.PlaybackRegion = NumberRange.new(d[5], d[6])
-		s.TimePosition = d[5]
-	end
-	s.Volume = d[2] * volume * (crouched and 0.4 or 1) * rng:NextNumber(0.8, 1.15)
-	s.PlaybackSpeed = rng:NextNumber(d[3], d[4])
-	s:Play()
+	-- (everybody's, echoing with the rest of the place)
+	DeepSound.play(takes[i], tr.root, { volume = volume * (crouched and 0.4 or 1) * rng:NextNumber(0.8, 1.15), near = 6, far = tr.hearing })
 	return kind == "debris" and 0.8 or 0.3
 end
 

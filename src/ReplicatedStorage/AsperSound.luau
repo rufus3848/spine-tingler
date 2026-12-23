@@ -1,83 +1,94 @@
 --[[
-	AsperSound: plays Asper's sounds on this screen (which ones, how loud, how far: AsperConfig.SOUNDS and MIX).
+	AsperSound: Asper's and his observers' sounds on this screen (which recordings, how loud, how far: AsperConfig.SOUNDS and REACH).
 	------------------------------------------------------------
-	ModuleScript in ReplicatedStorage, client only. His recordings are many to a file: each plays only its own stretch of it.
-	His own group in the game's master, with the reverb of a narrow stone passage, so the volume setting works on him too.
+	ModuleScript in ReplicatedStorage, client only. Played by DeepSound, so they bend round corners and echo like everything else down
+	there: from the sound alone you can't tell him from the place.
 
 	AsperSound.play("Breath", part or attachment or Vector3, { i = which, volume = x, speed = x, muffled = 0-1 })     nil as place = in your head
+	  > { length = seconds, stop() }
+	AsperSound.static(level 0-1, how far gone 1-5, dt)   the old set in another room, every frame while it matters (0 lets it fade)
 ]]
 
-local SoundService = game:GetService("SoundService")
-local Debris = game:GetService("Debris")
-local ContentProvider = game:GetService("ContentProvider")
 local C = require(script.Parent:WaitForChild("AsperConfig"))
+local Sound = require(script.Parent:WaitForChild("DeepSound"))
 
 local A = {}
 local rng, last = Random.new(), {}
 
-local group
-function A.group()
-	if not group then
-		group = Instance.new("SoundGroup")
-		group.Name = "AsperRoom"
-		group.Parent = SoundService:WaitForChild("SpinetinglerMaster", 10) or SoundService
-		local r = Instance.new("ReverbSoundEffect")
-		r.DecayTime, r.Density, r.Diffusion, r.DryLevel, r.WetLevel = 1.7, 1, 0.7, 0, -11
-		r.Parent = group
-	end
-	return group
-end
-
 function A.play(kind, place, o)
 	o = o or {}
-	local list = kind == "Whisper" and C.WHISPERS or C.SOUNDS[kind]
+	local list = C.SOUNDS[kind]
 	local i = o.i or rng:NextInteger(1, #list)
 	if not o.i and #list > 1 and i == last[kind] then
 		i = i % #list + 1
 	end
 	last[kind] = i
-	local d, mix = list[i], C.MIX[kind]
-	local at = place
-	if typeof(place) == "Vector3" then
-		at = Instance.new("Attachment")
-		at.WorldPosition = place
-		at.Parent = workspace.Terrain
-		Debris:AddItem(at, d[3] + 3)
-	end
-	local s = Instance.new("Sound")
-	s.Name = "Asper" .. kind
-	s.SoundId = "rbxassetid://" .. d[1]
-	s.PlaybackRegionsEnabled = true
-	s.PlaybackRegion = NumberRange.new(d[2], d[2] + d[3])
-	s.Volume = mix[1] * (o.volume or 1)
-	s.PlaybackSpeed = o.speed or 1
-	s.SoundGroup = A.group()
-	if at then
-		s.RollOffMode = Enum.RollOffMode.InverseTapered
-		s.RollOffMinDistance, s.RollOffMaxDistance = mix[2] or 6, mix[3] or 80
-	end
-	if o.muffled and o.muffled > 0 then
-		local eq = Instance.new("EqualizerSoundEffect")
-		eq.HighGain, eq.MidGain, eq.LowGain = -26 * o.muffled, -8 * o.muffled, 1
-		eq.Parent = s
-	end
-	s.Parent = at or SoundService
-	s:Play()
-	Debris:AddItem(s, d[3] / s.PlaybackSpeed + 1.5)
-	return s
+	local reach = C.REACH[kind] or { 6, 80 }
+	return Sound.play(list[i], place, { volume = o.volume, speed = o.speed, muffled = o.muffled, near = reach[1], far = reach[2] })
 end
 
--- held in memory from the start: a sound first asked for when it's needed comes late
+-- every recording he uses
 function A.preload()
-	local held = Instance.new("Folder")
-	held.Name = "AsperPreload"
-	for _, id in { C.WHISPERS[1][1], C.SOUNDS.Breath[1][1], C.LOOP } do
-		local s = Instance.new("Sound")
-		s.SoundId, s.SoundGroup = "rbxassetid://" .. id, A.group()
-		s.Parent = held
+	local ids = { C.LOOP[1], C.STATIC.SIGNAL.take[1] }
+	for _, list in C.SOUNDS do
+		for _, take in list do
+			for _, d in type(take[1]) == "number" and { take } or take do
+				table.insert(ids, d[1])
+			end
+		end
 	end
-	held.Parent = SoundService
-	pcall(ContentProvider.PreloadAsync, ContentProvider, held:GetChildren())
+	for _, b in C.STATIC.BED do
+		table.insert(ids, b.take[1])
+	end
+	for _, b in C.STATIC.BURSTS do
+		table.insert(ids, b[1])
+	end
+	Sound.hold(ids)
+end
+
+--// THE STATIC ------------------------------------------------------
+local set -- { beds, signal, v, nextBurst }
+function A.stopStatic()
+	if set then
+		for _, l in set.loops do
+			l.stop()
+		end
+		set = nil
+	end
+end
+
+function A.static(want, depth, dt)
+	local T = C.STATIC
+	if not set then
+		if want <= 0 then
+			return
+		end
+		set = { loops = {}, v = 0, nextBurst = os.clock() + rng:NextNumber(1, 2.5) }
+		for _, b in T.BED do
+			table.insert(set.loops, Sound.loop(b.take, nil, { from = b.from, to = b.to, thin = T.THIN }))
+		end
+		table.insert(set.loops, Sound.loop(T.SIGNAL.take, nil, { thin = T.THIN }))
+	end
+	set.v += (want - set.v) * (1 - math.exp(-(want > set.v and T.IN or T.OUT) * dt))
+	if want <= 0 and set.v < 0.002 then
+		A.stopStatic()
+		return
+	end
+	-- (never steady: the line comes and goes, and the tape under it drags)
+	local t = os.clock()
+	local a = 0.62 + 0.55 * math.noise(t * 0.55, 3) + 0.25 * math.noise(t * 3.1, 8)
+	local b = 0.55 + 0.7 * math.noise(t * 0.4, 21) + 0.2 * math.noise(t * 4.3, 5)
+	local dropout = math.noise(t * 1.3, 40) > 0.46 and 0.25 or 1
+	set.loops[1].level(set.v * math.max(0, a) * dropout)
+	set.loops[2].level(set.v * math.max(0, b) * dropout)
+	set.loops[3].level(depth >= 2 and set.v * T.SIGNAL.share * math.max(0, math.noise(t * 0.35, 60) * 2.2) or 0)
+	for i, l in set.loops do
+		l.player.PlaybackSpeed = ({ T.BED[1].take[3], T.BED[2].take[3], T.SIGNAL.take[3] })[i] * (1 + 0.035 * math.noise(t * 0.8, i * 7))
+	end
+	if want > 0 and t > set.nextBurst then
+		set.nextBurst = t + rng:NextNumber(T.GAP[1], T.GAP[2]) * (1.3 - 0.1 * depth)
+		Sound.play(T.BURSTS[rng:NextInteger(1, #T.BURSTS)], nil, { volume = set.v * 1.3, thin = T.THIN })
+	end
 end
 
 return A

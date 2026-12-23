@@ -518,7 +518,20 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Sources, ids, what's real and what's invented: `assets/DeepCatacombs/README.md`. Testing: admin menu, or
   `ServerStorage.AdminDeep:Invoke(player, "face" | "all" | "hurry" | "well" | "stats")`.
 
+- **Sound down here is real recordings only, never made or text-to-speech (owner's rule, 23 Dec 2026).** `DeepSound` plays them with the new Audio API in its
+  own interaction group "Deep" with acoustic simulation (the server's solid rock blocks and echoes them: about 8 dB quieter through a wall, measured).
+  `DeepTakes` = where each recording really starts and ends and how loud it is, so "level" means the same for every take. A new sound needs a line there
+  (measure with `AudioPlayer:GetWaveformAsync`, 1 s at a time: it returns 8,192 samples at most). Quiet is the design: mean about 0.005.
+- Light: `DeepConfig.AIR` and `TORCH` (shares of the normal torch). `TorchShare` on the player = what's left of it while something dims it.
+- Only the five faces count. The small worn carvings (`CARVINGS`) are dressing: they never wake.
+- Stone textures: `assets/DeepCatacombs/source/retexture.py`.
+
 ## Asper (Layer 2, 23 Dec 2026)
+- A creature's texture loads only once it's drawn (white until then): AsperClient draws Observer and Asper all but see-through on arrival (`Warming`).
+- Observers: seven kinds (Peek leans round a corner, Behind hides behind something; both go sooner if stared at). One that finds no spot of its kind in 4 s
+  takes any other. OBSERVER.RANGE 40 = as far as the torch shows one (checked on screen); darker air or torch means a shorter RANGE, or unseen ones count.
+  The note ("Stay together, and travel in straight lines", `AsperConfig.NOTE`, `DeepNote`) is the ONE thing of his that is shared:
+  an ordinary object in the room, first to pick it up has it. The television static (`STATIC`) plays only during visions.
 - WATCHED (own observers) > HAUNTED (he exists for you: visions, five at most) > INSANE (`AsperMad`, 0.8 speed) > ENRAGED for everybody
   (everyone in Layer 2 insane, or all five faces awake). Every number, line and sound: `ReplicatedStorage.AsperConfig`.
 - Three rules bring him, each with its own number, none writes to another's (`AsperStalk`, self-tested in Studio): solo 8 (`since`, only while nobody
@@ -533,7 +546,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - The flashlight bleaches anything pale: hence the graded colour map (`assets/Asper/source/grade.py`).
 - DeepLayout.faceCells used to crash on about 1 seed in 41 (all spots near a face taken: Layer 2 wouldn't build). Fixed: it looks further out.
 - Testing: `ServerStorage.AsperDebug:Invoke(player, "state" | "observe" kind | "sight" | "haunt" | "vision" kind | "mad" | "rage" | "clock" seconds | "mode" name |
-  "near" | "reveal" deadEnd | "surface" name)`. Offline: `assets/Asper/source/rules_test.py <luau>`. Not in the Entity Index yet.
+  "near" | "reveal" deadEnd | "surface" name | "note" studs)`. Offline: `assets/Asper/source/rules_test.py <luau>`. Not in the Entity Index yet.
 
 ## Brute cycle (BruteAI)
 - Progress = the highest `TombRoom` any ready player has reached; it only goes up (backtracking,
