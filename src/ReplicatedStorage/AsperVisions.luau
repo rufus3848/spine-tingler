@@ -6,7 +6,8 @@
 
 	v (made by AsperClient): level 1-5, length (seconds), rng, box (Folder), fx (table of what the screen should do: fov, sway, dark, drain, torch 1-0),
 	  on() is it still going, sleep(seconds) > on(), spot(near, far, angle) > a place in sight { pos, dir, half, height },
-	  sees(position) > dot of where you look (nil: rock in the way), eye() > camera position, blink(seconds) black for a moment
+	  sees(position) > dot of where you look (nil: rock in the way), eye() > camera position, blink(seconds) black for a moment,
+	  startle(0-1) your heart and your eyes jump, lamp(rig, brightness, range) > attachment, light (so his face can be read)
 
 	WHO IS IN THEM. Nobody real is ever shown hurt. "Teammate" is a copy of a body already in this game, only standing where it can't be; the
 	others are figures with no face, and nobody's.
@@ -22,6 +23,14 @@ local player = Players.LocalPlayer
 local kit = ReplicatedStorage:WaitForChild("DeepKit")
 
 local V = {}
+local RunService = game:GetService("RunService")
+local UP = Vector3.yAxis
+local function flat(d)
+	return Vector3.new(d.X, 0, d.Z)
+end
+local function ahead()
+	return flat(workspace.CurrentCamera.CFrame.LookVector).Unit
+end
 
 -- somebody: a black shape with no face (AsperKit, assets/Asper/source/nobody.py), or given a character a copy of that body as it stood just now
 local function figure(v, char)
@@ -81,11 +90,18 @@ function V.Silhouette(v)
 			table.insert(list, { f, s.pos })
 		end
 	end
+	if list[1] then
+		A.play("Tingle")
+		v.startle(0.4)
+		A.play("Voice", list[1][1].root, { volume = 0.6, muffled = 0.5 })
+	end
 	while v.sleep(0.05) do
 		for _, e in list do
 			if not e[1].dead and (e[2] - v.eye()).Magnitude < 15 then
 				v.blink(0.06)
 				gone(e[1])
+				A.play("Sting", nil, { volume = 0.9 })
+				v.startle(0.8)
 			end
 		end
 	end
@@ -107,7 +123,9 @@ function V.Movement(v)
 		if best then
 			local rig = CreatureRig.new("Observer", v.box)
 			rig:play("Scurry")
-			A.play("Slap", best.pos + Vector3.new(0, 1, 0), { volume = 1.3 })
+			A.play("Slap", best.pos + Vector3.new(0, 1, 0), { volume = 2 })
+			A.play("Skitter", best.pos, { volume = 1.8 })
+			v.startle(0.3)
 			local dir = Vector3.new(look.Z, 0, -look.X).Unit * (v.rng:NextNumber() < 0.5 and 1 or -1)
 			local t0 = os.clock()
 			while os.clock() - t0 < 0.42 and v.on() do
@@ -153,8 +171,12 @@ function V.Steps(v)
 	v.fx.sway = 0
 	if v.sleep(0.9) then
 		local look = workspace.CurrentCamera.CFrame.LookVector
-		A.play("Breath", v.eye() - look * 1.2, { volume = 0.9 })
-		v.sleep(1.4)
+		A.play("Breath", v.eye() - look * 1.2, { volume = 1.2 })
+		if v.sleep(1.3) then
+			A.play("Gasp", v.eye() - look * 0.8, { volume = 1.8 })
+			v.startle(0.8)
+			v.sleep(0.8)
+		end
 	end
 end
 
@@ -179,7 +201,9 @@ function V.Gutter(v)
 			f.model.Parent = v.box
 			stand(f, at, v.eye())
 		end
-		A.play("Bones", f.root, { volume = 0.5 + 0.2 * i })
+		A.play("Bones", f.root, { volume = 0.9 + 0.3 * i })
+		A.play(i == times and "Appear" or "Tingle", nil, { volume = 0.6 + 0.15 * i })
+		v.startle(0.3 * i)
 		v.fx.torch, v.fx.dark = 0.75, 0.15
 		if not v.sleep(v.length * (i == times and 0.1 or 0.14)) then
 			break
@@ -214,7 +238,9 @@ function V.Teammate(v)
 		if not turned and (d < 14 or os.clock() - v.t0 > v.length * 0.7) then
 			turned = true
 			stand(f, s.pos, v.eye()) -- (it doesn't turn. It is facing you)
-			A.play("Bones", f.root, { volume = 0.8 })
+			A.play("Bones", f.root, { volume = 1.6 })
+			A.play("Sting", nil, { volume = 0.8 })
+			v.startle(0.7)
 		elseif turned and d < 9 then
 			break
 		end
@@ -230,14 +256,22 @@ function V.Hanging(v)
 	end
 	local d = Vector3.new(v.eye().X - s.pos.X, 0, v.eye().Z - s.pos.Z)
 	local base = CFrame.lookAlong(s.pos + Vector3.new(0, s.height - f.height + 0.4, 0), d) * CFrame.Angles(0, 0, math.pi)
+	A.play("Sting", nil, { volume = 0.7 })
+	v.startle(0.6)
+	local creak = 0
 	while v.sleep(0.03) do
 		local t = os.clock() - v.t0
+		if t > creak then
+			creak = t + v.rng:NextNumber(1.2, 2)
+			A.play("Creak", f.root, { volume = 1.3 })
+		end
 		f.model:PivotTo(base * CFrame.Angles(0, math.rad(4) * math.sin(t * 1.3), math.rad(3) * math.sin(t * 0.9)))
 		if (s.pos - v.eye()).Magnitude < 8 then
 			break
 		end
 	end
-	A.play("Bones", s.pos + Vector3.new(0, 4, 0))
+	A.play("Bones", s.pos + Vector3.new(0, 4, 0), { volume = 2 })
+	A.play("Sting", nil, { volume = 0.9 })
 	v.blink(0.1)
 end
 
@@ -316,7 +350,9 @@ function V.Taken(v)
 			end
 		end
 		A.play("Bones", f.root, { volume = 0.9 })
-		A.play("Slap", f.root, { volume = 1.6, speed = 0.7 })
+		A.play("Slap", f.root, { volume = 2.2, speed = 0.7 })
+		A.play("Sting", nil, { volume = i == #list and 1.1 or 0.55 })
+		v.startle(i == #list and 1 or 0.4)
 		local from = f.cf
 		local t0 = os.clock()
 		while os.clock() - t0 < 0.32 do
@@ -384,7 +420,8 @@ function V.Hall(v)
 			return
 		end
 		v.blink(0.12)
-		A.play("Bones", nil, { volume = 0.4 })
+		A.play(k == steps and "Appear" or "Sting", nil, { volume = 0.5 + 0.15 * k })
+		v.startle(0.3 * k)
 		eye = v.eye()
 		for _, e in crowd do -- (nearer every time it's dark)
 			local r = math.max(5.5, e[3] * (1 - 0.26 * k))
@@ -393,6 +430,257 @@ function V.Hall(v)
 	end
 	v.sleep(v.length / (steps + 1))
 	v.blink(0.2)
+end
+
+-- L. he comes. All the way, on all fours, and he doesn't stop: he goes through you and on
+function V.Charge(v)
+	local s = v.spot(26, 44, 35)
+	if not s then
+		return
+	end
+	local rig = CreatureRig.new("Asper", v.box)
+	local at = v.lamp(rig, 1, 11)
+	rig:play("Still")
+	A.play("Appear", s.pos + UP * 4, { volume = 1.2 })
+	v.startle(0.8)
+	local pos, dir = s.pos, flat(v.eye() - s.pos).Unit
+	local t0, run, beat = os.clock(), 0, 0
+	while v.sleep(0) and os.clock() - t0 < 5 do
+		local dt = math.min(0.1, RunService.RenderStepped:Wait())
+		local to = flat(v.eye() - pos)
+		dir = to.Magnitude > 0.5 and to.Unit or dir
+		if os.clock() - t0 > 1.3 then
+			if run == 0 then
+				rig:play("CrawlFast", { fade = 0.15 })
+				A.play("Growl", rig.mesh, { volume = 2.2, speed = 1.5 })
+				v.fx.torch = 0.6
+			end
+			local move = 31 * dt
+			run += move
+			local floor = v.eye().Y - 4.9
+			pos = Vector3.new(pos.X, pos.Y + (floor - pos.Y) * math.min(1, 3 * move / math.max(1, to.Magnitude)), pos.Z) + dir * math.min(move, to.Magnitude)
+			if math.floor(run / 3.7) ~= beat then
+				beat = math.floor(run / 3.7)
+				A.play("Slap", pos + UP, { volume = 2.4 })
+			end
+			if to.Magnitude < 7 then
+				break
+			end
+		end
+		rig:step(dt, CFrame.lookAlong(pos, dir), run > 0 and run / 7.4 % 1 or nil)
+		at.WorldPosition = rig:point("Head") + dir * 1.8
+	end
+	rig:destroy()
+	if not v.on() then
+		return
+	end
+	A.play("Reveal", nil, { volume = 0.9 })
+	v.startle(1)
+	v.blink(0.3)
+	v.fx.torch = 0
+	for i = 1, 5 do -- (and away, behind you)
+		if not v.sleep(0.13) then
+			return
+		end
+		A.play("Slap", v.eye() + dir * (3 + i * 5) - UP * 4, { volume = 1.9 - 0.3 * i })
+	end
+	v.sleep(0.7)
+	v.fx.torch = 0.9
+end
+
+-- M. there's breath on the back of your neck. Whenever you turn round
+function V.Shoulder(v)
+	local from = ahead()
+	local waited, breath = 0, 0
+	while v.sleep(0.05) do
+		waited += 0.05
+		if waited > breath then
+			breath = waited + 1.5
+			A.play("Breath", v.eye() - ahead() * 1.4, { volume = 1.3 + 0.12 * waited })
+		end
+		v.fx.dark = math.min(0.3, 0.06 * waited)
+		if ahead():Dot(from) < -0.2 or waited > v.length * 0.7 then
+			break
+		end
+	end
+	if not v.on() then
+		return
+	end
+	local d = ahead()
+	local feet = v.eye() + d * 5 - UP * 4.9
+	if v.sees(v.eye() + d * 5.6) then
+		local rig = CreatureRig.new("Asper", v.box)
+		local at = v.lamp(rig, 1.9, 9)
+		rig:play("PoseStill", { at = 0.4 })
+		rig.gaze, rig.quick, rig.neck = v.eye(), 30, 1.2
+		v.fx.dark = 0
+		A.play("Reveal", nil, { volume = 0.95 })
+		v.startle(1)
+		local t0 = os.clock()
+		while os.clock() - t0 < 0.7 and v.on() do
+			local k = (os.clock() - t0) / 0.7
+			rig:step(math.min(0.1, RunService.RenderStepped:Wait()), CFrame.lookAlong(feet - d * 1.8 * k * k, -d))
+			at.WorldPosition = rig:point("Head") - d * 1.6
+		end
+		rig:destroy()
+		v.blink(0.35)
+	else
+		A.play("Sting") -- (a wall there: nothing at all)
+		v.startle(0.7)
+	end
+end
+
+-- N. your light's gone, and there are eyes. More of them. They're all looking the same way
+function V.Eyes(v)
+	v.fx.torch, v.fx.sway = 0, 0.2
+	local pairs_ = {}
+	for i = 1, 5 + 2 * v.level do
+		if not v.sleep(v.length * 0.42 / (5 + 2 * v.level)) then
+			return
+		end
+		local s = v.spot(7, 26, 75)
+		if s then
+			local pos = s.pos + Vector3.new(v.rng:NextNumber(-1.5, 1.5), v.rng:NextNumber(1.2, 6), v.rng:NextNumber(-1.5, 1.5))
+			if v.sees(pos) then
+				local two = {}
+				for k = -1, 1, 2 do
+					local e = Instance.new("Part")
+					e.Shape, e.Material, e.Color = Enum.PartType.Ball, Enum.Material.Neon, Color3.fromRGB(240, 236, 222)
+					e.Size = Vector3.one * 0.13
+					e.Anchored, e.CanCollide, e.CanQuery, e.CanTouch, e.CastShadow = true, false, false, false, false
+					e.Parent = v.box
+					two[k] = e
+				end
+				table.insert(pairs_, { two, pos })
+				A.play(i % 3 == 0 and "Whisper" or "Mask", pos, { volume = 1.1 })
+			end
+		end
+		for _, p in pairs_ do
+			local r = CFrame.lookAt(p[2], v.eye()).RightVector * 0.3
+			p[1][-1].Position, p[1][1].Position = p[2] - r, p[2] + r
+		end
+	end
+	for step = 1, 3 do
+		if not v.sleep(v.length * 0.12) then
+			return
+		end
+		A.play("Skitter", v.eye() + ahead() * 7, { volume = 1.1 + 0.3 * step })
+		for _, p in pairs_ do
+			p[2] = p[2]:Lerp(v.eye() + (p[2] - v.eye()).Unit * 4, 0.36)
+			local r = CFrame.lookAt(p[2], v.eye()).RightVector * 0.3
+			p[1][-1].Position, p[1][1].Position = p[2] - r, p[2] + r
+		end
+	end
+	if not v.sleep(0.6) then
+		return
+	end
+	v.box:ClearAllChildren()
+	if v.sleep(0.9) then -- (nothing. And then the light)
+		A.play("Shriek", nil, { volume = 0.8 })
+		v.startle(1)
+		v.fx.torch = 0.9
+		v.sleep(0.8)
+	end
+end
+
+-- O. he has them round him in a ring, like children being read to. They hear you
+function V.Choir(v)
+	local s = v.spot(14, 26, 35)
+	if not s then
+		return
+	end
+	local dir = flat(v.eye() - s.pos).Unit
+	local him = CreatureRig.new("Asper", v.box)
+	local at = v.lamp(him, 1.1, 13)
+	him:play("Idle")
+	local ring = {}
+	local n, r = 5, math.min(3.6, s.half * 0.75)
+	for i = 1, n do
+		local a = math.rad(-80 + 160 * (i - 1) / (n - 1))
+		local out = CFrame.Angles(0, a, 0):VectorToWorldSpace(dir)
+		local rig = CreatureRig.new("Observer", v.box)
+		rig:play("Rock", { at = i * 0.31 })
+		rig.neck = 1.5
+		table.insert(ring, { rig, CFrame.lookAlong(s.pos + out * r, -out), v.rng:NextNumber(0, 0.25) })
+	end
+	A.play("Whisper", s.pos + UP * 4, { volume = 1.6 })
+	A.play("Whimper", s.pos + UP * 2, { volume = 1.2 })
+	local t0, heard = os.clock(), nil
+	while v.on() do
+		local dt = math.min(0.1, RunService.RenderStepped:Wait())
+		local t = os.clock() - t0
+		if not heard and (t > v.length * 0.5 or flat(v.eye() - s.pos).Magnitude < 11) then
+			heard = t
+			A.play("Appear", nil, { volume = 1 })
+			v.startle(1)
+			him.gaze, him.quick, him.neck = v.eye(), 22, 1.2
+		end
+		for _, x in ring do
+			if heard and not x[4] and t > heard + x[3] then
+				x[4] = true
+				x[1]:play("Snap", { at = 0.29, fade = 0.03 })
+				A.play("Bones", x[1].mesh, { volume = 1.3 })
+			end
+			x[1]:step(dt, x[2])
+		end
+		him:step(dt, CFrame.lookAlong(s.pos, dir))
+		at.WorldPosition = him:point("Head") + dir * 1.8
+		if t > v.length or (heard and t > heard + 1.7) then
+			break
+		end
+	end
+	v.blink(0.25)
+	him:destroy()
+	for _, x in ring do
+		x[1]:destroy()
+	end
+	A.play("Skitter", s.pos, { volume = 2 })
+end
+
+-- P. on the roof, over you, and he's in no hurry
+function V.Overhead(v)
+	local s = v.spot(14, 28, 40)
+	if not s then
+		return
+	end
+	local rig = CreatureRig.new("Asper", v.box)
+	local at, light = v.lamp(rig, 0.9, 11)
+	rig:play("Ceiling")
+	rig.neck = 1.3
+	local pos, gone, beat = s.pos + UP * (s.height - 0.15), 0, 0
+	local t0 = os.clock()
+	while v.sleep(0) and os.clock() - t0 < v.length + 2 do
+		local dt = math.min(0.1, RunService.RenderStepped:Wait())
+		local to = flat(v.eye() - pos)
+		local move = math.min(6.5 * dt, to.Magnitude)
+		pos += to.Magnitude > 0.1 and to.Unit * move or Vector3.zero
+		pos += UP * (math.max(v.eye().Y + 1.7, pos.Y - 4 * dt) - pos.Y) * (to.Magnitude < 8 and 1 or 0)
+		gone += move
+		rig.gaze = v.eye()
+		rig:step(dt, CFrame.lookAlong(pos, to.Magnitude > 1 and to.Unit or ahead(), -UP), gone / 3 % 1)
+		at.WorldPosition = rig:point("Head") - UP * 0.8
+		if math.floor(gone / 1.5) ~= beat then
+			beat = math.floor(gone / 1.5)
+			A.play("Slap", pos, { volume = 1.4 })
+			A.play(beat % 2 == 0 and "Scrape" or "Bones", pos, { volume = 0.9 })
+		end
+		if to.Magnitude < 2.5 then
+			break
+		end
+	end
+	if not v.on() then
+		rig:destroy()
+		return
+	end
+	A.play("Breath", v.eye() + UP * 1.6, { volume = 2 })
+	light.Enabled = false
+	v.fx.torch = 0
+	v.sleep(1.1)
+	rig:destroy()
+	A.play("Slap", v.behind and v.behind(4) or v.eye() - ahead() * 4 - UP * 4, { volume = 2.6, speed = 0.7 }) -- (down. Behind you)
+	v.sleep(0.6)
+	v.fx.torch = 0.9
+	v.startle(0.6)
 end
 
 return V

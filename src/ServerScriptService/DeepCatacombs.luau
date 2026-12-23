@@ -20,8 +20,9 @@
 	What everyone sees comes from attributes of ReplicatedStorage, so a late joiner gets it all by itself:
 	  DeepSeed, DeepOrigin   the world          DeepFaces  "01001": which are awake      DeepFaceAt  server time of the last one
 	  DeepEndsAt             server time the way down opens (set by the fifth face)      DeepOpenAt  server time it did
+	  DeepShown  "00100": which are marked on every screen (SHOW_AFTER, then one every SHOW_EVERY seconds)
 	Player: DeepLeaving (server time they went down the shaft: DeepClient fades the screen).
-	Admin / testing: ServerStorage.AdminDeep:Invoke(player, "face" | "all" | "hurry" | "well" | "stats").
+	Admin / testing: ServerStorage.AdminDeep:Invoke(player, "face" | "all" | "hurry" | "well" | "show" | "stats").
 ]]
 
 local Players = game:GetService("Players")
@@ -268,6 +269,43 @@ local function buildFaces(self)
 	end
 end
 
+-- time's getting on: the sleeping face nearest to anybody on their feet is given away, to everyone. One at a time
+local function showFace(self)
+	local best, near = nil, math.huge
+	for _, f in self.faces do
+		if not f.awake and not f.shown then
+			for _, plr in Players:GetPlayers() do
+				local hrp = plr:GetAttribute("TombRoom") == self.idx and standing(plr)
+				local d = hrp and (hrp.Position - f.at).Magnitude or 1e6
+				if d < near then
+					best, near = f, d
+				end
+			end
+		end
+	end
+	if best then
+		best.shown = true
+		local s = ""
+		for _, f in self.faces do
+			s ..= f.shown and "1" or "0"
+		end
+		publish("DeepShown", s)
+		print(("[Deep] a face is marked, %.0f studs off"):format(near))
+	end
+end
+local function watchClock(self, t)
+	if not self.showAt then
+		for _, plr in Players:GetPlayers() do
+			if plr:GetAttribute("Biome") == "Catacombs" then
+				self.showAt = t + DeepConfig.SHOW_AFTER
+			end
+		end
+	elseif t >= self.showAt and self.awake < DeepConfig.FACES then
+		self.showAt = t + DeepConfig.SHOW_EVERY
+		showFace(self)
+	end
+end
+
 --// GOING DOWN ------------------------------------------------------------
 local function watchShaft(self)
 	if not self.open then
@@ -312,7 +350,7 @@ function DeepCatacombs.build(model, door, idx, rng, descend)
 	buildWell(self)
 	buildFaces(self)
 	loadCell(self, 0, 0)
-	for _, name in { "DeepEndsAt", "DeepOpenAt", "DeepFaceAt", "DeepSealed" } do
+	for _, name in { "DeepEndsAt", "DeepOpenAt", "DeepFaceAt", "DeepSealed", "DeepShown" } do
 		publish(name, nil)
 	end
 	publishFaces(self)
@@ -333,6 +371,7 @@ function DeepCatacombs.build(model, door, idx, rng, descend)
 				openWell(self)
 			end
 			watchShaft(self)
+			watchClock(self, t)
 			if t >= nextStream then
 				local ok, err = pcall(stream, self)
 				if not ok then
@@ -344,7 +383,7 @@ function DeepCatacombs.build(model, door, idx, rng, descend)
 		-- (everybody has gone on: TombGenerator deleted the room)
 		if current == self then
 			current = nil
-			for _, name in { "DeepSeed", "DeepOrigin", "DeepFaces", "DeepFaceAt", "DeepEndsAt", "DeepOpenAt", "DeepSealed" } do
+			for _, name in { "DeepSeed", "DeepOrigin", "DeepFaces", "DeepFaceAt", "DeepEndsAt", "DeepOpenAt", "DeepSealed", "DeepShown" } do
 				publish(name, nil)
 			end
 		end
@@ -392,6 +431,8 @@ admin.OnInvoke = function(plr, what)
 	elseif what == "hurry" and self.endsAt and not self.open then
 		self.endsAt = now() + 10
 		publish("DeepEndsAt", self.endsAt)
+	elseif what == "show" then
+		self.showAt = 0 -- (now)
 	elseif what == "well" and char then
 		char:PivotTo(CFrame.lookAt(self.wellAt.Position + Vector3.new(0, 3.2, 9), self.wellAt.Position + Vector3.new(0, 3.2, 0)))
 	elseif what == "face" and char then

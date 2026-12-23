@@ -26,6 +26,8 @@ local DeepConfig = require(ReplicatedStorage:WaitForChild("DeepConfig"))
 local DeepLayout = require(ReplicatedStorage:WaitForChild("DeepLayout"))
 local DeepDress = require(ReplicatedStorage:WaitForChild("DeepDress"))
 local DeepSound = require(ReplicatedStorage:WaitForChild("DeepSound"))
+local fallingDust = require(ReplicatedStorage:WaitForChild("DeepDust"))
+local ANGER = require(ReplicatedStorage:WaitForChild("AsperConfig")).ANGER
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
 local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
@@ -252,23 +254,6 @@ local function somewhere(w, near, far, wetOnly)
 		end
 	end
 	return nil
-end
-
--- grit coming off the roof
-local function fallingDust(pos, amount)
-	local at = make("Attachment", { WorldPosition = pos }, workspace.Terrain)
-	local grit = make("ParticleEmitter", {
-		Texture = "rbxasset://textures/particles/smoke_main.dds", Rate = 0, Lifetime = NumberRange.new(0.5, 0.9), Speed = NumberRange.new(0, 1.5), SpreadAngle = Vector2.new(180, 180), Acceleration = Vector3.new(0, -34, 0),
-		Size = NumberSequence.new(0.09), Color = ColorSequence.new(Color3.fromRGB(150, 128, 98)), LightInfluence = 1, Transparency = NumberSequence.new(0.1, 0.4),
-	}, at)
-	local cloud = make("ParticleEmitter", {
-		Texture = "rbxasset://textures/particles/smoke_main.dds", Rate = 0, Lifetime = NumberRange.new(2.5, 4.5), Speed = NumberRange.new(0.3, 1.2), SpreadAngle = Vector2.new(60, 60), Acceleration = Vector3.new(0, -1.1, 0), EmissionDirection = Enum.NormalId.Bottom,
-		Size = NumberSequence.new(0.5, 2.6), Color = ColorSequence.new(Color3.fromRGB(150, 132, 104)), LightInfluence = 1, Rotation = NumberRange.new(0, 360),
-		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.75), NumberSequenceKeypoint.new(0.4, 0.88), NumberSequenceKeypoint.new(1, 1) }),
-	}, at)
-	grit:Emit(math.floor(22 * amount))
-	cloud:Emit(math.floor(9 * amount))
-	Debris:AddItem(at, 6)
 end
 
 -- a drop from the roof: seen, then heard when it lands
@@ -516,6 +501,60 @@ local function playAt(kind, pos, flatToo)
 	end
 end
 
+-- the faces given away (DeepShown): a mark over each on everybody's screen, through the rock, until it wakes
+local marked, markers = "", {}
+local function markStep(w)
+	local shown, awake = state("DeepShown") or "", state("DeepFaces") or ""
+	if shown ~= marked then
+		for k = 1, #shown do
+			if shown:sub(k, k) == "1" and marked:sub(k, k) ~= "1" and UIState.gameplay() then
+				local far = (w.facesAt[k] - workspace.CurrentCamera.CFrame.Position).Magnitude
+				say("THE STONE GIVES ONE UP", ("A sleeping face is marked. %d m"):format(math.floor(far / 3.57 + 0.5)), 9)
+				DeepSound.play(DeepConfig.SOUNDS.faceWake[1], w.facesAt[k], { near = 30, far = 700 })
+			end
+		end
+		marked = shown
+	end
+	local t = os.clock()
+	for k, at in w.facesAt do
+		local on = shown:sub(k, k) == "1" and awake:sub(k, k) == "0" and not state("DeepEndsAt") and UIState.gameplay()
+		local m = markers[k]
+		if on and not m then
+			m = { at = make("Attachment", { Name = "DeepFaceMark", WorldPosition = at + Vector3.new(0, 1.5, 0) }, workspace.Terrain), v = 0 }
+			m.gui = make("BillboardGui", { Size = UDim2.fromOffset(150, 84), AlwaysOnTop = true, LightInfluence = 0, MaxDistance = 5000, Adornee = m.at, ResetOnSpawn = false }, playerGui)
+			m.name = HorrorUI.label(m.gui, "STONE FACE", F.title, 16, C.text, { Size = UDim2.new(1, 0, 0, 18), TextXAlignment = Enum.TextXAlignment.Center })
+			m.eye = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, 36), Size = UDim2.fromOffset(13, 13), Rotation = 45, BackgroundColor3 = EYE, BorderSizePixel = 0 }, m.gui)
+			m.dist = HorrorUI.label(m.gui, "", F.tech, 14, C.text, { Position = UDim2.fromOffset(0, 52), Size = UDim2.new(1, 0, 0, 18), TextXAlignment = Enum.TextXAlignment.Center })
+			for _, l in { m.name, m.dist } do
+				make("UIStroke", { Color = Color3.new(0, 0, 0), Thickness = 1.5 }, l)
+			end
+			markers[k] = m
+		end
+		if m then
+			m.v = math.clamp(m.v + (on and 0.02 or -0.03), 0, 1)
+			local gone = 1 - m.v
+			m.eye.BackgroundTransparency = gone + m.v * (0.25 + 0.25 * math.sin(t * 2.2))
+			for _, l in { m.name, m.dist } do
+				l.TextTransparency, l.UIStroke.Transparency = gone + m.v * 0.1, gone
+			end
+			m.dist.Text = ("%d m"):format(math.floor((at - workspace.CurrentCamera.CFrame.Position).Magnitude / 3.57 + 0.5))
+			if not on and m.v <= 0 then
+				m.gui:Destroy()
+				m.at:Destroy()
+				markers[k] = nil
+			end
+		end
+	end
+end
+local function clearMarks()
+	for _, m in markers do
+		m.gui:Destroy()
+		m.at:Destroy()
+	end
+	table.clear(markers)
+	marked = ""
+end
+
 local WORDS = { "ONE", "TWO", "THREE", "FOUR", "FIVE" }
 local function facesChanged(w)
 	local s = state("DeepFaces") or ""
@@ -532,6 +571,11 @@ local function facesChanged(w)
 				if last then
 					wokeAt.all = os.clock()
 					say("THE STONE HAS HEARD YOU", "It will take a little while to answer.", 11)
+					task.delay(ANGER.WARN_AFTER, function()
+						if world == w then
+							say(ANGER.WARNING, nil, ANGER.WARN_FOR)
+						end
+					end)
 					-- the whole place answers: a long settling, grit from the roof, everywhere
 					task.delay(2.2, function()
 						shake = 1
@@ -782,6 +826,7 @@ RunService:BindToRenderStep("Deep", Enum.RenderPriority.Last.Value + 1, function
 			stopSound()
 		end
 		seenFaces, wokeAt, welcomed = nil, {}, false
+		clearMarks()
 	end
 	if not here then
 		box.Visible, clock.Visible = false, false
@@ -838,6 +883,7 @@ RunService:BindToRenderStep("Deep", Enum.RenderPriority.Last.Value + 1, function
 		facesChanged(w)
 	end
 	faceStep(w)
+	markStep(w)
 	wellStep(w)
 	soundStep(w, rel, dt, inside)
 	screenStep(dt, inside)

@@ -10,7 +10,8 @@
 	REAL RECORDINGS. Takes are library recordings (DeepTakes: where each one really starts and ends, and how loud it is), so
 	"level" means the same loudness whichever take is picked: 3 is a blow in the face (his few), 1 loud, 0.3 ordinary, 0.05 barely there.
 
-	A TAKE is { id, level, slowest, fastest }, or several of them played together: { { id, ..., at = seconds }, ... }
+	A TAKE is { id, level, slowest, fastest }, or several of them played together: { { id, ..., at = seconds, cut = seconds }, ... }
+	  (cut: stopped dead after so long, however much of the recording is left)
 	  Sound.play(take, place, o)   place: Vector3, a part or an attachment; nil = in your head
 	                               o = { volume, speed, muffled 0-1, near, far, thin }   > { length = seconds, stop() }
 	  Sound.loop(take, place, o)   o = { from, to, near, far, thin }                    > { level(x), move(Vector3), player, stop() }
@@ -23,7 +24,7 @@ local TAKES = require(script.Parent:WaitForChild("DeepTakes"))
 --// CONFIG ------------------------------------------------------
 local REFERENCE = 0.1 -- how loud (0-1) a take at level 1 peaks
 local MAX_GAIN = 8 -- a very quiet recording is never turned up more than this (its hiss would come up too)
-local VOICES = 30 -- sounds at once; past that new ones are dropped
+local VOICES = 44 -- sounds at once; past that new ones are dropped
 local GROUP = "Deep" -- only our own ear hears these, and it hears nothing else
 --// END CONFIG --------------------------------------------------
 
@@ -162,7 +163,7 @@ function Sound.play(take, place, o)
 	for _, d in type(take[1]) == "number" and { take } or take do
 		local m = TAKES[d[1]] or { 0, 4, REFERENCE, 4 }
 		local speed = rng:NextNumber(d[3] or 1, d[4] or d[3] or 1) * (o.speed or 1)
-		local wait, length = d.at or 0, (m[2] - m[1]) / speed
+		local wait, length = d.at or 0, math.min(d.cut or math.huge, (m[2] - m[1]) / speed)
 		handle.length = math.max(handle.length, wait + length)
 		local function go()
 			if stopped or not graph or voices >= VOICES then
@@ -187,6 +188,11 @@ function Sound.play(take, place, o)
 				end
 			end
 			table.insert(ends, finish)
+			if d.cut then
+				task.delay(length, function()
+					p:Stop()
+				end)
+			end
 			task.delay(length + 1.6, finish) -- (its echo outlives it)
 		end
 		if wait > 0 then

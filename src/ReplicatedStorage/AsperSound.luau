@@ -30,7 +30,15 @@ end
 -- every recording he uses
 function A.preload()
 	local ids = { C.LOOP[1], C.STATIC.SIGNAL.take[1] }
-	for _, list in C.SOUNDS do
+	table.insert(ids, C.HEART.take[1])
+	local all = table.clone(C.SOUNDS)
+	for name, e in C.ANGER.EVENTS do
+		all["Anger" .. name] = e.takes
+	end
+	for _, b in C.ANGER.BEDS do
+		table.insert(ids, b.take[1])
+	end
+	for _, list in all do
 		for _, take in list do
 			for _, d in type(take[1]) == "number" and { take } or take do
 				table.insert(ids, d[1])

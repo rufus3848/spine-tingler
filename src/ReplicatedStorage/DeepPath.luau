@@ -77,6 +77,10 @@ function DeepPath.route(layout, from, to)
 	end
 	add(from, room(A))
 	if A.node.key == B.node.key and (A.arm == B.arm or not (A.arm and B.arm)) and A.node.poi ~= "Root" then
+		local arm = A.arm ~= B.arm and (A.arm or B.arm)
+		if arm then -- (in or out by the passage's mouth: straight across cuts through the rock beside it, into the next passage)
+			add(along(A.node, arm, A.node.radius + 0.1), { half = arm.half, height = arm.height })
+		end
 		add(to, room(B))
 		return path, length
 	end

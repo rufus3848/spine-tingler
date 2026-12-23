@@ -53,6 +53,7 @@ DeepConfig.FACE_REACH = 9 -- studs: how near you have to be for the prompt (E) t
 DeepConfig.FACE_TOUCH_TIME = 0.6 -- seconds you hold it: your hand on the stone
 DeepConfig.CARVINGS = 0 -- how often a junction has another, smaller face in its walls (never wakes). 0 = every face you find can be woken
 DeepConfig.COUNTDOWN = 600 -- seconds from the fifth face to the way down opening
+DeepConfig.SHOW_AFTER, DeepConfig.SHOW_EVERY = 600, 360 -- seconds after somebody first sets foot down here that a sleeping face is marked for everyone, and then another every so often (until five are awake)
 DeepConfig.EXIT_DEPTH = 12 -- studs down the shaft at which you're put in the next room
 
 --// FOSSILS ------------------------------------------------------

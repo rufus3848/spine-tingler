@@ -513,11 +513,12 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - State = ReplicatedStorage attributes, so late joiners are in step: DeepSeed, DeepOrigin, DeepFaces ("01001"), DeepFaceAt, DeepEndsAt, DeepOpenAt, DeepSealed.
   Clients send nothing: each real face has a server-made ProximityPrompt (`FaceTouch`, gone once awake); the server decides who is down the well.
 - FACE_SPOTS (12) faces to find, any FACES (5) will do; DeepFaces has one digit per spot. Once five are awake the other prompts are destroyed.
+- SHOW_AFTER 600 s after the first player gets down, the nearest sleeping face is marked for everyone, then one more every SHOW_EVERY 360 s (attribute `DeepShown`, a digit per spot).
 - Fifth face -> COUNTDOWN 600 s -> the capped well in the first chamber breaks open. Arrows cut in the walls always point back to it.
 - Fossils are ordinary loot (`QuotaConfig` kind "Quarry Fossil", `only = true` keeps them out of coffins).
 - The lift: ElevatorService state `Descending` + attribute `Deep`, LiftClient moves the shaft, DeepClient shows the title.
 - Sources, ids, what's real and what's invented: `assets/DeepCatacombs/README.md`. Testing: admin menu, or
-  `ServerStorage.AdminDeep:Invoke(player, "face" | "all" | "hurry" | "well" | "stats")`.
+  `ServerStorage.AdminDeep:Invoke(player, "face" | "all" | "show" | "hurry" | "well" | "stats")`.
 
 - **Sound down here is real recordings only, never made or text-to-speech (owner's rule, 23 Dec 2026).** `DeepSound` plays them with the new Audio API in its
   own interaction group "Deep" with acoustic simulation (the server's solid rock blocks and echoes them: about 8 dB quieter through a wall, measured).
@@ -543,12 +544,12 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   have faint eyes (CreatureRig EYES) and clear their throat if you haven't noticed them (`Notice`, a real recording).
 - Observers come out only while you stand or walk (CALM_SPEED, CALM_TIME) and wait up to 3 s for you to look before they go. A Wedge goes feet first into
   whatever its feet are braced on (`footing`: a wall or the roof); the others fold into the floor or slip back round their corner.
-- Observers: seven kinds (Peek leans round a corner, Behind hides behind something; both go sooner if stared at). One that finds no spot of its kind in 4 s
+- Observers: seventeen kinds, never one of the last FRESH 4 again (KINDS, EARLY, HOLD in AsperConfig; `AsperObservers` has a KIND entry for each; Peek leans round a corner, Behind hides behind something; both go sooner if stared at). One that finds no spot of its kind in 4 s
   takes any other. OBSERVER.RANGE 40 = as far as the torch shows one (checked on screen); darker air or torch means a shorter RANGE, or unseen ones count.
   The note ("Stay together, and travel in straight lines", `AsperConfig.NOTE`, `DeepNote`) is the ONE thing of his that is shared:
   an ordinary object in the room, first to pick it up has it. The television static (`STATIC`) plays only during visions.
 - WATCHED (own observers) > HAUNTED (he exists for you: visions, five at most) > INSANE (`AsperMad`, 0.8 speed) > ENRAGED for everybody
-  (everyone in Layer 2 insane, or five faces awake). Every number, line and sound: `ReplicatedStorage.AsperConfig`.
+  (ONLY once five faces are awake: owner's rule, 23 Dec 2026. Until then nothing of his ever touches or hurts anyone, however insane they are). Every number, line and sound: `ReplicatedStorage.AsperConfig`.
 - Three rules bring him, each with its own number, none writes to another's (`AsperStalk`, self-tested in Studio): solo 8 (`since`, only while nobody
   else has ever been in Layer 2 this run), separated 3 (`since`), after 300 s together two more (`groupLeft`). Under 300 s together: no rule, sightings still count.
 - PRIVATE: observers, visions and the first manifestation go to one client only. Asper is no instance on the server (`AsperBody` is numbers):
@@ -557,10 +558,14 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   DeepLayout). `AsperClient` draws, `AsperVisions` is one function per vision, `AsperSound` plays stretches of packed files.
 - Kill = `KilledBy = "Asper"` + Health 0 at the clip's hit; in BLOCK_IGNORES (AxeConfig, ModService) and guardIgnores (ClassConfig): no guard stops it.
   Down, dead or gone clears `AsperMad`; a revived player stays counted as insane but isn't slowed.
+- Variety (23 Dec 2026): `AsperTricks` (small things done to you with nobody there: TRICK), arrivals before a vision (VISION.ARRIVALS, `COMES` in AsperClient),
+  calm WAYS in AsperAI (Stand, Edge, Roof, Wall, Back = follows 7 studs behind till you turn round). `E.startle(0-1)` = camera kick + heartbeat. Anger = AsperConfig.ANGER.
+  A new kind/trick/vision = a config entry + one function in its module. `DeepDust` = shared falling dust.
+- Observer clips: `cd assets/Asper/source; python3 observer_anim.py draft clips`, then ALWAYS `git checkout -- assets/Asper/textures` (the draft overwrites the real maps).
 - The slowdown is worked out every frame in SpinetinglerSprint (`slow`): never set WalkSpeed for it.
 - The flashlight bleaches anything pale: hence the graded colour map (`assets/Asper/source/grade.py`).
 - DeepLayout.faceCells used to crash on about 1 seed in 41 (all spots near a face taken: Layer 2 wouldn't build). Fixed: it looks further out.
-- Testing: `ServerStorage.AsperDebug:Invoke(player, "state" | "observe" kind | "sight" | "haunt" | "vision" kind | "mad" | "rage" | "clock" seconds | "mode" name |
+- Testing: `ServerStorage.AsperDebug:Invoke(player, "state" | "observe" kind | "sight" | "haunt" | "vision" kind | "trick" kind | "calm" "Back" ("haunt" first, or he isn't out) | "mad" | "rage" | "clock" seconds | "mode" name |
   "near" | "reveal" deadEnd | "surface" name | "note" studs)`. Offline: `assets/Asper/source/rules_test.py <luau>`. Not in the Entity Index yet.
 
 ## Brute cycle (BruteAI)

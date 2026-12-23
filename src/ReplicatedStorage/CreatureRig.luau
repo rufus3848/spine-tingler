@@ -14,6 +14,7 @@
 	rig:step(dt, cframe, phase?)                     -- every frame; `phase` (0-1) drives the clip by distance instead of time
 	rig.layers.Breathe = { t = seconds, w = 0-1 }    -- a looping clip laid over whatever is playing (as its change from its first frame)
 	rig.turns.Jaw = Vector3                          -- one bone turned a bit further, by hand (a rotation vector, model axes)
+	rig.gaze = Vector3                               -- its head follows this place (rig.neck = how far it can turn, radians), eased
 	rig:point("Head") > Vector3                      rig:destroy()
 ]]
 
@@ -190,6 +191,7 @@ function CreatureRig:step(dt, cf, phase)
 				table.insert(over, { l.frames[1], l.frames[li + 1], l.frames[(li + 1) % l.n + 1], lf - li, o.w })
 			end
 		end
+		self:look(dt)
 		for j, bones in ipairs(self.bones) do
 			local p = a[j]:Lerp(b[j], u)
 			if w < 1 then
@@ -227,6 +229,28 @@ function CreatureRig:step(dt, cf, phase)
 	local h = self:frame("Head")
 	for _, e in ipairs(self.eyes) do
 		e.part.CFrame = CFrame.new(h * e.at)
+	end
+end
+
+-- the head's own turn towards `gaze`, laid over whatever the clip does with it (a frame behind: nobody can tell)
+function CreatureRig:look(dt)
+	local want = Vector3.zero
+	if self.gaze and self.cf then
+		local h, R = self:frame("Head"), self.c.rest.Head.Rotation
+		local now = self.turns.Head or Vector3.zero
+		local Q = now.Magnitude > 1e-4 and CFrame.fromAxisAngle(now.Unit, now.Magnitude) or CFrame.identity
+		local D = h.Rotation * R:Inverse() * Q:Inverse() -- (how the clip alone has turned it from rest)
+		local to = D:VectorToObjectSpace(self.gaze - h.Position)
+		if to.Magnitude > 0.1 then
+			to = to.Unit
+			local axis, angle = (-Vector3.zAxis):Cross(to), math.acos(math.clamp(-to.Z, -1, 1))
+			if axis.Magnitude > 1e-3 then
+				want = axis.Unit * math.min(angle, self.neck or 0.9)
+			end
+		end
+	end
+	if want.Magnitude > 0 or self.turns.Head then
+		self.turns.Head = (self.turns.Head or Vector3.zero):Lerp(want, 1 - math.exp(-(self.quick or 5) * dt))
 	end
 end
 

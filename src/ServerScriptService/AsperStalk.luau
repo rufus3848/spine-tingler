@@ -125,16 +125,6 @@ function AsperStalk:vision(id, max)
 	return r.visions
 end
 
--- is every one of these insane? (nobody at all: no)
-function AsperStalk:allInsane(ids)
-	for _, id in ids do
-		if self.who[id].state ~= "Insane" then
-			return false
-		end
-	end
-	return #ids > 0
-end
-
 -- every rule, by itself and against the others. AsperAI runs it in Studio
 function AsperStalk.selfTest(cfg)
 	local function run(s, seconds, groups)
@@ -184,7 +174,7 @@ function AsperStalk.selfTest(cfg)
 	assert(s:need(1) == 1 and s.who[1].groupLeft == 2, "never put back")
 	s:haunt(1)
 	for i = 1, 5 do assert(s:vision(1, 5) == i, "visions") end
-	assert(s:vision(1, 5) == nil and s:vision(2, 5) == nil and not s:allInsane({}), "never a sixth")
+	assert(s:vision(1, 5) == nil and s:vision(2, 5) == nil, "never a sixth")
 	return true
 end
 

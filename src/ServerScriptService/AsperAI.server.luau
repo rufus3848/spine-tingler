@@ -14,10 +14,13 @@
 	and says when it was really seen. Believed only for the number that's out, once, not too soon, at a place that is in the
 	tunnels, in range and not behind rock.
 
-	Remote `Asper`, server > one client: "observe" id kind seconds | "manifest" | "vision" n kind pose seconds seed | "mad" | "calm" (stop
+	HANDS OFF. Until five faces are awake he can only be seen and heard: nothing in this script harms anybody, and AsperHunt (which does) is
+	only ever started by enrage(), which only the fifth face calls (or an admin). Insanity doesn't: it just goes on (owner's rule, 23 Dec 2026).
+
+	Remote `Asper`, server > one client: "observe" id kind seconds | "manifest" | "vision" n kind pose seconds seed | "trick" kind seed | "mad" | "calm" (stop
 	  whatever is on: they went down) | "reset" (out of Layer 2) | "kill" ... | "cue" ... (AsperHunt) | "note" (they've picked up the paper).    Client > server: "seen" id place | "missed" id
 	Remote `AsperAt` (unreliable, 10 a second): where he is. Player attribute `AsperMad`: insane (SpinetinglerSprint slows you).
-	Testing (Studio, or an admin): ServerStorage.AsperDebug:Invoke(player, "state" | "observe" | "sight" | "haunt" | "vision" | "mad" | "rage" | "note" | "here" | ...)
+	Testing (Studio, or an admin): ServerStorage.AsperDebug:Invoke(player, "state" | "observe" | "sight" | "haunt" | "vision" | "trick" kind | "calm" way | "mad" | "rage" | "note" | "here" | ...)
 ]]
 
 local Players = game:GetService("Players")
@@ -99,7 +102,7 @@ local function record(plr)
 	local info = S.who[plr]
 	if not info then
 		local r = S.stalk:add(plr.UserId)
-		info = { r = r, nextObserve = os.clock() + between(C.OBSERVER.FIRST), visionAt = math.huge, used = {}, id = 0 }
+		info = { r = r, nextObserve = os.clock() + between(C.OBSERVER.FIRST), visionAt = math.huge, trickAt = os.clock() + between(C.TRICK.GAP.Watched), used = {}, kinds = {}, tricks = {}, lately = {}, id = 0 }
 		S.who[plr] = info
 		if r.state == "Haunted" then
 			info.visionAt = os.clock() + between(C.VISION.FIRST) -- (back after losing connection)
@@ -228,20 +231,29 @@ end
 
 --// THE OBSERVERS ------------------------------------------------------------
 local function pickKind(info)
-	local total = 0
+	local list, total = {}, 0
 	for kind, w in C.OBSERVER.KINDS do
-		total += kind ~= info.lastKind and w or 0
+		if not table.find(info.kinds, kind) and info.r.seen >= (C.OBSERVER.EARLY[kind] or 0) then
+			total += w
+			table.insert(list, { kind, w })
+		end
 	end
 	local r = rng:NextNumber() * total
-	for kind, w in C.OBSERVER.KINDS do
-		if kind ~= info.lastKind then
-			r -= w
-			if r <= 0 then
-				return kind
-			end
+	for _, k in list do
+		r -= k[2]
+		if r <= 0 then
+			return k[1]
 		end
 	end
 	return "End"
+end
+
+-- the last few of anything are left out of the next pick
+local function remember(list, what, most)
+	table.insert(list, what)
+	while #list > most do
+		table.remove(list, 1)
+	end
 end
 
 local function nextGap(info, missed)
@@ -251,6 +263,7 @@ end
 local function observe(plr, info, kind)
 	info.id += 1
 	info.lastKind = kind or pickKind(info)
+	remember(info.kinds, info.lastKind, C.OBSERVER.FRESH)
 	info.out, info.outAt = info.id, os.clock()
 	event:FireClient(plr, "observe", info.id, info.lastKind, C.OBSERVER.WINDOW, info.r.alone)
 end
@@ -292,31 +305,56 @@ end)
 
 --// VISIONS -------------------------------------------------------------------
 local function vision(plr, info, kind)
-	local n = S.stalk:vision(plr.UserId, C.VISION.MAX)
+	local again = info.r.state == "Insane" -- (they don't stop because you have. Any of them now, but the last few)
+	local n = again and C.VISION.MAX or S.stalk:vision(plr.UserId, C.VISION.MAX)
 	if not n then
 		return
 	end
 	local left = {}
-	for _, k in C.VISION.TIERS[n] do
-		if not info.used[k] then
-			table.insert(left, k)
+	for tier, kinds in C.VISION.TIERS do
+		for _, k in kinds do
+			if again and not table.find(info.lately, k) and not table.find(left, k) or (not again and tier == n and not info.used[k]) then
+				table.insert(left, k)
+			end
 		end
 	end
 	kind = kind or left[rng:NextInteger(1, #left)]
 	info.used[kind] = true
+	remember(info.lately, kind, 6)
 	local poses = C.VISION.POSES
 	info.pose = ((info.pose or rng:NextInteger(1, #poses)) + rng:NextInteger(0, #poses - 2)) % #poses + 1 -- (never the last one again)
 	local length = C.VISION.LENGTH[n]
-	info.busyUntil = os.clock() + C.VISION.POSE + length + 1.5
-	info.visionAt = info.busyUntil + between(C.VISION.GAP)
-	info.breaks = n == C.VISION.MAX
+	info.busyUntil = os.clock() + C.VISION.ARRIVE + C.VISION.POSE + length + 1.5
+	info.visionAt = info.busyUntil + between(again and C.VISION.AFTER or C.VISION.GAP)
+	info.trickAt = math.max(info.trickAt, info.busyUntil + 12)
+	info.breaks = n == C.VISION.MAX and not again
 	log(("%s: vision %d, %s"):format(plr.Name, n, kind))
 	event:FireClient(plr, "vision", n, kind, poses[info.pose], length, rng:NextInteger(1, 2 ^ 30))
+end
+
+-- one of the small things in between (AsperTricks)
+local function trick(plr, info, kind)
+	local state = info.r.state
+	if not kind then
+		local left = {}
+		for _, k in C.TRICK[state] do
+			if not table.find(info.tricks, k) then
+				table.insert(left, k)
+			end
+		end
+		kind = left[rng:NextInteger(1, #left)]
+	end
+	remember(info.tricks, kind, 3)
+	info.trickAt = os.clock() + between(C.TRICK.GAP[state])
+	info.trickUntil = os.clock() + C.TRICK.LENGTH
+	log(("%s: trick, %s"):format(plr.Name, kind))
+	event:FireClient(plr, "trick", kind, rng:NextInteger(1, 2 ^ 30))
 end
 
 local function madden(plr, info)
 	info.breaks = false
 	info.r.state = "Insane"
+	info.visionAt = os.clock() + between(C.VISION.AFTER)
 	plr:SetAttribute("AsperMad", true)
 	event:FireClient(plr, "mad")
 	log(plr.Name .. " is insane")
@@ -339,24 +377,44 @@ local function chooseTarget()
 	S.target, S.targetUntil = list[rng:NextInteger(1, math.max(1, #list))], os.clock() + rng:NextNumber(40, 90)
 end
 
-local STANDING = { "Idle", "Idle", "Wrong", "Tilt" }
+local STANDING = { "Idle", "Idle", "Wrong", "Tilt", "Still" }
+
+-- what he does with himself while he only watches. One of these at a time, never the same twice running (S.way):
+--   Stand   a few steps nearer, and stands     Edge   half of him round a corner      Roof, Wall   past them over the roof or along a wall
+--   Back    right behind them, at their pace, until they turn round: then he isn't there any more
+local WAYS = { "Stand", "Stand", "Edge", "Roof", "Wall", "Back" }
+local function nextWay()
+	local list = {}
+	for _, w in WAYS do
+		if w ~= S.way then
+			table.insert(list, w)
+		end
+	end
+	S.way = list[rng:NextInteger(1, #list)]
+	return S.way
+end
+local function facing(hrp, at)
+	local d = (at - hrp.Position) * Vector3.new(1, 0, 1)
+	return d.Magnitude > 0.5 and hrp.CFrame.LookVector:Dot(d.Unit) or 1
+end
 local function calm(dt)
 	local body, t = S.body, os.clock()
 	if not S.target or not standing(S.target) or t > S.targetUntil then
 		chooseTarget()
 	end
 	local hrp = S.target and standing(S.target)
-	local arrived = body:step(dt)
+	local arrived = not S.back and body:step(dt)
 	if not hrp then
+		S.back = nil
 		return
 	end
 	local rel = hrp.Position - S.origin
 	-- walked up to: he is not there any more
 	for plr, info in S.who do
 		local h = info.r.state ~= "Watched" and standing(plr)
-		if h and (h.Position - S.origin - body.at).Magnitude < 8 and body.clip ~= "Vanish" then
+		if h and (h.Position - S.origin - body.at).Magnitude < (S.back and 4.5 or 8) and body.surface == "Floor" and body.clip ~= "Vanish" then
 			body:act("Vanish", true)
-			S.decideAt, S.gone = t + 1, true
+			S.decideAt, S.gone, S.back = t + 1, true, nil
 		end
 	end
 	if S.gone or (body.at - rel).Magnitude > 120 then
@@ -372,26 +430,72 @@ local function calm(dt)
 		end
 		return
 	end
+	if S.back then
+		-- behind them, silent, as near as he likes. Nothing comes of it but what they see when they turn round
+		if t >= (S.pathAt or 0) then
+			S.pathAt = t + 0.4
+			body:go(rel, "Follow", "Floor")
+		end
+		local left = body:left()
+		if left > 7 then
+			body:step(dt, math.clamp((hrp.AssemblyLinearVelocity * Vector3.new(1, 0, 1)).Magnitude + (left - 6.5) * 0.8, 3, 30))
+		else
+			body:step(0)
+			body:turnTo(hrp.Position)
+			body:play("Follow")
+		end
+		local at = S.origin + body.at
+		local seen = left < 26 and facing(hrp, at) > 0.6 and not AsperBody.blocked(hrp.Position + Vector3.new(0, 1.5, 0), at + Vector3.new(0, 4, 0))
+		S.seenFor = seen and (S.seenFor or 0) + dt or 0
+		if S.seenFor > 0.55 or t > S.back then
+			S.back, S.seenFor = nil, nil
+			body:act("Vanish", true)
+			S.gone, S.decideAt = true, t + rng:NextNumber(5, 11)
+		end
+		return
+	end
 	if arrived and body.gait then
 		body.gait = nil
-		body:act(STANDING[rng:NextInteger(1, #STANDING)], true)
-		S.decideAt = t + rng:NextNumber(4, 10)
+		if body.surface ~= "Floor" then -- (as far as he was going, up there: down again)
+			body.surface = "Floor"
+			body:play("Still")
+			S.decideAt = t + rng:NextNumber(1, 4)
+		else
+			body:act(S.way == "Edge" and "Corner" or STANDING[rng:NextInteger(1, #STANDING)], true)
+			S.decideAt = t + rng:NextNumber(4, 10)
+		end
 	end
 	if not body.path then
 		body:turnTo(hrp.Position)
 		if t >= (S.decideAt or 0) then
+			local way = nextWay()
+			if way == "Back" then
+				S.back, S.seenFor = t + rng:NextNumber(16, 30), nil
+				return
+			end
 			-- nearer to them the further gone they are
 			local depth = S.who[S.target].r.visions
 			local spots, near, far = {}, math.max(11, 24 - 2.5 * depth), math.max(24, 46 - 4 * depth)
 			for _, s in DeepPath.samples(S.layout, rel, far) do
-				if (s.pos - rel).Magnitude > near then
+				local d = (s.pos - rel).Magnitude
+				if way == "Edge" then
+					if s.arm and d > 12 and s.d < s.node.radius + 5 and AsperBody.blocked(hrp.Position + Vector3.new(0, 1.5, 0), S.origin + s.pos + Vector3.new(0, 3, 0)) then
+						table.insert(spots, s)
+					end
+				elseif d > near and (way == "Stand" or s.arm) then
 					table.insert(spots, s)
 				end
 			end
 			local s = spots[rng:NextInteger(1, math.max(1, #spots))]
 			if s then
 				local d = (body.at - rel).Magnitude
-				body:go(s.pos, d < 16 and "Near" or (rng:NextNumber() < 0.35 and "Slow" or "Walk"))
+				if way == "Roof" then
+					body:go(s.pos, "Ceiling", "Ceil")
+				elseif way == "Wall" then
+					body:go(s.pos, "Climb", rng:NextNumber() < 0.5 and "WallL" or "WallR")
+				else
+					body:go(s.pos, d < 16 and "Near" or (rng:NextNumber() < 0.35 and "Slow" or "Walk"))
+				end
 			end
 			S.decideAt = t + 3
 		end
@@ -406,7 +510,7 @@ local function enrage(why)
 	S.rage = os.clock()
 	ReplicatedStorage:SetAttribute("AsperRage", workspace:GetServerTimeNow())
 	log("ENRAGED: " .. why)
-	S.out = true
+	S.out, S.back = true, nil
 	AsperHunt.start(S, hidden)
 end
 
@@ -486,7 +590,11 @@ local function step(dt)
 					observe(plr, info)
 				end
 			end
-			if not S.rage and S.out and not busy and t >= info.visionAt and info.r.state == "Haunted" and rng:NextNumber() < C.VISION.CHANCE * dt then
+			-- (never on top of anything else, and never once he's loose: then what you hear has to be true)
+			if not S.rage and not busy and not info.out and t >= info.trickAt and info.r.seen >= C.TRICK.FROM then
+				trick(plr, info)
+			end
+			if not S.rage and S.out and not busy and t >= info.visionAt and t >= (info.trickUntil or 0) and info.r.state ~= "Watched" and rng:NextNumber() < C.VISION.CHANCE * dt then
 				local at = S.origin + S.body.at + Vector3.new(0, 4, 0)
 				local head = standing(plr).Position + Vector3.new(0, 1.5, 0)
 				local d = (at - head).Magnitude
@@ -497,8 +605,8 @@ local function step(dt)
 		end
 	end
 	local _, all = facesAwake()
-	if not S.rage and #here > 0 and (all or S.stalk:allInsane(here)) then
-		enrage(all and "the five faces are awake" or "nobody down here is sane")
+	if not S.rage and #here > 0 and all then
+		enrage("five faces are awake")
 	end
 	if S.rage then
 		AsperHunt.step(S, dt)
@@ -573,6 +681,12 @@ debugging.OnInvoke = function(plr, what, arg)
 			S.stalk:haunt(id)
 		end
 		vision(plr, info, arg)
+	elseif what == "trick" then
+		trick(plr, info, arg)
+	elseif what == "calm" then -- ("Back": now. Anything else: his own choice, now)
+		S.target, S.targetUntil, S.gone, S.seenFor = plr, os.clock() + 60, false, nil
+		S.back, S.decideAt = arg == "Back" and os.clock() + 30 or nil, 0
+		S.body.path = nil
 	elseif what == "mad" then
 		S.stalk:haunt(id)
 		info.r.visions = C.VISION.MAX

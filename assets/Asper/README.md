@@ -7,7 +7,7 @@ Everything here is original, made by the scripts in `source/` (headless `pip ins
 | `common.py` | veins, painted sculpts baked to one atlas, a limb solver that can't flip, clip export (uses `../WatcherDemon/source/kit.py`) |
 | `asper.py`, `asper_anim.py` | Asper: 47 bones, 19,636 triangles (limit 20,000), long narrow jaw, gums, every tooth its own mesh; 26 clips |
 | `grade.py` | `AsperColorGame.png`: the colour map the game uses (body sunk into grime, mouth truly black) |
-| `observer.py`, `observer_anim.py` | the Observer: 30 bones, 9,536 triangles, masked with a broken copy of stone face C (`DeepCatacombs/source/sculpt.py`); 9 clips |
+| `observer.py`, `observer_anim.py` | the Observer: 30 bones, 9,536 triangles, masked with a broken copy of stone face C (`DeepCatacombs/source/sculpt.py`); clip list: the CLIPS in `observer_anim.py` (rebuild only the clips: `draft clips`, then `git checkout -- assets/Asper/textures`) |
 | `nobody.py` | the two faceless figures in the visions |
 | `rules_test.py` | offline test of the progression rules and maze routes (needs the Luau CLI) |
 | `pack.py` | all of Asper's scripts as one .rbxm (needs rojo) |
