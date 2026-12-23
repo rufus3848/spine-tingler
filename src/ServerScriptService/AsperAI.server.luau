@@ -2,12 +2,13 @@
 	ASPER, THE WATCHER OF THE DEEP CATACOMBS (server): who is being watched, who can see him, and what he does about it
 	------------------------------------------------------------
 	Script in ServerScriptService. Runs only while Layer 2 exists. Parts:
-	  AsperStalk   the rules: how many sightings, which rule, how many visions (no Roblox in it, self-testing)
+	  AsperStalk   the rules: how many sightings, how many visions, who's alone (no Roblox in it, self-testing)
 	  AsperBody    where he is and how he moves           AsperHunt   what he does once he's enraged
 	  AsperConfig  every number, line and sound           AsperClient + AsperVisions   everything anybody sees or hears
 
-	PRIVATE. An observer, a vision, the first manifestation: each is told to one player's screen and no other. He himself is
-	only ever sent to the screens of those who can perceive him (haunted or worse; everybody once he's enraged).
+	PRIVATE. An observer, a vision, the first manifestation: each is told to one player's screen and no other.
+	ONE ASPER. S.body is him: one place, one pose. It's sent to the insane, and once he's enraged to every screen in the game (those who only
+	watch, too), so whoever sees him sees the same thing in the same place.
 	SHARED. The five faces (DeepFaces, DeepCatacombs' own objective: only read here) and his rage (ReplicatedStorage AsperRage).
 
 	A SIGHTING. The server decides when an observer may show itself and gives it a number; that player's screen finds the place
@@ -104,9 +105,7 @@ local function record(plr)
 		local r = S.stalk:add(plr.UserId)
 		info = { r = r, nextObserve = os.clock() + between(C.OBSERVER.FIRST), visionAt = math.huge, trickAt = os.clock() + between(C.TRICK.GAP.Watched), used = {}, kinds = {}, tricks = {}, lately = {}, id = 0 }
 		S.who[plr] = info
-		if r.state == "Haunted" then
-			info.visionAt = os.clock() + between(C.VISION.FIRST) -- (back after losing connection)
-		end
+		info.breaks = r.state == "Insane" -- (back after losing connection)
 	end
 	return info
 end
@@ -141,10 +140,14 @@ local function hidden(rel, near, far)
 	return best
 end
 
-local function haunt(plr, why)
+local function haunt(plr)
 	local info = S.who[plr]
-	local first = info.r.visions == 0 and info.visionAt == math.huge
-	log(("%s: he has noticed (%s)"):format(plr.Name, why))
+	local first = info.visionAt == math.huge
+	log(plr.Name .. ": he has noticed")
+	if first then
+		info.breaks = true -- (madden: as soon as he has shown himself. Enraged he already has)
+		info.visionAt = os.clock() + between(C.VISION.FIRST)
+	end
 	if S.rage then
 		AsperHunt.provoke(S, plr)
 		return
@@ -152,7 +155,6 @@ local function haunt(plr, why)
 	S.target, S.targetUntil = plr, os.clock() + rng:NextNumber(60, 110)
 	if first then
 		info.busyUntil = os.clock() + C.MANIFEST.LENGTH
-		info.visionAt = info.busyUntil + between(C.VISION.FIRST)
 		event:FireClient(plr, "manifest")
 	end
 	local hrp = standing(plr)
@@ -222,10 +224,10 @@ end
 
 local function sighting(plr)
 	local info = S.who[plr]
-	local comes, rule = S.stalk:sighting(plr.UserId)
-	log(("%s saw theirs (%d, %s, %s)"):format(plr.Name, info.r.seen, rule, comes and "that was enough" or tostring(S.stalk:need(plr.UserId)) .. " to go"))
+	local comes = S.stalk:sighting(plr.UserId)
+	log(("%s saw theirs (%d, %s)"):format(plr.Name, info.r.seen, comes and "that was enough" or S.stalk:need(plr.UserId) .. " to go"))
 	if comes then
-		haunt(plr, rule)
+		haunt(plr)
 	end
 end
 
@@ -257,7 +259,7 @@ local function remember(list, what, most)
 end
 
 local function nextGap(info, missed)
-	info.nextObserve = os.clock() + between(missed and C.OBSERVER.MISS_GAP or (S.stalk.shared and C.OBSERVER.GAP or C.OBSERVER.SOLO_GAP), gapScale())
+	info.nextObserve = os.clock() + between(missed and C.OBSERVER.MISS_GAP or (info.r.alone and C.OBSERVER.ALONE_GAP or C.OBSERVER.GAP), gapScale())
 end
 
 local function observe(plr, info, kind)
@@ -265,7 +267,7 @@ local function observe(plr, info, kind)
 	info.lastKind = kind or pickKind(info)
 	remember(info.kinds, info.lastKind, C.OBSERVER.FRESH)
 	info.out, info.outAt = info.id, os.clock()
-	event:FireClient(plr, "observe", info.id, info.lastKind, C.OBSERVER.WINDOW, info.r.alone)
+	event:FireClient(plr, "observe", info.id, info.lastKind, C.OBSERVER.WINDOW, info.r.alone or S.stalk.solo)
 end
 
 event.OnServerEvent:Connect(function(plr, what, id, pos)
@@ -305,11 +307,9 @@ end)
 
 --// VISIONS -------------------------------------------------------------------
 local function vision(plr, info, kind)
-	local again = info.r.state == "Insane" -- (they don't stop because you have. Any of them now, but the last few)
-	local n = again and C.VISION.MAX or S.stalk:vision(plr.UserId, C.VISION.MAX)
-	if not n then
-		return
-	end
+	local n = S.stalk:vision(plr.UserId, C.VISION.MAX)
+	local again = not n -- (they've had the five: any of them now, but the last few)
+	n = n or C.VISION.MAX
 	local left = {}
 	for tier, kinds in C.VISION.TIERS do
 		for _, k in kinds do
@@ -327,7 +327,6 @@ local function vision(plr, info, kind)
 	info.busyUntil = os.clock() + C.VISION.ARRIVE + C.VISION.POSE + length + 1.5
 	info.visionAt = info.busyUntil + between(again and C.VISION.AFTER or C.VISION.GAP)
 	info.trickAt = math.max(info.trickAt, info.busyUntil + 12)
-	info.breaks = n == C.VISION.MAX and not again
 	log(("%s: vision %d, %s"):format(plr.Name, n, kind))
 	event:FireClient(plr, "vision", n, kind, poses[info.pose], length, rng:NextInteger(1, 2 ^ 30))
 end
@@ -353,8 +352,7 @@ end
 
 local function madden(plr, info)
 	info.breaks = false
-	info.r.state = "Insane"
-	info.visionAt = os.clock() + between(C.VISION.AFTER)
+	info.visionAt = os.clock() + between(C.VISION.FIRST)
 	plr:SetAttribute("AsperMad", true)
 	event:FireClient(plr, "mad")
 	log(plr.Name .. " is insane")
@@ -566,16 +564,17 @@ local function step(dt)
 			event:FireClient(plr, "calm")
 			plr:SetAttribute("AsperMad", nil)
 			info.out, info.busyUntil = nil, nil
-			info.revivedAt = nil
-			if info.breaks then
-				info.breaks, info.r.state = false, "Insane"
-			end
+			info.revivedAt, info.breaks = nil, false
 		elseif on and info.on == false then
 			info.revivedAt = t
 			nextGap(info)
 		end
 		info.on = on
 		if on then
+			if info.r.alone and not info.alone then -- (they've just walked off by themselves: it doesn't wait for the slower clock)
+				info.nextObserve = math.min(info.nextObserve, t + between(C.OBSERVER.ALONE_GAP, gapScale()))
+			end
+			info.alone = info.r.alone
 			local busy = info.busyUntil and t < info.busyUntil
 			if not busy and info.breaks then
 				madden(plr, info)
@@ -615,13 +614,14 @@ local function step(dt)
 	end
 	if S.out then
 		local pos, face, look = S.body:frame()
+		if S.rage then
+			where:FireAllClients(pos, face, look, S.body.clip, S.body.clipAt)
+			return
+		end
 		for plr, info in S.who do
-			if S.rage or info.r.state ~= "Watched" then
-				local char = plr.Character
-				local hrp = char and char:FindFirstChild("HumanoidRootPart")
-				if hrp and (hrp.Position - pos).Magnitude < C.PERCEIVE then
-					where:FireClient(plr, pos, face, look, S.body.clip, S.body.clipAt)
-				end
+			local hrp = info.r.state == "Insane" and standing(plr)
+			if hrp and (hrp.Position - pos).Magnitude < C.PERCEIVE then
+				where:FireClient(plr, pos, face, look, S.body.clip, S.body.clipAt)
 			end
 		end
 	end
@@ -665,20 +665,19 @@ debugging.OnInvoke = function(plr, what, arg)
 	end
 	local id = plr.UserId
 	if what == "state" then
-		local n, rule = S.stalk:need(id)
 		local r = info.r
-		return { state = r.state, seen = r.seen, since = r.since, groupLeft = r.groupLeft, visions = r.visions, need = n, rule = rule, alone = r.alone, shared = S.stalk.shared, out = S.out, rage = S.rage ~= nil,
+		return { state = r.state, seen = r.seen, since = r.since, visions = r.visions, need = S.stalk:need(id), alone = r.alone, solo = S.stalk.solo, mad = plr:GetAttribute("AsperMad"), nextObserve = info.nextObserve - os.clock(), out = S.out, rage = S.rage ~= nil,
 			clip = S.body.clip, surface = S.body.surface, mode = S.mode, target = S.target and S.target.Name, at = S.origin + S.body.at, observing = info.out, busy = info.busyUntil and info.busyUntil - os.clock() }
 	elseif what == "observe" then
 		observe(plr, info, arg)
 	elseif what == "sight" then
 		sighting(plr)
 	elseif what == "haunt" then
-		S.stalk:haunt(id)
-		haunt(plr, "admin")
+		S.stalk:madden(id)
+		haunt(plr)
 	elseif what == "vision" then
 		if info.r.state == "Watched" then
-			S.stalk:haunt(id)
+			S.stalk:madden(id)
 		end
 		vision(plr, info, arg)
 	elseif what == "trick" then
@@ -688,8 +687,7 @@ debugging.OnInvoke = function(plr, what, arg)
 		S.back, S.decideAt = arg == "Back" and os.clock() + 30 or nil, 0
 		S.body.path = nil
 	elseif what == "mad" then
-		S.stalk:haunt(id)
-		info.r.visions = C.VISION.MAX
+		S.stalk:madden(id)
 		madden(plr, info)
 	elseif what == "note" then
 		local hrp = standing(plr)
@@ -697,9 +695,7 @@ debugging.OnInvoke = function(plr, what, arg)
 	elseif what == "rage" then
 		enrage("admin")
 	elseif what == "clock" then
-		for _, p in S.stalk.pairs do
-			p.time += arg
-		end
+		info.nextObserve -= arg
 	else
 		return AsperHunt.debug(S, plr, what, arg)
 	end

@@ -768,7 +768,7 @@ player:GetAttributeChangedSignal("DeepLeaving"):Connect(function()
 	local f = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0 }, g)
 	tween(f, 0.5, { BackgroundTransparency = 0 })
 	local t0 = os.clock()
-	while player:GetAttribute("Biome") == "Catacombs" and os.clock() - t0 < 6 do
+	while player:GetAttribute("Biome") == "Catacombs" and not player:GetAttribute("DeepWaiting") and os.clock() - t0 < 6 do
 		task.wait(0.1)
 	end
 	task.wait(1)

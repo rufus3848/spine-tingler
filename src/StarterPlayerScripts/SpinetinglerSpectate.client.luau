@@ -14,6 +14,8 @@
 	- Hold the RIGHT MOUSE BUTTON and move the mouse to look around, scroll to
 	  zoom in and out. Otherwise the camera swings in behind them by itself.
 	- The MAIN MENU button (top right) sends you to the main menu game.
+	- In Layer 2 the same happens to whoever goes down the well first: they watch the others until
+	  everyone alive is in it (the server's DeepWaiting attribute), then all go on together.
 	- When everyone is dead a countdown appears and everybody is sent to the
 	  menu automatically.
 ]]
@@ -258,11 +260,28 @@ end
 updateHint()
 UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(updateHint)
 
+-- Still in the run? The server's "Alive" attribute (SpinetinglerSession) decides, not the body:
+-- a downed player has 0 health but is still alive, and a body far away may not be loaded on this
+-- screen at all. Players who rode the lift out are done, so they aren't watched.
 local function isAlive(plr)
+	if plr:GetAttribute("Alive") ~= true or plr:GetAttribute("Extracted") or plr:GetAttribute("DeepWaiting") then
+		return false
+	end
 	local char = plr.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	return hum ~= nil and hrp ~= nil and hum.Health > 0
+	-- (a body that really died here counts at once, before the attribute arrives)
+	return not (hum and hum.Health <= 0 and not char:GetAttribute("Downed") and char:GetAttribute("AllowDeath"))
+end
+
+-- tells the server who we watch, so it loads the map around them for us
+local spectateRemote = nil
+local function tellServer(plr)
+	task.spawn(function()
+		spectateRemote = spectateRemote or ReplicatedStorage:WaitForChild("SpectateTarget", 10)
+		if spectateRemote then
+			spectateRemote:FireServer(plr)
+		end
+	end)
 end
 
 local function aliveOthers()
@@ -288,6 +307,9 @@ local function behindYaw(plr)
 end
 
 local function setTarget(plr)
+	if spectating and plr ~= target then
+		tellServer(plr)
+	end
 	target = plr
 	if plr then
 		nameLabel.Text = plr.DisplayName
@@ -551,6 +573,18 @@ local function refreshMessage()
 		bigLabel.Visible = true
 		subLabel.Text = "Returning to the main menu in " .. tostring(remaining) .. "..."
 		subLabel.Visible = true
+	elseif spectating and player:GetAttribute("DeepWaiting") then
+		local here, down = 0, 0
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr:GetAttribute("Alive") and plr:GetAttribute("Biome") == "Catacombs" then
+				here += 1
+				down += plr:GetAttribute("DeepWaiting") and 1 or 0
+			end
+		end
+		bigLabel.Text = "WAITING FOR THE OTHERS"
+		bigLabel.Visible = true
+		subLabel.Text = down .. " of " .. here .. " in the well"
+		subLabel.Visible = true
 	elseif spectating and #aliveOthers() == 0 then
 		bigLabel.Text = "NO ONE LEFT TO WATCH"
 		bigLabel.Visible = true
@@ -608,6 +642,19 @@ player:GetAttributeChangedSignal("Extracted"):Connect(function()
 			UIState.set("Dead") -- (no gameplay HUD while you watch)
 			startSpectating()
 		end)
+	end
+end)
+
+-- down Layer 2's well before the others (DeepCatacombs): watch them until everybody's in
+player:GetAttributeChangedSignal("DeepWaiting"):Connect(function()
+	local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
+	if player:GetAttribute("DeepWaiting") then
+		UIState.set("Dead") -- (no gameplay HUD while you watch)
+		startSpectating()
+	else
+		task.wait(0.6) -- (DeepClient has the screen dark by then)
+		stopSpectating()
+		UIState.set("InGame")
 	end
 end)
 

@@ -21,7 +21,8 @@
 	  DeepSeed, DeepOrigin   the world          DeepFaces  "01001": which are awake      DeepFaceAt  server time of the last one
 	  DeepEndsAt             server time the way down opens (set by the fifth face)      DeepOpenAt  server time it did
 	  DeepShown  "00100": which are marked on every screen (SHOW_AFTER, then one every SHOW_EVERY seconds)
-	Player: DeepLeaving (server time they went down the shaft: DeepClient fades the screen).
+	Player: DeepLeaving (server time they went down the shaft: DeepClient fades the screen). DeepWaiting (down it, held at the bottom until everybody
+	else who's alive down here is in too: SpinetinglerSpectate lets them watch the others).
 	Admin / testing: ServerStorage.AdminDeep:Invoke(player, "face" | "all" | "hurry" | "well" | "show" | "stats").
 ]]
 
@@ -307,28 +308,74 @@ local function watchClock(self, t)
 end
 
 --// GOING DOWN ------------------------------------------------------------
+local BLACK = 0.7 -- seconds until the screen is dark (DeepClient)
+
+-- is there anybody alive down here who isn't in the well? (Down counts: they may yet be picked up. Dead, gone home or in another room doesn't)
+local function someoneLeft(self)
+	for _, plr in Players:GetPlayers() do
+		if plr:GetAttribute("Biome") == "Catacombs" and plr:GetAttribute("Alive") and not plr:GetAttribute("PermaDead") and not plr:GetAttribute("Extracted") and not self.leaving[plr] then
+			return true
+		end
+	end
+	return false
+end
+
+local function goDown(self)
+	local n = 0
+	for plr, l in self.leaving do
+		if l.going then
+			continue
+		end
+		l.going = true
+		if l.waiting then
+			plr:SetAttribute("DeepWaiting", nil)
+			plr:SetAttribute("DeepLeaving", now()) -- (dark again)
+		end
+		local side = n * 4 - 6 -- (next to each other, not inside)
+		n += 1
+		task.delay(BLACK, function()
+			if l.hrp.Parent then
+				self.descend(plr, l.char)
+				l.char:PivotTo(l.char:GetPivot() * CFrame.new(side, 0, 0))
+				l.hrp.Anchored = false
+				l.hrp.AssemblyLinearVelocity = Vector3.zero
+			end
+			self.leaving[plr] = nil
+		end)
+	end
+end
+
 local function watchShaft(self)
 	if not self.open then
 		return
 	end
+	local t = os.clock()
 	for _, plr in Players:GetPlayers() do
 		local char = plr.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		if hrp and not self.leaving[plr] then
 			local p = self.wellAt:PointToObjectSpace(hrp.Position)
 			if math.abs(p.X) < 5 and math.abs(p.Z) < 5 and p.Y < -DeepConfig.EXIT_DEPTH then
-				self.leaving[plr] = true
+				self.leaving[plr] = { at = t, char = char, hrp = hrp }
 				plr:SetAttribute("DeepLeaving", now())
 				hrp.Anchored = true -- (held in the dark until the screen has gone black)
-				task.delay(0.7, function()
-					if hrp.Parent then
-						self.descend(plr, char)
-						hrp.Anchored = false
-						hrp.AssemblyLinearVelocity = Vector3.zero
-					end
-					self.leaving[plr] = nil
-				end)
 			end
+		end
+	end
+	for plr, l in self.leaving do
+		if not plr.Parent then
+			self.leaving[plr] = nil
+		end
+	end
+	if next(self.leaving) and not someoneLeft(self) then
+		goDown(self)
+		return
+	end
+	for plr, l in self.leaving do
+		if not l.waiting and not l.going and t - l.at > BLACK then
+			l.waiting = true
+			l.hrp.CFrame = self.wellAt * CFrame.new(0, -PIT - 6, 0) -- (under the floor of the shaft, or the next one lands on their head)
+			plr:SetAttribute("DeepWaiting", true)
 		end
 	end
 end

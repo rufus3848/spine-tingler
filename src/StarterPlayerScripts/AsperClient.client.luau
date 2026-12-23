@@ -318,10 +318,13 @@ local function appear(v, clip, seconds, nearest, farthest, light, how)
 	-- one frame of him: where, which way he's looking, which way up
 	function me.step(cf, phase)
 		local dt = math.min(0.1, RunService.RenderStepped:Wait())
+		if not v.on() then
+			return false, dt -- (cut short while we waited: he's gone already)
+		end
 		rig:step(dt, cf, phase)
 		local face = facePoint(rig)
 		me.lampAt.WorldPosition = face + toYou(face) * 1.8
-		return v.on(), dt
+		return true, dt
 	end
 	if how and COMES[how] then
 		COMES[how](v, me)
@@ -344,7 +347,9 @@ local function appear(v, clip, seconds, nearest, farthest, light, how)
 		if how and not C.VISION.BACK_TO_YOU[clip] then
 			rig.gaze = v.eye()
 		end
-		me.step(cf)
+		if not me.step(cf) then
+			break
+		end
 		if not cracked and os.clock() - t0 > 0.9 then
 			cracked = true
 			A.play("Bones", rig.mesh, { i = rng:NextInteger(3, 5), volume = 2.2 })
@@ -813,6 +818,9 @@ RunService:BindToRenderStep("Asper", Enum.RenderPriority.Last.Value + 2, functio
 	local raging = ReplicatedStorage:GetAttribute("AsperRage")
 	if raging ~= seenRage then
 		seenRage = raging
+		if raging then
+			endMoment() -- (whatever only you were seeing is over: from here on there's one of him, and it's everybody's)
+		end
 		if raging and now() - raging < 4 then
 			A.play("Rage")
 			fx.rumble = 1

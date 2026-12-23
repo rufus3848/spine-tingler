@@ -3,41 +3,37 @@
 	------------------------------------------------------------
 	ModuleScript in ReplicatedStorage. Read by AsperStalk + AsperAI (server) and AsperClient + AsperVisions (your screen).
 	How it escalates, and nothing skips a step:
-	  WATCHED   only your own observers, now and then             > enough sightings (STALK)
-	  HAUNTED   Asper exists for you. He comes near: visions       > five of them (VISION.MAX)
-	  INSANE    slower, and your eyes can't be trusted any more. The visions go on, further apart; the tricks come faster
+	  WATCHED   only your own minions, now and then. Nobody but the insane ever sees Asper himself
+	  INSANE    your eighth sighting (STALK). He shows himself, you're slower, your eyes can't be trusted, and he comes near: visions
 	  ENRAGED   for everybody at once, and ONLY when five faces are awake (owner's rule, 23 Dec 2026). Until then he never lays a
 	            hand on anybody: whatever charges you, follows you or drops on you goes straight through.
+	There is ONE Asper, the server's. The insane see him, each of them in the same place; once he's enraged everybody does, whoever they are.
 	Between all of it, from the first sightings on: TRICKS (AsperTricks), small things done to one player. Nothing repeats itself twice
 	running: observers have seventeen ways to be seen, he has six ways of arriving, sixteen visions and ten tricks.
 ]]
 
 local AsperConfig = {}
 
---// THE THREE RULES (AsperStalk) -----------------------------------
--- how many sightings of your own observer bring Asper. They're separate on purpose: none writes to another's counter
+--// GOING INSANE (AsperStalk) -----------------------------------
 AsperConfig.STALK = {
-	SOLO = 8, -- nobody else has set foot in Layer 2 this run
-	SEPARATED = 3, -- there are others, and you're not with them
-	GROUP_LEFT = 2, -- after GROUP_TIME together: everybody in the group is this many away, whatever they had
-	GROUP_TIME = 300, -- seconds together, without a break
+	SIGHTINGS = 8, -- of your own minions, and you're insane. The same for everybody: alone, together or the only one down here
 	GROUP_RANGE = 45, -- studs: this near a teammate is "together" (A near B near C: all three are)
-	GRACE = 6, -- seconds apart before it counts as apart
+	GRACE = 6, -- seconds apart before it counts as alone
 }
 
 --// THE OBSERVERS ---------------------------------------------------
 AsperConfig.OBSERVER = {
-	FIRST = { 22, 42 }, -- seconds after you arrive
-	GAP = { 26, 62 }, -- between one sighting and the next chance of one
-	SOLO_GAP = { 20, 48 }, -- (alone you need eight)
-	MISS_GAP = { 5, 12 }, -- it was there and you never looked
+	FIRST = { 30, 55 }, -- seconds after you arrive
+	GAP = { 38, 80 }, -- between one sighting and the next chance of one: together, or the only one down here
+	ALONE_GAP = { 20, 46 }, -- there are others, and you're not with them
+	MISS_GAP = { 8, 18 }, -- it was there and you never looked
 	FACE_FASTER = 0.09, -- every awake face takes this share off the gaps
 	WINDOW = 26, -- seconds it has to find a good place and be noticed
 	SEEN_TIME = 0.28, -- seconds it has to be plainly on your screen to count
 	RANGE = 40, -- studs: further than this isn't a sighting (past it the dark hides them: DeepConfig.AIR, TORCH)
 	APPROACH = 13, -- studs: come this near and it's gone
 	AHEAD = 0.7, -- how often it comes up somewhere in front of you...
-	SOLO_AHEAD = 0.92, -- ...and when you're on your own
+	SOLO_AHEAD = 0.92, -- ...and when there's nobody with you
 	CALM_SPEED = 15, -- studs a second: faster than this you're running (walking is 12), and none comes out: you'd never see it
 	CALM_TIME = 0.7, -- seconds you have to have been standing or walking first
 	FADE = 1.3, -- seconds it takes to come up out of the dark when that happens before your eyes
@@ -77,21 +73,21 @@ AsperConfig.THOUGHTS = {
 
 --// VISIONS -----------------------------------------------------------
 AsperConfig.VISION = {
-	MAX = 5, -- never more for one player
+	MAX = 5, -- each of the first five is worse than the one before. After those: any of them, further apart (AFTER)
 	RANGE = 40, -- studs: he has to be this near...
 	BLIND_RANGE = 20, -- ...or this near with rock in between
-	FIRST = { 14, 28 }, -- seconds after he first shows himself
+	FIRST = { 14, 28 }, -- seconds after you've gone insane
 	GAP = { 34, 70 }, -- between two of them
 	CHANCE = 0.12, -- a second, while he is near enough and the gap is over
 	POSE = 3, -- seconds he stands in front of you first
 	LENGTH = { 4.5, 5.5, 6.5, 8, 10 }, -- the first to the fifth
-	-- which visions can be the first, second... (never the same one twice for one player; insane, any but the last few)
+	-- which visions can be the first, second... (never the same one twice; after the fifth, any but the last few)
 	TIERS = {
 		{ "Silhouette", "Movement", "Voice", "Steps", "Overhead" }, { "Teammate", "Hanging", "WrongWalls", "Silhouette", "Steps", "Shoulder", "Eyes" },
 		{ "Stretch", "Taken", "Teammate", "WrongWalls", "Gutter", "Charge", "Overhead", "Shoulder" },
 		{ "Taken", "Stretch", "Hall", "Hanging", "Gutter", "Choir", "Charge", "Eyes" }, { "Hall", "Taken", "Stretch", "Gutter", "Choir", "Charge" },
 	},
-	AFTER = { 70, 130 }, -- seconds between two of them once you're insane
+	AFTER = { 70, 130 }, -- seconds between two of them after the fifth
 	ARRIVE = 3, -- the most seconds his arrival takes, on top of POSE
 	-- how he comes before one. Blink: there, between one moment and the next. Rise: unfolds out of the floor. Drop: off the roof. Stages: your light goes,
 	-- and he's nearer each time it's back. Rush: at you on all fours, and stops dead. Behind: he waits for you to turn round
@@ -102,11 +98,10 @@ AsperConfig.VISION = {
 -- TRICKS: between the visions, and before there are any. Something small is done to you, and nothing shows who did it (AsperTricks)
 AsperConfig.TRICK = {
 	FROM = 2, -- not before this many sightings
-	GAP = { Watched = { 55, 110 }, Haunted = { 36, 80 }, Insane = { 22, 50 } }, -- seconds
+	GAP = { Watched = { 55, 110 }, Insane = { 22, 50 } }, -- seconds
 	-- which ones, by how far gone you are
 	Watched = { "Knocks", "Laugh", "Drag", "Echo", "Patter" },
-	Haunted = { "Knocks", "Laugh", "Drag", "Echo", "Patter", "Ear", "Out", "Turned", "Round" },
-	Insane = { "Knocks", "Laugh", "Echo", "Patter", "Ear", "Out", "Turned", "Round", "Glimpse", "Glimpse" },
+	Insane = { "Knocks", "Laugh", "Drag", "Echo", "Patter", "Ear", "Out", "Turned", "Round", "Glimpse", "Glimpse" },
 	LENGTH = 7, -- the most seconds one takes
 }
 AsperConfig.MAD_SPEED = 0.8 -- insane: this share of your speed (SpinetinglerSprint)
@@ -114,7 +109,7 @@ AsperConfig.MAD_SPEED = 0.8 -- insane: this share of your speed (SpinetinglerSpr
 --// HOW HE GETS ABOUT ---------------------------------------------------
 AsperConfig.SPEED = { Walk = 7, Slow = 3.4, Near = 3, Crawl = 9, Climb = 8, Ceiling = 7, CrawlFast = 34, Follow = 16, Lunge = 62 }
 AsperConfig.STRIDE = { Walk = 4.2, Slow = 2.6, Near = 1.6, Crawl = 3.2, CrawlFast = 7.4, Climb = 3.4, Ceiling = 3.0, Follow = 3.4 } -- studs a cycle of each clip covers
-AsperConfig.PERCEIVE = 150 -- studs: further than this your screen isn't told about him
+AsperConfig.PERCEIVE = 150 -- studs: further than this your screen isn't told about him (until he's enraged)
 
 --// ENRAGED ------------------------------------------------------------
 AsperConfig.RAGE = {

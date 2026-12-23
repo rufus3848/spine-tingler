@@ -515,6 +515,10 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - FACE_SPOTS (12) faces to find, any FACES (5) will do; DeepFaces has one digit per spot. Once five are awake the other prompts are destroyed.
 - SHOW_AFTER 600 s after the first player gets down, the nearest sleeping face is marked for everyone, then one more every SHOW_EVERY 360 s (attribute `DeepShown`, a digit per spot).
 - Fifth face -> COUNTDOWN 600 s -> the capped well in the first chamber breaks open. Arrows cut in the walls always point back to it.
+- Down the well (23 Dec 2026): whoever goes in first is held under the shaft (`DeepWaiting`) and spectates until everybody alive in Layer 2 is in (downed players count until
+  they're up or dead; someone still in another room doesn't), then all drop into 205 together. Solo: straight down. Only `DeepWaiting`, dead or extracted players may use
+  `SpectateTarget` (server streams the map round whoever they watch) and MAIN MENU. Who's alive = the server's `Alive` attribute (SpinetinglerSession), never the body.
+- Every room needs solid rock overhead in DeepDress: the bell chamber (Fontis) had none and you could jump out over the walls. Check a new room by casting upwards from all over it.
 - Fossils are ordinary loot (`QuotaConfig` kind "Quarry Fossil", `only = true` keeps them out of coffins).
 - The lift: ElevatorService state `Descending` + attribute `Deep`, LiftClient moves the shaft, DeepClient shows the title.
 - Sources, ids, what's real and what's invented: `assets/DeepCatacombs/README.md`. Testing: admin menu, or
@@ -548,10 +552,11 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   takes any other. OBSERVER.RANGE 40 = as far as the torch shows one (checked on screen); darker air or torch means a shorter RANGE, or unseen ones count.
   The note ("Stay together, and travel in straight lines", `AsperConfig.NOTE`, `DeepNote`) is the ONE thing of his that is shared:
   an ordinary object in the room, first to pick it up has it. The television static (`STATIC`) plays only during visions.
-- WATCHED (own observers) > HAUNTED (he exists for you: visions, five at most) > INSANE (`AsperMad`, 0.8 speed) > ENRAGED for everybody
+- WATCHED (own minions only) > INSANE at the 8th sighting (`AsperMad`, 0.8 speed; he shows himself, then visions) > ENRAGED for everybody
   (ONLY once five faces are awake: owner's rule, 23 Dec 2026. Until then nothing of his ever touches or hurts anyone, however insane they are). Every number, line and sound: `ReplicatedStorage.AsperConfig`.
-- Three rules bring him, each with its own number, none writes to another's (`AsperStalk`, self-tested in Studio): solo 8 (`since`, only while nobody
-  else has ever been in Layer 2 this run), separated 3 (`since`), after 300 s together two more (`groupLeft`). Under 300 s together: no rule, sightings still count.
+- Owner's rules (23 Dec 2026, `AsperStalk`, self-tested in Studio): the same EIGHT for everybody, solo, alone or in a group; a group never stops them. Alone (others are
+  on their feet down here and none within GROUP_RANGE) only makes them more FREQUENT (ALONE_GAP). The only one down here counts as a group (GAP).
+- ONE ASPER: the server's `S.body`. Only the insane are sent him; enraged he goes to every screen in the game (spectators too) and whatever private vision was on is cut off.
 - PRIVATE: observers, visions and the first manifestation go to one client only. Asper is no instance on the server (`AsperBody` is numbers):
   positions go by `AsperAt` only to players who can perceive him. Keep it that way: anything put in Workspace is seen by all.
 - `AsperAI` (progression, calm phase, sightings checked) > `AsperHunt` (enraged state machine, grabs) > `AsperBody` (floor, walls, roof) > `DeepPath` (routes on
@@ -565,7 +570,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - The slowdown is worked out every frame in SpinetinglerSprint (`slow`): never set WalkSpeed for it.
 - The flashlight bleaches anything pale: hence the graded colour map (`assets/Asper/source/grade.py`).
 - DeepLayout.faceCells used to crash on about 1 seed in 41 (all spots near a face taken: Layer 2 wouldn't build). Fixed: it looks further out.
-- Testing: `ServerStorage.AsperDebug:Invoke(player, "state" | "observe" kind | "sight" | "haunt" | "vision" kind | "trick" kind | "calm" "Back" ("haunt" first, or he isn't out) | "mad" | "rage" | "clock" seconds | "mode" name |
+- Testing: `ServerStorage.AsperDebug:Invoke(player, "state" | "observe" kind | "sight" | "haunt" | "vision" kind | "trick" kind | "calm" "Back" ("haunt" first, or he isn't out) | "mad" | "rage" | "clock" seconds (brings the next minion nearer) | "mode" name |
   "near" | "reveal" deadEnd | "surface" name | "note" studs)`. Offline: `assets/Asper/source/rules_test.py <luau>`. Not in the Entity Index yet.
 
 ## Brute cycle (BruteAI)

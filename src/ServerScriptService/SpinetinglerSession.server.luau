@@ -75,6 +75,26 @@ local dead = {} -- players whose character has died
 local leaving = {}
 local lastReturn = {}
 
+-- SPECTATING (SpinetinglerSpectate). The map streams in only around a player's own body, so a dead
+-- player watching someone far away would see black and lose sight of them. The spectator tells us
+-- who they watch; we stream the map around that player for them (ReplicationFocus).
+-- Each player's "Alive" attribute (set here, the server's word) says who is still in the run: a
+-- downed player has 0 health but is still alive, and a streamed-out body can't be checked by clients.
+local spectateRemote = Instance.new("RemoteEvent")
+spectateRemote.Name = "SpectateTarget"
+spectateRemote.Parent = ReplicatedStorage
+local watching = {} -- [spectator] = the player they watch
+local lastStream = {}
+
+local function focusOn(spectator, target)
+	local root = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+	spectator.ReplicationFocus = root
+	if root and os.clock() - (lastStream[spectator] or 0) > 0.5 then
+		lastStream[spectator] = os.clock()
+		task.spawn(pcall, spectator.RequestStreamAroundAsync, spectator, root.Position, 5)
+	end
+end
+
 local function menuConfigured()
 	return MENU_PLACE_ID > 0 and not RunService:IsStudio()
 end
@@ -177,6 +197,15 @@ end
 local function onCharacter(plr, char)
 	dead[plr] = nil
 	plr:SetAttribute("RunOver", nil) -- (a teammate's revive puts them back in the run)
+	plr:SetAttribute("Alive", true)
+	-- back in a body: stream around it again, and re-aim anyone watching this player at the new body
+	watching[plr] = nil
+	plr.ReplicationFocus = nil
+	for spectator, target in pairs(watching) do
+		if target == plr then
+			task.defer(focusOn, spectator, plr)
+		end
+	end
 	evaluate()
 	local hum = char:WaitForChild("Humanoid", 10)
 	if not hum then
@@ -184,6 +213,9 @@ local function onCharacter(plr, char)
 	end
 	hum.Died:Connect(function()
 		dead[plr] = true
+		if plr.Character == char then
+			plr:SetAttribute("Alive", nil)
+		end
 		dprint(plr.Name, "died")
 		evaluate()
 	end)
@@ -214,6 +246,12 @@ end
 -- (a player who rode the lift home is out: ElevatorService sets Extracted)
 local function watchExtracted(plr)
 	plr:GetAttributeChangedSignal("Extracted"):Connect(evaluate)
+	plr:GetAttributeChangedSignal("DeepWaiting"):Connect(function()
+		if not plr:GetAttribute("DeepWaiting") then -- (everybody's in the well: back to their own body)
+			watching[plr] = nil
+			plr.ReplicationFocus = nil
+		end
+	end)
 end
 Players.PlayerAdded:Connect(watchExtracted)
 for _, plr in ipairs(Players:GetPlayers()) do
@@ -224,15 +262,30 @@ Players.PlayerRemoving:Connect(function(plr)
 	leaving[plr] = true
 	dead[plr] = nil
 	lastReturn[plr] = nil
+	plr:SetAttribute("Alive", nil)
+	watching[plr] = nil
+	lastStream[plr] = nil
 	task.defer(function()
 		leaving[plr] = nil
 		evaluate()
 	end)
 end)
 
--- The MAIN MENU button (only for players who are dead or out)
+spectateRemote.OnServerEvent:Connect(function(plr, target)
+	-- (only someone dead, out or waiting in Layer 2's well spectates; anyone else keeps streaming around their own body)
+	if not dead[plr] and not QuotaService.isExtracted(plr) and not plr:GetAttribute("DeepWaiting") then
+		return
+	end
+	if not (typeof(target) == "Instance" and target:IsA("Player") and target ~= plr and target.Parent == Players) then
+		target = nil
+	end
+	watching[plr] = target
+	focusOn(plr, target)
+end)
+
+-- The MAIN MENU button (only for players who are dead, out or waiting in the well)
 returnRemote.OnServerEvent:Connect(function(plr)
-	if not dead[plr] and not QuotaService.isExtracted(plr) then
+	if not dead[plr] and not QuotaService.isExtracted(plr) and not plr:GetAttribute("DeepWaiting") then
 		return
 	end
 	local now = os.clock()

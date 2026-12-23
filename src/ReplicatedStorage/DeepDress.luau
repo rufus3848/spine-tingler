@@ -207,9 +207,9 @@ function DeepDress.build(layout, node)
 	if node.poi == "Fontis" then
 		local s = r / 14
 		put("Dome", CFrame.new(c + UP * (node.height - 0.4)) * CFrame.Angles(0, rnd(0, 6.28), 0), Vector3.new(s, 1, s))
-	else
-		block(Vector3.new(r * 2, 1.4, r * 2), CFrame.new(c + UP * (node.height + 0.9)) * turn)
 	end
+	-- (solid under the bell too, unseen: off the top of the heap you could jump out over the walls)
+	block(Vector3.new(r * 2, 1.4, r * 2), CFrame.new(c + UP * (node.height + 0.9)) * turn)
 
 	--// PASSAGES
 	for _, a in node.arms do
@@ -421,7 +421,7 @@ function DeepDress.build(layout, node)
 		rock(1, R - 2.6, 0.4, 1.3)
 		rock(2, R - 2.4, -0.4, 1)
 		find(CFrame.new(c + Vector3.new(rnd(-1.4, 1.4), 2.75, rnd(-1.4, 1.4))))
-		table.insert(drips, c + Vector3.new(1.5, node.height + 6, 0))
+		table.insert(drips, c + Vector3.new(1.5, node.height - 0.3, 0))
 	elseif poi == "Refuge" then
 		local at = spot(1, R - 3)
 		if at then
