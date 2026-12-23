@@ -1,0 +1,411 @@
+--[[
+	DeepDress: turns a junction of DeepLayout into stone. What to draw, what's solid, where things lie.
+	------------------------------------------------------------
+	ModuleScript in ReplicatedStorage. Used by the server (solid parts, fossils, faces) and by every screen (the meshes),
+	from the same numbers, so what you see is what you bump into. Everything is relative to the layout's origin.
+
+	build(layout, node) -> {
+		draw   = { { kit piece, CFrame, scale } }   pieces of ReplicatedStorage.DeepKit (front = -Z, origin at the foot)
+		solid  = { { size, CFrame, cylinder? } }
+		drips  = { Vector3 }   where water comes through the roof
+		finds  = { CFrame }    where a fossil could lie
+		face   = { piece, CFrame, normal }   (one of the five)
+	}
+]]
+
+local DeepConfig = require(script.Parent:WaitForChild("DeepConfig"))
+local DeepLayout = require(script.Parent:WaitForChild("DeepLayout"))
+
+local DeepDress = {}
+
+local VARIANTS = {
+	Hague = { "WallHagueA", "WallHagueB", "WallHagueC", "WallHagueA", "WallHagueB", "WallHagueC", "WallHagueB", "WallHagueC", "WallHagueA", "WallHagueGap" },
+	Cut = { "WallCutA", "WallCutB" },
+	Broken = { "WallBrokenA", "WallBrokenB" },
+	Mason = { "WallMasonA", "WallMasonA", "WallMasonA", "WallMasonA", "WallHagueGap" },
+}
+local FACES = { "FaceA", "FaceB", "FaceC", "FaceD", "FaceE" }
+local UP = Vector3.yAxis
+local ONE = Vector3.one
+
+local function flat(v)
+	return Vector3.new(v.X, 0, v.Z)
+end
+
+function DeepDress.build(layout, node)
+	local draw, solid, drips, finds = {}, {}, {}, {}
+	local out = { draw = draw, solid = solid, drips = drips, finds = finds, face = nil }
+	local c, R = node.pos, node.radius
+	local seed = layout.seed
+	local n = 0
+	local function rnd(a, b) -- (the same numbers in the same order everywhere)
+		n += 1
+		local r = DeepLayout.hash(seed, node.x, node.y, 100 + n)
+		return a and a + (b - a) * r or r
+	end
+	local damp = node.damp and "_Damp" or ""
+	local function put(piece, cf, scale)
+		table.insert(draw, { piece, cf, scale or ONE })
+	end
+	local function block(size, cf, round)
+		table.insert(solid, { size, cf, round })
+	end
+	local root = node.poi == "Root"
+
+	--// WALLS
+	for _, w in layout:walls(node) do
+		local along = flat(w.b) - flat(w.a)
+		local len = along.Magnitude
+		local h = w.top - w.foot
+		local count = math.max(1, math.floor(len / 7.4 + 0.5))
+		local tight = w.arm and w.arm.half < 2.2
+		local mid = (flat(w.a) + flat(w.b)) / 2
+		block(Vector3.new(len + 0.7, h + 6, 1.6), CFrame.lookAt(mid - w.n * 0.8 + UP * (w.foot + h / 2), mid + UP * (w.foot + h / 2)))
+		local tall = h + 2.3
+		local rows = tall > 13.5 and 2 or 1
+		for i = 1, count do
+			local at = flat(w.a):Lerp(flat(w.b), (i - 0.5) / count) - w.n * DeepLayout.INSET
+			for row = 1, rows do
+				local list = VARIANTS[w.style]
+				local style = w.style
+				if rows == 2 and row == 2 and style ~= "Broken" then
+					list, style = VARIANTS.Broken, "Broken" -- (nobody dressed the top of a high wall)
+				end
+				local piece = list[math.floor(rnd() * #list) + 1]
+				local sy = tall / rows / 10
+				local cf = CFrame.lookAt(at, at + w.n) + UP * (w.foot - 1.3 + (row - 1) * tall / rows)
+				if style == "Broken" and rnd() < 0.5 then -- (upside down is another rock)
+					cf *= CFrame.new(0, sy * 10, 0) * CFrame.Angles(0, 0, math.pi)
+				end
+				put(piece .. damp, cf, Vector3.new(len / count * 1.08 / 8, sy, tight and 0.6 or 0.92))
+			end
+		end
+	end
+
+	--// FLOORS AND ROOFS
+	-- a square patch of tiles over the chamber; `hole` leaves the middle open (the well)
+	local span = R * 1.12 * 2 + 1.6
+	local turn = CFrame.Angles(0, node.arms[1] and -node.arms[1].theta or 0, 0)
+	local rubbly = node.poi == "Cavein" or node.poi == "Fontis" or node.poi == "Quarry"
+	local floorPiece = (rubbly and "FloorC") or (node.poi == "Cistern" and "FloorB") or ({ "FloorA", "FloorB", "FloorA" })[math.floor(rnd() * 3) + 1]
+	local roofPiece = (rubbly or node.poi == "PillarHall" or rnd() < 0.35) and "CeilB" or "CeilA"
+	local tiles = math.max(1, math.ceil(span / 13.5))
+	if root then
+		tiles = 3
+	end
+	local size = span / tiles
+	for i = 1, tiles do
+		for j = 1, tiles do
+			local x, z = (i - 0.5) * size - span / 2, (j - 0.5) * size - span / 2
+			-- (corners of the square past the walls aren't worth drawing)
+			if math.sqrt(x * x + z * z) < span / 2 + size * 0.35 then
+				local spin = CFrame.Angles(0, math.floor(rnd() * 4) * math.pi / 2, 0)
+				local s = size * 1.03 / 12
+				if root and i == 2 and j == 2 then
+					local lip = (size - 7.6) / 2
+					for _, e in { { 0, 3.8 + lip / 2, size, lip }, { 0, -3.8 - lip / 2, size, lip }, { 3.8 + lip / 2, 0, lip, 7.6 }, { -3.8 - lip / 2, 0, lip, 7.6 } } do
+						put(floorPiece .. damp, CFrame.new(c) * turn * CFrame.new(e[1], -0.06, e[2]), Vector3.new(e[3] / 12, 1, e[4] / 12))
+					end
+				else
+					put(floorPiece .. damp, CFrame.new(c) * turn * CFrame.new(x, -0.06 - ((i + j) % 2) * 0.03, z) * spin, Vector3.new(s, 1, s))
+				end
+				if node.poi ~= "Fontis" then
+					put(roofPiece .. damp, CFrame.new(c) * turn * CFrame.new(x, node.height + ((i + j) % 2) * 0.05, z) * spin, Vector3.new(s, 1, s))
+				end
+			end
+		end
+	end
+	local r = R * 1.14
+	if root then
+		local w = r - 3.8
+		for _, e in { { 0, 3.8 + w / 2, r * 2, w }, { 0, -3.8 - w / 2, r * 2, w }, { 3.8 + w / 2, 0, w, 7.6 }, { -3.8 - w / 2, 0, w, 7.6 } } do
+			block(Vector3.new(e[3], 2, e[4]), CFrame.new(c) * turn * CFrame.new(e[1], -1, e[2]))
+		end
+	else
+		block(Vector3.new(2, r * 2, r * 2), CFrame.new(c - UP) * CFrame.Angles(0, 0, math.pi / 2), true)
+	end
+	if node.poi == "Fontis" then
+		local s = r / 14
+		put("Dome", CFrame.new(c + UP * (node.height - 0.4)) * CFrame.Angles(0, rnd(0, 6.28), 0), Vector3.new(s, 1, s))
+	else
+		block(Vector3.new(r * 2, 1.4, r * 2), CFrame.new(c + UP * (node.height + 0.9)) * turn)
+	end
+
+	--// PASSAGES
+	for _, a in node.arms do
+		local side = Vector3.new(-a.dir.Z, 0, a.dir.X)
+		local base = flat(c)
+		local from = a.slopeFrom
+		local mouth = math.sqrt(math.max(1, R * R - a.half * a.half))
+		local stopAt = a.len + (a.entry and 0 or 0.9)
+		local function strip(piece, d0, d1, y0, y1, lift)
+			local count = math.max(1, math.floor((d1 - d0) / 10.5 + 0.5))
+			for i = 1, count do
+				local t0, t1 = (i - 1) / count, i / count
+				local p0 = base + a.dir * (d0 + (d1 - d0) * t0) + UP * (y0 + (y1 - y0) * t0 + lift)
+				local p1 = base + a.dir * (d0 + (d1 - d0) * t1) + UP * (y0 + (y1 - y0) * t1 + lift)
+				local cf = CFrame.lookAt((p0 + p1) / 2, p1)
+				if rnd() < 0.5 then
+					cf *= CFrame.Angles(0, math.pi, 0)
+				end
+				put(piece .. damp, cf, Vector3.new((a.half * 2 + 1.9) / 12, 1, (p1 - p0).Magnitude * 1.04 / 12))
+			end
+			local p0, p1 = base + a.dir * d0 + UP * y0, base + a.dir * d1 + UP * y1
+			return CFrame.lookAt((p0 + p1) / 2, p1), (p1 - p0).Magnitude
+		end
+		local cf, long = strip(a.floor, from - 0.8, stopAt, c.Y, a.y, -0.03)
+		block(Vector3.new(a.half * 2 + 2, 2, long + 0.6), cf * CFrame.new(0, -1, 0))
+		cf, long = strip((a.kind == "Squeeze" or rnd() < 0.7) and "CeilA" or "CeilB", mouth - 0.3, stopAt, c.Y + a.height, a.y + a.height, 0)
+		block(Vector3.new(a.half * 2 + 2, 1.4, long + 0.6), cf * CFrame.new(0, 0.95, 0))
+		-- the rock over the mouth of a low passage, where the chamber is higher
+		local gap = node.height - a.height
+		if gap > 0.55 then
+			local at = base + a.dir * (mouth + 0.45) + UP * (c.Y + a.height - 0.45)
+			local rows = gap > 9 and 2 or 1
+			for row = 1, rows do
+				local h = (gap + 1.6) / rows
+				put(({ "WallBrokenA", "WallBrokenB", "WallCutB" })[math.floor(rnd() * 3) + 1] .. damp, CFrame.lookAt(at, at - a.dir) + UP * (row - 1) * h, Vector3.new((a.half * 2 + 1.8) / 8, h / 10, 0.45))
+			end
+			block(Vector3.new(a.half * 2 + 2, gap + 1, 1), CFrame.lookAt(at + a.dir * 0.6 + UP * (gap / 2 + 0.6), at + a.dir * 9 + UP * (gap / 2 + 0.6)))
+		end
+		if a.blocked then
+			-- the roof came down here
+			local deep = 9.5
+			local at = base + a.dir * (a.len - deep / 2 + 0.8) + UP * (c.Y - 0.1)
+			put("Collapse", CFrame.lookAt(at, at - a.dir), Vector3.new((a.half * 2 + 1.8) / 7.5, (a.height + 1.6) / 9.6, deep / 11))
+			block(Vector3.new(a.half * 2 + 2, a.height + 2, 4), CFrame.lookAt(base + a.dir * (a.len - 1.2) + UP * (c.Y + a.height / 2), base + UP * (c.Y + a.height / 2)))
+			local p0, p1 = base + a.dir * (a.len - 7.6) + UP * (c.Y - 0.2), base + a.dir * (a.len - 2.4) + UP * (c.Y + a.height * 0.72)
+			block(Vector3.new(a.half * 2 + 1, 1, (p1 - p0).Magnitude), CFrame.lookAt((p0 + p1) / 2, p1) * CFrame.new(0, -0.5, 0))
+			table.insert(finds, CFrame.new(base + a.dir * (a.len - 8.4) + side * rnd(-1, 1) * a.half * 0.5 + UP * (c.Y + 0.35)))
+			continue
+		end
+		if a.entry then
+			-- seen from the lift: masonry over the low way in
+			for i = -1, 1, 2 do
+				put("WallMasonA", CFrame.lookAt(Vector3.new(i * 3.7, 8.4, -0.5), Vector3.new(i * 3.7, 8.4, 5)), Vector3.new(1, 0.75, 0.5))
+				put("WallMasonA", CFrame.lookAt(Vector3.new(i * 7.6, -1, -0.5), Vector3.new(i * 7.6, -1, 5)), Vector3.new(0.6, 1.1, 0.5))
+			end
+			block(Vector3.new(16, 8, 1), CFrame.new(0, 13.4, -1.2))
+			continue
+		end
+		local room = a.len - math.max(from, R)
+		-- timber sets, where somebody didn't trust the roof
+		if a.half > 3.4 and room > 6 and rnd() < 0.2 then
+			local d = a.len - room * rnd(0.3, 0.6)
+			local y = DeepLayout.floorAlong(node, a, d)
+			local at = base + a.dir * d + UP * y
+			put("Timber", CFrame.lookAt(at, at + a.dir), Vector3.new(a.half * 2 / 7.3, (a.height + 0.1) / 8.3, 1))
+			for i = -1, 1, 2 do
+				block(Vector3.new(0.7, a.height, 0.7), CFrame.new(at + side * (i * (a.half - 0.45)) + UP * a.height / 2))
+			end
+		elseif a.half > 3.4 and rnd() < 0.06 then
+			local d = a.len - room * 0.5
+			local at = base + a.dir * d + side * (a.half - 1.4) + UP * DeepLayout.floorAlong(node, a, d)
+			put("TimberFallen", CFrame.lookAt(at, at + side), ONE * 0.85)
+		end
+		-- loose stone gathered along the foot of the wall
+		if a.half > 2.4 and rnd() < 0.45 then
+			local d = a.len - room * rnd(0.1, 0.9)
+			local s = rnd(0.3, 0.5)
+			local at = base + a.dir * d + side * ((rnd() < 0.5 and -1 or 1) * (a.half - 0.6)) + UP * (DeepLayout.floorAlong(node, a, d) - 0.05)
+			put("Scatter", CFrame.new(at) * CFrame.Angles(0, rnd(0, 6.28), 0), Vector3.new(s, s * 0.9, s))
+		end
+		-- marks cut in the wall. An arrow always points the way back to the start
+		local px, py = layout:parent(node.x, node.y)
+		local home = a.to and a.to[1] == px and a.to[2] == py
+		local which = rnd()
+		if a.half > 2.4 and room > 5 and which < (home and 0.24 or 0.07) then
+			local s = rnd() < 0.5 and -1 or 1
+			local d = a.len - room * 0.5
+			local inward = side * -s
+			local at = base + a.dir * d + side * (s * (a.half + 0.12)) + UP * (DeepLayout.floorAlong(node, a, d) + 3.3)
+			local cf2 = CFrame.lookAt(at, at + inward)
+			local kind = home and which < 0.17 and "PlaqueArrow" or "PlaqueDate"
+			-- (cut pointing to a reader's right: turned over if the way back is to their left)
+			if kind == "PlaqueArrow" and UP:Cross(inward):Dot(a.dir) < 0 then
+				cf2 *= CFrame.new(0, 2 * 0.62, 0) * CFrame.Angles(0, 0, math.pi) * CFrame.new(0, -2 * 0.62, 0)
+			end
+			put(kind, cf2, Vector3.new(0.62, 0.62, 0.8))
+		end
+		if node.damp and rnd() < 0.6 then
+			local d = a.len - room * rnd(0.2, 0.9)
+			table.insert(drips, base + a.dir * d + side * rnd(-0.5, 0.5) * a.half + UP * (DeepLayout.floorAlong(node, a, d) + a.height - 0.3))
+		end
+	end
+
+	--// THE WELL (the first chamber): built, capped and sealed; it opens by DeepCatacombs / DeepClient
+	if root then
+		put("WellRing", CFrame.new(c - UP * 0.05))
+		for k = 0, 9 do
+			block(Vector3.new(3.1, 2.5, 1.4), CFrame.new(c + UP * 1.2) * CFrame.Angles(0, k * math.pi / 5, 0) * CFrame.new(0, 0, 4.6))
+		end
+		-- (a stone to step up on)
+		local step = CFrame.new(c) * CFrame.Angles(0, 0.5, 0) * CFrame.new(0, 0, 6.7)
+		put("RockB", step, Vector3.new(1.5, 1, 1.05))
+		block(Vector3.new(2.6, 1.25, 2.2), step * CFrame.new(0, 0.6, 0))
+		for i = -1, 1, 2 do
+			put("PillarB", CFrame.new(c + Vector3.new(i * 9.4, -0.1, -4.4)), Vector3.new(1, (node.height + 0.5) / 10, 1))
+			block(Vector3.new(3.4, node.height, 3.4), CFrame.new(c + Vector3.new(i * 9.4, node.height / 2, -4.4)))
+		end
+		put("Blocks", CFrame.new(c + Vector3.new(-8.6, 0, 7)) * CFrame.Angles(0, 0.6, 0), ONE * 0.9)
+		block(Vector3.new(4.6, 2.6, 3.6), CFrame.new(c + Vector3.new(-9.2, 1.3, 7.9)) * CFrame.Angles(0, 0.6, 0))
+		put("PropLantern", CFrame.new(c + Vector3.new(8.4, 1, 6.4)))
+	end
+
+	--// WHAT'S HERE. Things stand against the widest stretches of wall, never in a passage's way
+	local gaps = {}
+	for i, a in node.arms do
+		local b = node.arms[i % #node.arms + 1]
+		local g0, g1 = a.theta + math.asin(math.min(1, a.half / R)), b.theta - math.asin(math.min(1, b.half / R))
+		if i == #node.arms then
+			g1 += 2 * math.pi
+		end
+		if g1 - g0 > 0.5 then
+			table.insert(gaps, { mid = (g0 + g1) / 2, wide = g1 - g0 })
+		end
+	end
+	table.sort(gaps, function(p, q)
+		return p.wide > q.wide
+	end)
+	-- a spot `dist` from the middle toward the k-th widest wall, facing the middle
+	local function spot(k, dist, off)
+		local g = gaps[(k - 1) % math.max(1, #gaps) + 1]
+		if not g then
+			return nil
+		end
+		local t = g.mid + (off or 0) * g.wide * 0.35
+		local dir = Vector3.new(math.cos(t), 0, math.sin(t))
+		return CFrame.lookAt(c + dir * dist, c)
+	end
+	local poi = node.poi
+	local function rock(k, dist, off, s)
+		local at = spot(k, dist, off)
+		if at then
+			local piece = ({ "RockA", "RockB", "RockC" })[math.floor(rnd() * 3) + 1]
+			put(piece, at * CFrame.Angles(0, rnd(0, 6.28), 0), Vector3.new(s, s * rnd(0.8, 1.1), s))
+			if piece ~= "RockC" and s > 0.8 then
+				block(Vector3.new(2.2, 1.4, 2) * s, at * CFrame.new(0, 0.6 * s, 0))
+			end
+		end
+	end
+	local function find(at)
+		if at then
+			table.insert(finds, at * CFrame.Angles(0, rnd(0, 6.28), 0))
+		end
+	end
+
+	if poi == "Quarry" then
+		local at = spot(1, R - 3.6)
+		if at then
+			put("Blocks", at * CFrame.Angles(0, math.pi, 0))
+			block(Vector3.new(5, 2.8, 3.8), at * CFrame.new(0, 1.4, 0))
+		end
+		if #gaps > 1 then
+			at = spot(2, R - 3)
+			put("PillarB", at, Vector3.new(1, (node.height + 0.4) / 10, 1))
+			block(Vector3.new(3.4, node.height, 3.4), at * CFrame.new(0, node.height / 2, 0))
+		end
+		rock(1, R - 2.4, 0.9, 1)
+		at = spot(1, R - 2.4, -0.85)
+		if at then
+			put("PropCaveShovel", at * CFrame.new(0, 1.7, 0) * CFrame.Angles(math.rad(-14), 0, math.rad(8)))
+			find(at * CFrame.new(1.4, 0.3, -1))
+		end
+	elseif poi == "PillarHall" then
+		for k = 1, math.min(#gaps, 4) do
+			for _, off in (gaps[k].wide > 1.7 and { -0.55, 0.55 } or { 0 }) do
+				local at = spot(k, R * rnd(0.5, 0.62), off) * CFrame.Angles(0, rnd(0, 6.28), 0)
+				put(rnd() < 0.5 and "PillarA" or "PillarB", at, Vector3.new(1.05, (node.height + 0.4) / 10, 1.05))
+				block(Vector3.new(3.4, node.height, 3.4), at * CFrame.new(0, node.height / 2, 0))
+			end
+		end
+		rock(1, R - 2, 0, 1.2)
+		find(spot(1, R - 2.2, 0.5) and spot(1, R - 2.2, 0.5) * CFrame.new(0, 0.3, 0))
+	elseif poi == "Fontis" then
+		put("Heap", CFrame.new(c - UP * 0.1) * CFrame.Angles(0, rnd(0, 6.28), 0), Vector3.new(1.35, 1.7, 1.35))
+		block(Vector3.new(1.4, 9, 9), CFrame.new(c + UP * 0.4) * CFrame.Angles(0, 0, math.pi / 2), true)
+		block(Vector3.new(1.5, 5, 5), CFrame.new(c + UP * 1.7) * CFrame.Angles(0, 0, math.pi / 2), true)
+		rock(1, R - 2.6, 0.4, 1.3)
+		rock(2, R - 2.4, -0.4, 1)
+		find(CFrame.new(c + Vector3.new(rnd(-1.4, 1.4), 2.75, rnd(-1.4, 1.4))))
+		table.insert(drips, c + Vector3.new(1.5, node.height + 6, 0))
+	elseif poi == "Refuge" then
+		local at = spot(1, R - 3)
+		if at then
+			put("Table", at * CFrame.Angles(0, math.pi / 2, 0), ONE * 0.82)
+			block(Vector3.new(2.2, 2.1, 4.4), at * CFrame.new(0, 1.05, 0) * CFrame.Angles(0, math.pi / 2, 0))
+			put(rnd() < 0.5 and "PropLantern" or "PropCandles", at * CFrame.new(rnd(-1, 1), 2.12 + 0.75, 0), ONE * 0.8)
+			find(at * CFrame.new(1.3, 2.35, 0.3))
+		end
+		at = spot(2, R - 1.9, 0.6)
+		if at then
+			put("PropCrate", at * CFrame.new(0, 1.05, 0) * CFrame.Angles(0, 0.4, 0), ONE * 0.75)
+			block(Vector3.new(2.3, 2.1, 2.3), at * CFrame.new(0, 1.05, 0))
+		end
+	elseif poi == "Pocket" then
+		local at = spot(1, R - 1.5)
+		if at then
+			put("Heap", at * CFrame.new(0, -0.1, 0) * CFrame.Angles(0, rnd(0, 6.28), 0), Vector3.new(0.5, 0.55, 0.5))
+			find(at * CFrame.new(0, 1.15, -0.4))
+		end
+	elseif poi == "Marked" then
+		local at = spot(1, R - 0.12)
+		if at then
+			put(rnd() < 0.45 and "PlaqueEye" or "PlaqueTally", at * CFrame.new(0, 2.9, 0), Vector3.new(0.95, 0.95, 0.8))
+		end
+		rock(2, R - 1.6, 0, 0.9)
+	elseif poi == "Circle" then
+		local stones = 9
+		for k = 1, stones do
+			if k ~= stones then -- (one is missing)
+				local t = k / stones * 2 * math.pi + rnd(-0.06, 0.06)
+				put("RockC", CFrame.new(c + Vector3.new(math.cos(t), 0, math.sin(t)) * 3.3) * CFrame.Angles(0, -t, 0), Vector3.new(0.9, 1.5, 0.75))
+			end
+		end
+		put("PillarA", CFrame.new(c - UP * 0.1), Vector3.new(0.5, 0.3, 0.5))
+		block(Vector3.new(1.7, 3, 1.7), CFrame.new(c + UP * 1.5))
+		find(CFrame.new(c + UP * 3.15))
+	elseif poi == "Cavein" then
+		for k = 1, math.min(2, #gaps) do
+			local at = spot(k, R * 0.72, rnd(-0.5, 0.5))
+			local s = rnd(0.6, 0.85)
+			put("Heap", at * CFrame.new(0, -0.1, 0) * CFrame.Angles(0, rnd(0, 6.28), 0), Vector3.new(s, s * 1.15, s))
+			block(Vector3.new(1.6, 5.4 * s, 5.4 * s), at * CFrame.new(0, 0.5, 0) * CFrame.Angles(0, 0, math.pi / 2), true)
+			find(at * CFrame.new(0, 1.55, 0))
+		end
+		rock(1, R - 1.8, -0.8, 1.15)
+		rock(1, R - 1.5, 0.8, 0.8)
+	elseif poi == "Cistern" then
+		rock(1, R - 2, 0.3, 1.2)
+		rock(2, R - 1.8, -0.2, 0.9)
+		for _ = 1, 3 do
+			table.insert(drips, c + Vector3.new(rnd(-0.5, 0.5) * R, node.height - 0.3, rnd(-0.5, 0.5) * R))
+		end
+	elseif poi == "Face" then
+		-- in the widest stretch of wall, its eyes at the height of yours
+		local g = gaps[1]
+		local t = g and g.mid or (node.arms[1].theta + math.pi)
+		local dir = Vector3.new(math.cos(t), 0, math.sin(t))
+		local at = c + dir * (R + 0.15) + UP * 0.05
+		out.face = { FACES[node.face], CFrame.lookAt(at, at - dir), -dir }
+		block(Vector3.new(4.6, 8, 1.5), CFrame.lookAt(at - dir * 1.1 + UP * 4, c + UP * 4))
+		rock(1, R - 1.6, 0.95, 0.8)
+	elseif poi == "Plain" then
+		if rnd() < 0.3 then
+			local s = rnd(0.35, 0.55)
+			put("Scatter", CFrame.new(c + Vector3.new(rnd(-1, 1), -0.05, rnd(-1, 1))) * CFrame.Angles(0, rnd(0, 6.28), 0), Vector3.new(s, s, s))
+		end
+		if R > 4.6 then
+			rock(1, R - 1.2, rnd(-0.6, 0.6), rnd(0.5, 0.8))
+		end
+		if #finds == 0 then
+			find(spot(1, R * 0.7) and spot(1, R * 0.7) * CFrame.new(0, 0.3, 0))
+		end
+	end
+	if node.damp then
+		table.insert(drips, c + Vector3.new(rnd(-0.4, 0.4) * R, node.height - 0.3, rnd(-0.4, 0.4) * R))
+	end
+	return out
+end
+
+return DeepDress

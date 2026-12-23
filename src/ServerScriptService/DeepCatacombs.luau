@@ -1,0 +1,413 @@
+--[[
+	SPINETINGLER - LAYER 2: THE DEEP CATACOMBS (server)
+	------------------------------------------------------------
+	ModuleScript in ServerScriptService. TombGenerator calls build() for the room Biomes.isDeep says is this one (right behind
+	the lift after the mansion). It is one "room" in the room count, however far anybody walks.
+
+	THE WORLD is DeepLayout's plan of one seed. The server only makes the SOLID parts (invisible), junction by junction, near
+	players (SOLID_IN / SOLID_OUT), and takes them away when nobody is left there; every screen draws the stone for itself from
+	the same seed (DeepClient). Nothing about the tunnels is ever sent, and nothing about them can be wrong on one screen.
+
+	THE FACES. Five, always five, in places the seed fixes. Whoever stands with a hand on one (FACE_REACH, FACE_TOUCH_TIME;
+	judged here from where their body is, no remote to fake) wakes it, once, for everybody. The fifth starts the countdown.
+
+	THE WAY DOWN is always in the first chamber: the capped well everybody walks past on the way in. When the countdown ends
+	the capstone falls in and there's a ladder. Going down it puts you in the next room.
+
+	NO CREATURES here yet (Biomes.ONLY.Catacombs is empty: every monster script asks it). To add one: list it there, and move it
+	along DeepLayout's arms (layout:node(x, y).arms), as CaveNav does in the caves.
+
+	What everyone sees comes from attributes of ReplicatedStorage, so a late joiner gets it all by itself:
+	  DeepSeed, DeepOrigin   the world          DeepFaces  "01001": which are awake      DeepFaceAt  server time of the last one
+	  DeepEndsAt             server time the way down opens (set by the fifth face)      DeepOpenAt  server time it did
+	Player: DeepLeaving (server time they went down the shaft: DeepClient fades the screen).
+	Admin / testing: ServerStorage.AdminDeep:Invoke(player, "face" | "all" | "hurry" | "well" | "stats").
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
+
+local DeepConfig = require(ReplicatedStorage:WaitForChild("DeepConfig"))
+local DeepLayout = require(ReplicatedStorage:WaitForChild("DeepLayout"))
+local DeepDress = require(ReplicatedStorage:WaitForChild("DeepDress"))
+local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig"))
+local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
+local LootTools = require(ServerScriptService:WaitForChild("LootTools"))
+
+local DeepCatacombs = {}
+
+DeepCatacombs.HALF = 5200 -- the "room" is a square this far to each side, north of the lift
+DeepCatacombs.BELOW = 175 -- the room under the ladder is this much lower than the tunnels: deeper than any sound of what hunts there carries (the brute's heartbeat: 160)
+local LADDER = Vector3.new(0, 0, -2.95) -- where the ladder stands in the well: the far side, facing the way in
+local PIT = 17 -- studs down: an unseen floor, so nobody who jumps falls past the point they're taken from
+local FOSSIL_KIND = "Quarry Fossil"
+local STONE = Color3.fromRGB(120, 98, 72)
+
+local current -- the run's catacombs, while they exist
+
+local function now()
+	return workspace:GetServerTimeNow()
+end
+
+local function publish(name, value)
+	ReplicatedStorage:SetAttribute(name, value)
+end
+
+local function solidPart(size, cf, round)
+	local p = Instance.new("Part")
+	p.Name = "DeepSolid"
+	p.Anchored = true
+	p.Size = size
+	p.CFrame = cf
+	p.Color = STONE
+	p.Material = Enum.Material.Limestone
+	p.Transparency = 1
+	p.CastShadow = false
+	p.CanTouch = false
+	if round then
+		p.Shape = Enum.PartType.Cylinder
+	end
+	return p
+end
+
+-- a body that counts: alive, on its feet
+local function standing(plr)
+	local char = plr.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if hum and hrp and hum.Health > 0 and not char:GetAttribute("Downed") and not plr:GetAttribute("InIntro") then
+		return hrp, char
+	end
+	return nil
+end
+
+--// ONE JUNCTION, SOLID ---------------------------------------------
+local function dressed(self, x, y)
+	local node = self.layout:node(x, y)
+	return node, DeepDress.build(self.layout, node)
+end
+
+-- a fossil at this junction? (the same answer every time; once somebody has it, it's gone for the run)
+local function addFossil(self, cell, node, d)
+	if #d.finds == 0 or self.taken[node.key] or node.poi == "Root" or node.poi == "Face" then
+		return
+	end
+	local chance = DeepConfig.FOSSIL_CHANCE[node.poi] or (node.exits == 1 and DeepConfig.FOSSIL_CHANCE.deadEnd) or DeepConfig.FOSSIL_CHANCE.other
+	local h = DeepLayout.hash
+	if h(self.seed, node.x, node.y, 40) >= Difficulty.lootChance(chance) then
+		return
+	end
+	local rng = Random.new(math.floor(h(self.seed, node.x, node.y, 41) * 2 ^ 31))
+	local id = QuotaConfig.pickLoot(rng, FOSSIL_KIND)
+	local at = d.finds[rng:NextInteger(1, #d.finds)]
+	-- (lying as it was left: tipped, and sunk a little into whatever it lies on)
+	local cf = CFrame.new(self.origin) * at * CFrame.new(0, -0.08, 0) * CFrame.Angles(math.rad(rng:NextNumber(-24, 24)), 0, math.rad(rng:NextNumber(-24, 24)))
+	local tool = LootTools.loot(id, QuotaConfig.valueOf(id, self.idx), cf)
+	tool.Handle.Anchored = true -- (TombGenerator's setupItem lets go of it when it's picked up)
+	local glow = tool.Handle:FindFirstChild("ItemGlow")
+	if glow then
+		glow:Destroy() -- (nothing down here shines: you find it with your torch or not at all)
+	end
+	tool.Parent = cell.model
+	cell.fossil = tool
+end
+
+local function loadCell(self, x, y)
+	local key = DeepLayout.key(x, y)
+	if self.cells[key] then
+		return
+	end
+	local node, d = dressed(self, x, y)
+	local cell = { x = x, y = y, model = Instance.new("Model") }
+	cell.model.Name = "Cell_" .. key
+	self.cells[key] = cell
+	local at = CFrame.new(self.origin)
+	for _, s in d.solid do
+		solidPart(s[1], at * s[2], s[3]).Parent = cell.model
+	end
+	addFossil(self, cell, node, d)
+	cell.model.Parent = self.folder
+end
+
+local function unloadCell(self, key)
+	local cell = self.cells[key]
+	self.cells[key] = nil
+	if cell.fossil and cell.fossil.Parent ~= cell.model then
+		self.taken[key] = true
+	end
+	cell.model:Destroy()
+end
+
+-- keeps the stone solid round every player
+local function stream(self)
+	local want = {}
+	for _, plr in Players:GetPlayers() do
+		local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+		local rel = hrp and hrp.Position - self.origin
+		-- (from the lift hall on, so it's there before the gates open)
+		if rel and rel.Z < 90 and rel.Y > -45 and rel.Y < 70 and math.abs(rel.X) < DeepCatacombs.HALF then
+			for _, c in self.layout:near(rel, DeepConfig.SOLID_OUT) do
+				local key = c[1] .. "," .. c[2]
+				if c[3] <= DeepConfig.SOLID_IN then
+					want[key] = c
+				elseif want[key] == nil then
+					want[key] = false -- (keep it if it's there)
+				end
+			end
+		end
+	end
+	want["0,0"] = want["0,0"] or { 0, 0, 0 } -- (the way in, always)
+	for key in self.cells do
+		if want[key] == nil then
+			unloadCell(self, key)
+		end
+	end
+	local made = 0
+	for key, c in want do
+		if c and not self.cells[key] then
+			loadCell(self, c[1], c[2])
+			made += 1
+			if made % 4 == 0 then
+				task.wait() -- (a few a frame)
+				if not self.model.Parent then
+					return
+				end
+			end
+		end
+	end
+end
+
+--// THE WELL ---------------------------------------------------------
+local function buildWell(self)
+	local at = CFrame.new(self.origin + self.layout:node(0, 0).pos)
+	local well = Instance.new("Model")
+	well.Name = "Well"
+	-- (the shaft: solid all the way down, whether or not the cap is on)
+	for k = 0, 3 do
+		solidPart(Vector3.new(9, 26, 1.4), at * CFrame.Angles(0, k * math.pi / 2, 0) * CFrame.new(0, -13, 4.35)).Parent = well
+	end
+	solidPart(Vector3.new(9, 2, 9), at * CFrame.new(0, -PIT - 1, 0)).Parent = well
+	local lid = solidPart(Vector3.new(1, 8.6, 8.6), at * CFrame.new(0, 2.75, 0) * CFrame.Angles(0, 0, math.pi / 2), true)
+	lid.Name = "Lid"
+	lid.Parent = well
+	well.Parent = self.model
+	self.well, self.lid, self.wellAt = well, lid, at
+end
+
+local function openWell(self)
+	if self.open then
+		return
+	end
+	self.open = true
+	self.lid:Destroy()
+	local rungs = Instance.new("TrussPart")
+	rungs.Name = "Ladder"
+	rungs.Anchored = true
+	rungs.Size = Vector3.new(2, 24, 2)
+	rungs.CFrame = self.wellAt * CFrame.new(LADDER + Vector3.new(0, -8.4, 0))
+	rungs.Transparency = 1
+	rungs.Parent = self.well
+	publish("DeepOpenAt", now())
+	print("[Deep] the way down is open")
+end
+
+--// THE FACES ----------------------------------------------------------
+local function buildFaces(self)
+	self.faces = {}
+	for k, c in self.layout:faceCells() do
+		local _, d = dressed(self, c[1], c[2])
+		local at = d.face[2]
+		self.faces[k] = { awake = false, touch = {}, cell = c, normal = d.face[3], at = self.origin + at.Position + d.face[3] * 1.6 }
+	end
+end
+
+local function publishFaces(self)
+	local s = ""
+	for _, f in self.faces do
+		s ..= f.awake and "1" or "0"
+	end
+	publish("DeepFaces", s)
+end
+
+local function wake(self, k, who)
+	local f = self.faces[k]
+	if not f or f.awake then
+		return false
+	end
+	f.awake = true
+	self.awake += 1
+	publish("DeepFaceAt", now())
+	publishFaces(self)
+	print(("[Deep] %s woke face %d (%d of %d)"):format(who, k, self.awake, #self.faces))
+	if self.awake == #self.faces and not self.endsAt then
+		self.endsAt = now() + DeepConfig.COUNTDOWN
+		publish("DeepEndsAt", self.endsAt)
+	end
+	return true
+end
+
+local function watchFaces(self, dt)
+	for _, plr in Players:GetPlayers() do
+		local hrp = plr:GetAttribute("TombRoom") == self.idx and standing(plr)
+		if hrp then
+			for k, f in self.faces do
+				if not f.awake then
+					local off = hrp.Position - f.at
+					local near = Vector3.new(off.X, 0, off.Z).Magnitude < DeepConfig.FACE_REACH and math.abs(off.Y) < 7
+					f.touch[plr] = near and (f.touch[plr] or 0) + dt or nil
+					if near and f.touch[plr] >= DeepConfig.FACE_TOUCH_TIME then
+						wake(self, k, plr.Name)
+					end
+				end
+			end
+		end
+	end
+end
+
+--// GOING DOWN ------------------------------------------------------------
+local function watchShaft(self)
+	if not self.open then
+		return
+	end
+	for _, plr in Players:GetPlayers() do
+		local char = plr.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if hrp and not self.leaving[plr] then
+			local p = self.wellAt:PointToObjectSpace(hrp.Position)
+			if math.abs(p.X) < 5 and math.abs(p.Z) < 5 and p.Y < -DeepConfig.EXIT_DEPTH then
+				self.leaving[plr] = true
+				plr:SetAttribute("DeepLeaving", now())
+				hrp.Anchored = true -- (held in the dark until the screen has gone black)
+				task.delay(0.7, function()
+					if hrp.Parent then
+						self.descend(plr, char)
+						hrp.Anchored = false
+						hrp.AssemblyLinearVelocity = Vector3.zero
+					end
+					self.leaving[plr] = nil
+				end)
+			end
+		end
+	end
+end
+
+--// THE ROOM ----------------------------------------------------------------
+-- Builds the catacombs in `model` as room `idx`. `door` = the middle of the lift's rear doorway, on the floor (they lie to its
+-- north). descend(plr, char) puts a player in the next room. Returns the room's middle, half size, safe spot and the next
+-- room's middle.
+function DeepCatacombs.build(model, door, idx, rng, descend)
+	local seed = rng:NextInteger(1, 2 ^ 30)
+	local layout = DeepLayout.new(seed)
+	local self = {
+		model = model, idx = idx, seed = seed, layout = layout, origin = door, descend = descend,
+		cells = {}, taken = {}, awake = 0, leaving = {}, open = false,
+	}
+	self.folder = Instance.new("Folder")
+	self.folder.Name = "Solid"
+	self.folder.Parent = model
+	buildWell(self)
+	buildFaces(self)
+	loadCell(self, 0, 0)
+	for _, name in { "DeepEndsAt", "DeepOpenAt", "DeepFaceAt", "DeepSealed" } do
+		publish(name, nil)
+	end
+	publishFaces(self)
+	publish("DeepOrigin", door)
+	publish("DeepSeed", seed)
+	current = self
+	print(("[Deep] seed %d"):format(seed))
+
+	task.spawn(function()
+		while not model:IsDescendantOf(workspace) do
+			task.wait(0.2)
+		end
+		local last, nextStream = os.clock(), 0
+		while model:IsDescendantOf(workspace) do
+			task.wait(0.1)
+			local t = os.clock()
+			watchFaces(self, t - last)
+			last = t
+			if self.endsAt and not self.open and now() >= self.endsAt then
+				openWell(self)
+			end
+			watchShaft(self)
+			if t >= nextStream then
+				local ok, err = pcall(stream, self)
+				if not ok then
+					warn("[Deep] " .. tostring(err))
+				end
+				nextStream = os.clock() + 0.3
+			end
+		end
+		-- (everybody has gone on: TombGenerator deleted the room)
+		if current == self then
+			current = nil
+			for _, name in { "DeepSeed", "DeepOrigin", "DeepFaces", "DeepFaceAt", "DeepEndsAt", "DeepOpenAt", "DeepSealed" } do
+				publish(name, nil)
+			end
+		end
+	end)
+
+	local rootAt = door + layout:node(0, 0).pos
+	local stand = rootAt + Vector3.new(0, 3.2, 10.5)
+	return {
+		C = door - Vector3.new(0, 0, DeepCatacombs.HALF),
+		half = DeepCatacombs.HALF,
+		safe = CFrame.lookAt(stand, stand - Vector3.zAxis),
+		nextC = rootAt - Vector3.new(0, DeepCatacombs.BELOW, 0),
+	}
+end
+
+-- the lift's end is walled up once the lift hall has been deleted (TombGenerator's sealEntrance)
+function DeepCatacombs.seal(model)
+	if current and current.model == model and not current.sealed then
+		current.sealed = true
+		solidPart(Vector3.new(16, 18, 2), CFrame.new(current.origin + Vector3.new(0, 8, 0))).Parent = model
+		publish("DeepSealed", true)
+	end
+end
+
+--// TESTING -------------------------------------------------------------------
+local admin = Instance.new("BindableFunction")
+admin.Name = "AdminDeep"
+admin.OnInvoke = function(plr, what)
+	local self = current
+	if not self then
+		return false
+	end
+	local char = plr and plr.Character
+	if what == "stats" then
+		local cells, parts = 0, 0
+		for _, c in self.cells do
+			cells += 1
+			parts += #c.model:GetChildren()
+		end
+		return { seed = self.seed, cells = cells, parts = parts, awake = self.awake, open = self.open, endsAt = self.endsAt }
+	elseif what == "all" then
+		for k in self.faces do
+			wake(self, k, "admin")
+		end
+	elseif what == "hurry" and self.endsAt and not self.open then
+		self.endsAt = now() + 10
+		publish("DeepEndsAt", self.endsAt)
+	elseif what == "well" and char then
+		char:PivotTo(CFrame.lookAt(self.wellAt.Position + Vector3.new(0, 3.2, 9), self.wellAt.Position + Vector3.new(0, 3.2, 0)))
+	elseif what == "face" and char then
+		for _, f in self.faces do
+			if not f.awake then
+				loadCell(self, f.cell[1], f.cell[2])
+				local at = f.at + f.normal * 5 + Vector3.new(0, 3.2, 0)
+				char:PivotTo(CFrame.lookAt(at, at - f.normal))
+				break
+			end
+		end
+	else
+		return false
+	end
+	return true
+end
+admin.Parent = ServerStorage
+
+return DeepCatacombs

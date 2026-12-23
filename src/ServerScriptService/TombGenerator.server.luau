@@ -50,6 +50,7 @@ local InventoryService = require(game:GetService("ServerScriptService"):WaitForC
 local CoffinService = require(game:GetService("ServerScriptService"):WaitForChild("CoffinService"))
 local ChuteService = require(game:GetService("ServerScriptService"):WaitForChild("ChuteService"))
 local ElevatorService = require(game:GetService("ServerScriptService"):WaitForChild("ElevatorService"))
+local DeepCatacombs = require(game:GetService("ServerScriptService"):WaitForChild("DeepCatacombs")) -- (Layer 2, room Biomes.DEEP_AT)
 local CatacombKit = require(game:GetService("ServerScriptService"):WaitForChild("CatacombKit")) -- (the Blender walls, props and caves)
 
 if not RunService:IsServer() then
@@ -2260,8 +2261,16 @@ local function carveCell(C, holes)
 end
 
 -- station: the last room of the caves, with the ore machine: a chamber with an alcove dug into one side for it
-local function buildTunnel(m, C, entrance, exit, station)
-	return CatacombKit.cave(m, C, entrance, exit, station, CAVE_CHAMBER_CHANCE, carveCell, container)
+-- idx: its room number (the first and last of a stretch of caves open into built rooms: their mouths get a face of earth)
+local function buildTunnel(m, C, entrance, exit, station, idx)
+	local mouths = {}
+	if entrance and not isTunnel(idx - 1) then
+		table.insert(mouths, DIRS[entrance])
+	end
+	if not isTunnel(idx + 1) then
+		table.insert(mouths, DIRS[exit])
+	end
+	return CatacombKit.cave(m, C, entrance, exit, station, CAVE_CHAMBER_CHANCE, carveCell, container, mouths)
 end
 CatacombKit.use({ deco = deco, mark = mark, prop = prop, floorProp = floorProp, skull = skull, femur = femur, flame = flame, up = up, R = R, rng = rng, emitter = emitter, dirtFall = dirtFall, drip = drip, bones = bones })
 
@@ -3747,13 +3756,16 @@ local function buildChute(room)
 	return false
 end
 
+local descendFromDeep -- (set further down: puts a player who took the Deep Catacombs' ladder in the next room)
+
 local function generateNext()
 	local prev = rooms[lastIndex]
 	local maze = Biomes.isMaze(lastIndex + 1)
 	local mansion = Biomes.isMansion(lastIndex + 1)
 	local extraction = Biomes.isExtraction(lastIndex + 1)
 	local deep = isTunnel(lastIndex + 1)
-	if prev and #plan == 0 and not deep and not maze and not mansion and not extraction then
+	local catacombs = Biomes.isDeep(lastIndex + 1)
+	if prev and #plan == 0 and not deep and not maze and not mansion and not extraction and not catacombs then
 		planStructure(prev)
 		-- (a passage run or hall that wouldn't finish before the caves, the maze or the mansion
 		-- begin isn't started: its last rooms would be built as brick rooms inside them)
@@ -3766,6 +3778,7 @@ local function generateNext()
 		or (maze and { kind = "maze" })
 		or (mansion and { kind = "mansion" })
 		or (extraction and { kind = "extraction" })
+		or (catacombs and { kind = "catacombs" })
 		or (deep and { kind = "tunnel", straight = rng:NextNumber() < 0.5 })
 		or { kind = "normal" }
 	local decay = decayAt(lastIndex + 1)
@@ -3788,7 +3801,7 @@ local function generateNext()
 		-- the room just before the maze leads north into it, and the maze carries straight on,
 		-- so its big footprint lies clear of every room built so far (the path never goes south)
 		-- (and a lift's room always runs south to north: in at one end, out at the other)
-		if (Biomes.isMaze(lastIndex + 2) or Biomes.isExtraction(lastIndex + 2) or extraction) and not spec.openExit then
+		if (Biomes.isMaze(lastIndex + 2) or Biomes.isExtraction(lastIndex + 2) or extraction or catacombs) and not spec.openExit then
 			exit = 0
 		end
 	end
@@ -3809,8 +3822,8 @@ local function generateNext()
 
 	lastIndex += 1
 	local typeIdx = -1
-	local typeName = (spec.kind == "tunnel" and "Dirt Tunnel") or (spec.kind == "maze" and "Stone Maze") or (spec.kind == "mansion" and "Abandoned Mansion") or (spec.kind == "extraction" and "Extraction Lift") or "Narrow Passage"
-	local bigRoom = spec.kind == "maze" or spec.kind == "mansion" or spec.kind == "extraction" -- (built by its own code)
+	local typeName = (spec.kind == "tunnel" and "Dirt Tunnel") or (spec.kind == "maze" and "Stone Maze") or (spec.kind == "mansion" and "Abandoned Mansion") or (spec.kind == "extraction" and "Extraction Lift") or (spec.kind == "catacombs" and "Deep Catacombs") or "Narrow Passage"
+	local bigRoom = spec.kind == "maze" or spec.kind == "mansion" or spec.kind == "extraction" or spec.kind == "catacombs" -- (built by its own code)
 	if spec.kind ~= "passage" and spec.kind ~= "tunnel" and not bigRoom then
 		-- (the newer room types only turn up once the place has started falling apart)
 		repeat
@@ -3908,8 +3921,21 @@ local function generateNext()
 		ElevatorService.build(model, C, lastIndex)
 		model:SetAttribute("ExitPos", nil) -- (the way on is through the lift: ElevatorService sets it when the gates open)
 		model:SetAttribute("OpenExit", nil)
+	elseif spec.kind == "catacombs" then
+		-- Layer 2 (DeepCatacombs): endless, to the north of the lift's rear doorway. Its ladder leads down to the next room
+		local door = prev and prev.C + DIRS[prev.exitSide] * (CELL / 2) or C + DIRS[2] * (CELL / 2)
+		exit = 0
+		mazeInfo = DeepCatacombs.build(model, door, lastIndex, rng, function(plr, char)
+			descendFromDeep(plr, char)
+		end)
+		C = mazeInfo.C
+		model:SetAttribute("Center", C)
+		model:SetAttribute("Half", mazeInfo.half)
+		model:SetAttribute("SafeSpot", mazeInfo.safe.Position)
+		model:SetAttribute("ExitPos", nil) -- (no marker: finding the way is the point)
+		model:SetAttribute("OpenExit", nil)
 	elseif spec.kind == "tunnel" then
-		mazeInfo = { safe = buildTunnel(model, C, entrance, exit, Biomes.isCaveEnd(lastIndex)) }
+		mazeInfo = { safe = buildTunnel(model, C, entrance, exit, Biomes.isCaveEnd(lastIndex), lastIndex) }
 	else
 		buildShell(model, C, entrance, exit, open, alcove)
 	end
@@ -3961,6 +3987,7 @@ local function generateNext()
 		tunnel = spec.kind == "tunnel",
 		maze = spec.kind == "maze",
 		mansion = spec.kind == "mansion",
+		catacombs = spec.kind == "catacombs",
 		half = mazeInfo and mazeInfo.half, -- (nil = a normal CELL-sized room)
 		nextC = mazeInfo and mazeInfo.nextC,
 		mazeSafe = mazeInfo and mazeInfo.safe,
@@ -4011,6 +4038,10 @@ local function sealEntrance(room)
 		end
 		return
 	end
+	if room.catacombs then
+		DeepCatacombs.seal(room.model)
+		return
+	end
 	if room.mansion then
 		-- the smashed-in way from the maze is boarded over
 		if room.mansionSeal then
@@ -4029,6 +4060,13 @@ end
 
 -- Closes a whole open side of a room (used when the room it joined has been deleted,
 -- so nobody can walk out into the void)
+local function sealUnderLadder()
+	local room = rooms[lastIndex]
+	if room and rooms[lastIndex - 1] and rooms[lastIndex - 1].catacombs then
+		sealEntrance(room)
+	end
+end
+
 local function sealSide(room, s)
 	room.sealedSides = room.sealedSides or {}
 	if room.sealedSides[s] then
@@ -4140,7 +4178,7 @@ local function roomIndexAt(pos)
 		if r then
 			local off = pos - r.C
 			local half = r.half or CELL / 2
-			if math.abs(off.X) <= half and math.abs(off.Z) <= half and off.Y > -8 and off.Y < H + 8 then
+			if math.abs(off.X) <= half and math.abs(off.Z) <= half and off.Y > (r.catacombs and -40 or -8) and off.Y < H + 8 then
 				return i
 			end
 		end
@@ -4162,6 +4200,18 @@ local function sendToTomb(char, room)
 	room = room or rooms[firstAlive]
 	if room then
 		char:PivotTo(safeSpot(room))
+	end
+end
+
+descendFromDeep = function(plr, char)
+	local idx = Biomes.DEEP_AT + 1
+	while not rooms[idx] and char.Parent do
+		task.wait(0.1)
+	end
+	if char.Parent then
+		sendToTomb(char, rooms[idx])
+		playerRoom[plr] = idx
+		lost[plr] = 0
 	end
 end
 
@@ -4298,6 +4348,7 @@ task.spawn(function()
 		if furthest > 0 then
 			while lastIndex < math.max(furthest + ROOMS_AHEAD, wantRoom) do
 				generateNext()
+				sealUnderLadder()
 				if lastIndex > furthest + ROOMS_AHEAD then
 					task.wait() -- (an admin jump builds dozens of rooms: one a frame, so the server doesn't freeze)
 				end

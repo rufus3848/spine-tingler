@@ -502,6 +502,22 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Admin menu: "Teleport to the mansion", "Collect all 5 papers", "Spawn the Sakasama"
   (`ServerStorage.AdminMansion:Invoke(player, "papers" | "spawn" | "inspect")`).
 
+## Layer 2: the Deep Catacombs (room 204, 23 Dec 2026)
+- `Biomes.DEEP_AT` = 204, right behind the lift after the mansion; tombs go on at 205. **No entity may be in it (owner's decision)**:
+  `ONLY.Catacombs = {}`. The tombs below it start 175 studs down (`DeepCatacombs.BELOW`) so not even the Brute's heartbeat (160) carries up.
+  BruteAI does nothing at rooms 204-207: overdue, it used to burst out on whoever climbed down first.
+- One seed, no stored map. `DeepLayout` (pure maths: junctions, passages, walls, floor heights, `surface()`) and `DeepDress` (what stands where)
+  give the same answer on the server and every screen. The server builds only invisible collision round players; `DeepClient` draws the meshes
+  (`ReplicatedStorage.DeepKit`, place file only) and pools them. Change either module and both sides change: never fork them.
+- Every junction has a parent one step nearer the start, so any spot can be walked back from. 90 junctions out (about 4,700 studs) it ends in falls.
+- State = ReplicatedStorage attributes, so late joiners are in step: DeepSeed, DeepOrigin, DeepFaces ("01001"), DeepFaceAt, DeepEndsAt, DeepOpenAt, DeepSealed.
+  Clients send nothing: the server decides a face is touched (FACE_REACH, FACE_TOUCH_TIME) and who is down the well.
+- Fifth face -> COUNTDOWN 600 s -> the capped well in the first chamber breaks open. Arrows cut in the walls always point back to it.
+- Fossils are ordinary loot (`QuotaConfig` kind "Quarry Fossil", `only = true` keeps them out of coffins).
+- The lift: ElevatorService state `Descending` + attribute `Deep`, LiftClient moves the shaft, DeepClient shows the title.
+- Sources, ids, what's real and what's invented: `assets/DeepCatacombs/README.md`. Testing: admin menu, or
+  `ServerStorage.AdminDeep:Invoke(player, "face" | "all" | "hurry" | "well" | "stats")`.
+
 ## Brute cycle (BruteAI)
 - Progress = the highest `TombRoom` any ready player has reached; it only goes up (backtracking,
   late joiners in room 1, deaths and leavers never wind it back). Every phase ends at a progress room.

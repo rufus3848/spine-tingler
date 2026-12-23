@@ -34,6 +34,8 @@ local TILE = 13 -- studs: the height of one piece of shaft wall
 local OPENING = 12.5 -- studs: the height of the gates' openings
 local CLIMB_TILES = 12 -- pieces of wall that pass on the way up
 local CLIMB = OPENING + 0.3 + TILE * CLIMB_TILES -- studs (so the next landing's opening lines up exactly)
+local DEEP_TILES = 14 -- pieces of wall that pass on the way down to Layer 2
+local DROP = OPENING + 0.4 + TILE * DEEP_TILES -- studs
 local FALL_JAM = 2.4 -- seconds of struggling upwards before it lets go
 local FALL_ACCEL = 12 -- studs/s^2 after that
 local GATE_SLIDE = 5.4
@@ -81,7 +83,7 @@ end
 
 --// WHERE IT IS ---------------------------------------------------
 -- how far it has climbed (studs, negative = fallen) and how fast, `t` seconds into a state
-local function travel(state, t)
+local function travel(state, t, deep)
 	if state == "Ascending" then
 		-- slow away, steady, slow in (a trapezoid that covers exactly CLIMB)
 		local T, r = TIME.ascend, 3.2
@@ -94,6 +96,20 @@ local function travel(state, t)
 			return CLIMB - v * b * b / (2 * r), v * b / r
 		end
 		return v * (t - r / 2), v
+	elseif state == "Descending" then
+		-- the same, downwards, and slower to settle: it's a long way
+		local T, r = TIME.deep, 4
+		local v = DROP / (T - r)
+		t = math.clamp(t, 0, T)
+		if t < r then
+			return -v * t * t / (2 * r), -v * t / r
+		elseif t > T - r then
+			local b = T - t
+			return -DROP + v * b * b / (2 * r), -v * b / r
+		end
+		return -v * (t - r / 2), -v
+	elseif state == "Open" and deep then
+		return -DROP, 0
 	elseif state == "Arrived" or state == "Home" or state == "Open" then
 		return CLIMB, 0
 	elseif state == "Falling" or state == "Crashed" then
@@ -221,6 +237,15 @@ local function enter(l, state, late)
 			play(l, "gateShut", 1.5)
 			l.jolt = 2
 		end)
+	elseif state == "Descending" then
+		play(l, "lever")
+		play(l, "chain", 0.7)
+		play(l, "stop", 0.9)
+		l.jolt = 0.9
+		task.delay(TIME.deep - 0.15, function() -- the bottom
+			play(l, "stop", 0.7)
+			l.jolt = 1.3
+		end)
 	elseif state == "Crashed" then
 		play(l, "crash")
 		play(l, "crash2")
@@ -246,7 +271,8 @@ local function step(l, dt)
 		l.state = state
 		enter(l, state, first and t > 1)
 	end
-	local pos, vel = travel(state, t)
+	local deep = m:GetAttribute("Deep") == true
+	local pos, vel = travel(state, t, deep)
 	local near = (workspace.CurrentCamera.CFrame.Position - l.cab.Position).Magnitude < 140
 	if not near then
 		return
@@ -297,7 +323,7 @@ local function step(l, dt)
 		-- (wall k hangs above the first landing for k >= 0 and below it for k < 0; behind you the next landing's
 		-- opening comes after CLIMB_TILES of them)
 		local y = (k >= 0 and OPENING or -0.4) + k * TILE - pos
-		local shown = math.abs(pos) > 0.05 and y < 24 and y > -TILE - 8 and not (c.z == -1 and pos > 0 and k >= CLIMB_TILES)
+		local shown = math.abs(pos) > 0.05 and y < 24 and y > -TILE - 8 and not (c.z == -1 and pos > 0 and k >= CLIMB_TILES) and not (c.z == -1 and deep and k < -DEEP_TILES)
 		if shown then
 			c.tile:PivotTo(l.cab * CFrame.new(0, y, c.z * 9.6) * c.rot)
 			if not c.tile.Parent then
@@ -322,6 +348,10 @@ local function step(l, dt)
 				color = Color3.fromRGB(255, 36, 20)
 				b = (math.sin(tt * 8) > 0 and 1 or 0.12) * (t > TIME.descend - 1.3 and 0 or 1)
 			end
+		elseif state == "Descending" or (state == "Open" and deep) then
+			-- the current gives out the further down it goes
+			local k = state == "Open" and 1 or math.clamp(t / (TIME.deep * 0.7), 0, 1)
+			b *= (1 - 0.86 * k) * (math.noise(tt * (6 + 9 * k), 11) > 0.42 - 0.3 * k and 0.12 or 1)
 		elseif state == "Crashed" then
 			b = 0
 		end
@@ -332,7 +362,7 @@ local function step(l, dt)
 	end
 
 	-- sound that follows the speed
-	local up = state == "Ascending"
+	local up = state == "Ascending" or state == "Descending"
 	loop(l, "motor", up and 0.35 + math.min(0.55, speed * 0.04) or (state == "Falling" and (t < 1.35 and 1 or 0) or 0), up and 0.55 + speed * 0.014 or 0.45 + 0.1 * math.sin(now() * 30))
 	loop(l, "rumble", math.min(up and 0.6 or 2.6, speed * (up and 0.04 or 0.028)), up and 0.6 + speed * 0.012 or 0.5 + math.min(1.5, speed * 0.013))
 	if l.loops.hall then

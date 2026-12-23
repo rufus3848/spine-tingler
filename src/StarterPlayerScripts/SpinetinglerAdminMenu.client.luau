@@ -57,7 +57,7 @@ local open = button(gui, "ADMIN [P]", UDim2.new(0, 12, 0, 12), UDim2.fromOffset(
 
 local panel = Instance.new("Frame")
 panel.Position = UDim2.new(0, 12, 0, 44)
-panel.Size = UDim2.fromOffset(220, 498)
+panel.Size = UDim2.fromOffset(220, 636)
 panel.BackgroundColor3 = Color3.fromRGB(14, 11, 9)
 panel.BackgroundTransparency = 0.1
 panel.BorderSizePixel = 0
@@ -67,7 +67,7 @@ Instance.new("UICorner").Parent = panel
 
 local status = Instance.new("TextLabel")
 status.BackgroundTransparency = 1
-status.Position = UDim2.fromOffset(10, 468)
+status.Position = UDim2.fromOffset(10, 606)
 status.Size = UDim2.new(1, -20, 0, 22)
 status.Font = Enum.Font.Code
 status.TextSize = 14
@@ -116,6 +116,9 @@ command("Collect all 5 papers", 286, "MansionPapers", "the seal is breaking...")
 command("Spawn the Sakasama", 332, "Sakasama", "something is on the ceiling...")
 command("Teleport to the first lift", 378, "Lift", "walking you to room 200...")
 command("Teleport to the cultist", 424, "Cultist", "something is singing...", faceCultist)
+command("Teleport to Layer 2", 470, "Deep", "a long way down...")
+command("Next stone face (Layer 2)", 516, "DeepFace", "it's looking at you...")
+command("Open the well now (Layer 2)", 562, "DeepHurry", "ten seconds (needs all five)...")
 
 local function toggle()
 	panel.Visible = not panel.Visible

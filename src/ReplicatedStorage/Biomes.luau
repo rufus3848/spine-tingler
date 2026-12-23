@@ -19,6 +19,10 @@
 	MansionBuilder lays it out). An old Japanese estate, one big room in the room count like the
 	maze. Only the Sakasama (MansionAI) hunts in it. Its way out is sealed until the team has
 	found the 5 papers; it opens into the second extraction room.
+
+	THE DEEP CATACOMBS (Layer 2): the room behind the lift after the mansion. Endless quarry tunnels under Paris
+	(DeepCatacombs builds them, DeepLayout plans them), one "room" in the room count however far anyone walks. No
+	monster may enter it: it's frightening because it's empty. A ladder leads on to the tombs after it.
 ]]
 
 local Biomes = {}
@@ -34,11 +38,14 @@ Biomes.MAZE_TO = 201 -- (the maze is one big room)
 Biomes.MANSION_FROM = 202 -- the mansion's room number (right after the maze)
 Biomes.MANSION_TO = 202 -- (one big room too; the second lift is right behind it)
 
+Biomes.DEEP_AT = 204 -- Layer 2, the Deep Catacombs: right behind the lift after the mansion
+
 -- the only monsters allowed inside each biome (biomes not listed here allow every monster)
 Biomes.ONLY = {
 	Maze = { WallCrawler = true, Mimic = true },
 	Mansion = { Sakasama = true },
 	Extraction = {}, -- (nothing hunts by the lift)
+	Catacombs = {}, -- (nor in the Deep Catacombs, on purpose)
 }
 --// END CONFIG --------------------------------------------------
 
@@ -55,9 +62,14 @@ function Biomes.isExtraction(idx)
 	return typeof(idx) == "number" and idx > 0 and (idx % Biomes.EXTRACT_EVERY == 0 or idx == Biomes.MANSION_TO + 1)
 end
 
--- the biome name of room `idx` ("Maze", "Mansion", "Extraction" or "Tomb")
+-- the Deep Catacombs?
+function Biomes.isDeep(idx)
+	return idx == Biomes.DEEP_AT
+end
+
+-- the biome name of room `idx` ("Maze", "Mansion", "Extraction", "Catacombs" or "Tomb")
 function Biomes.of(idx)
-	return (Biomes.isMaze(idx) and "Maze") or (Biomes.isMansion(idx) and "Mansion") or (Biomes.isExtraction(idx) and "Extraction") or "Tomb"
+	return (Biomes.isMaze(idx) and "Maze") or (Biomes.isMansion(idx) and "Mansion") or (Biomes.isExtraction(idx) and "Extraction") or (Biomes.isDeep(idx) and "Catacombs") or "Tomb"
 end
 
 -- is room `idx` in a stretch of caves (dirt tunnels)? The only place ore grows.
@@ -143,6 +155,7 @@ end
 -- self-check: where everything is
 assert(Biomes.isExtraction(200) and Biomes.isExtraction(203) and Biomes.isExtraction(400) and not Biomes.isExtraction(204), "lifts")
 assert(Biomes.isCaveEnd(99) and Biomes.isCaveEnd(199) and not Biomes.isCave(200) and not Biomes.isCave(202), "caves")
+assert(Biomes.of(204) == "Catacombs" and Biomes.of(205) == "Tomb" and Biomes.of(203) == "Extraction" and not Biomes.allows("Brute", 204), "deep catacombs")
 assert(select(2, Biomes.stretch(1)) == 200 and Biomes.stretch(202) == 201 and Biomes.stretch(204) == 204, "stretches")
 
 return Biomes

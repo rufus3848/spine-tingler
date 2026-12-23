@@ -57,6 +57,13 @@ QuotaConfig.LOOT = {
 	{ id = "tooth", name = "Megalosaur Tooth", kind = "Ancient Fossil", rarity = "Uncommon", value = 140, weight = 0.5, model = "FossilTooth", icon = { 3, 0 } },
 	{ id = "trilobite", name = "Trilobite Slab", kind = "Ancient Fossil", rarity = "Uncommon", value = 160, weight = 1.2, model = "Trilobite", icon = { 4, 1 } },
 	{ id = "raptor", name = "Prehistoric Raptor Skull", kind = "Ancient Fossil", rarity = "Legendary", value = 560, weight = 1.5, model = "RaptorSkull", icon = { 1, 1 } },
+	-- the sea floor Paris is built from (Lutetian limestone, about 45 million years old). `only`: found lying in the Deep
+	-- Catacombs and nowhere else (never in a coffin), so finding one is an event
+	{ id = "nummulite", name = "Nummulite Slab", kind = "Quarry Fossil", rarity = "Common", value = 110, weight = 0.8, model = "QuarryNummulite", icon = "rbxassetid://82331794881304", only = true },
+	{ id = "turret", name = "Turret Shells in Limestone", kind = "Quarry Fossil", rarity = "Common", value = 125, weight = 0.8, model = "QuarryTurret", icon = "rbxassetid://81083928864580", only = true },
+	{ id = "urchin", name = "Petrified Sea Urchin", kind = "Quarry Fossil", rarity = "Uncommon", value = 210, weight = 0.6, model = "QuarryUrchin", icon = "rbxassetid://119694241995749", only = true },
+	{ id = "crab", name = "Lutetian Crab", kind = "Quarry Fossil", rarity = "Rare", value = 380, weight = 0.7, model = "QuarryCrab", icon = "rbxassetid://122251810115468", only = true },
+	{ id = "campanile", name = "Campanile Giganteum", kind = "Quarry Fossil", rarity = "Legendary", value = 760, weight = 1.4, model = "QuarryCampanile", icon = "rbxassetid://109244347964291", only = true },
 }
 QuotaConfig.DEPTH_VALUE = 0.006 -- loot is worth this much more per room deeper (room 50: x1.3)
 
@@ -80,6 +87,7 @@ QuotaConfig.CHUTE = { trayMax = 8, reach = 12, pressGap = 1, cycle = 4.2 } -- pi
 QuotaConfig.LIFT = {
 	boarding = 5, -- everyone aboard: this long before the gates shut (stops if anyone steps out)
 	closing = 3, verdict = 4.5, ascend = 15, descend = 12,
+	deep = 20, -- the ride down to Layer 2, with its title (DeepClient)
 	vote = 30, -- to choose RETURN or CONTINUE; nobody choosing (or a tie) means RETURN
 	results = 12, -- the results screen before everyone goes back to the lobby
 }
@@ -136,7 +144,7 @@ end
 function QuotaConfig.pickLoot(rng, kind)
 	local byRarity, total = {}, 0
 	for _, def in ipairs(QuotaConfig.LOOT) do
-		if not kind or def.kind == kind then
+		if (not kind and not def.only) or def.kind == kind then
 			if not byRarity[def.rarity] then
 				byRarity[def.rarity] = {}
 				total += QuotaConfig.RARITIES[def.rarity].weight
@@ -177,7 +185,7 @@ function QuotaConfig.averageValue()
 	for rarity, r in pairs(QuotaConfig.RARITIES) do
 		local n, v = 0, 0
 		for _, def in ipairs(QuotaConfig.LOOT) do
-			if def.rarity == rarity then
+			if def.rarity == rarity and not def.only then
 				n += 1
 				v += def.value
 			end

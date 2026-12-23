@@ -17,6 +17,7 @@
 	  Verdict    the quota is checked (QuotaService.evaluate)
 	  Ascending -> Arrived   met: up, then the results with RETURN TO LOBBY / CONTINUE RUN (LiftVote remote)
 	  Falling -> Crashed     missed: down, and everyone in it dies
+	  Descending carrying on from the lift after the mansion: down to Layer 2 first (the title: DeepClient)
 	  Open       carrying on: the rear gates are open
 	Anyone who dies, bleeds out or leaves stops counting at once, at every stage.
 ]]
@@ -27,6 +28,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local ServerStorage = game:GetService("ServerStorage")
 local CollectionService = game:GetService("CollectionService")
 
+local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig"))
 local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local QuotaService = require(ServerScriptService:WaitForChild("QuotaService"))
@@ -373,6 +375,12 @@ local function run(model, lift, front, rear, cab, idx)
 	-- (from now on anyone new, or lost, is put in the cab: the way back is shut. TombGenerator reads it)
 	model:SetAttribute("Passed", cab * CFrame.new(0, 3.5, 2))
 	model:SetAttribute("ExitPos", model:GetAttribute("WayOut"))
+	if Biomes.isDeep(idx + 1) then
+		lift:SetAttribute("Deep", true) -- (LiftClient: it stops at the bottom, not the top)
+		setState(lift, "Descending")
+		task.wait(TIME.deep)
+		gather(cab)
+	end
 	setState(lift, "Open")
 	task.wait(1.2)
 	rear.CanCollide = false

@@ -451,6 +451,54 @@ local function echoStep(tr, volume)
 	end)
 end
 
+-- LAYER 2: what's underfoot (DeepLayout knows: bare stone, loose debris, water, deep water). Lays a splash or a crunch
+-- over the step and returns how much of the ordinary step is left
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DeepLayout = require(ReplicatedStorage:WaitForChild("DeepLayout"))
+local DEEP_STEPS = require(ReplicatedStorage:WaitForChild("DeepConfig")).STEPS
+local function surfaceStep(tr, volume, crouched)
+	local layout, origin = DeepLayout.current()
+	if not layout or tr.kind ~= "player" then
+		return 1
+	end
+	local rel = tr.root.Position - origin - Vector3.new(0, tr.hum.HipHeight + tr.root.Size.Y / 2, 0)
+	if rel.Z > 0 or rel.Y < -30 or rel.Y > 40 then
+		return 1 -- (not in the catacombs)
+	end
+	local kind = layout:surface(rel)
+	local takes = DEEP_STEPS[kind]
+	if not takes then
+		return 1
+	end
+	tr.deep = tr.deep or {}
+	local i = rng:NextInteger(1, #takes)
+	if i == tr.lastTake then
+		i = i % #takes + 1
+	end
+	tr.lastTake = i
+	local d = takes[i]
+	local s = tr.deep[d[1]]
+	if not s then
+		s = Instance.new("Sound")
+		s.Name = "Footstep" -- (the silencer leaves our own sounds alone)
+		s.SoundId = "rbxassetid://" .. d[1]
+		s.RollOffMode = Enum.RollOffMode.InverseTapered
+		s.RollOffMinDistance, s.RollOffMaxDistance = 6, tr.hearing
+		s.SoundGroup = SoundService:FindFirstChild("DeepRoom", true)
+		s.Parent = tr.root
+		tr.deep[d[1]] = s
+	end
+	if d[5] then
+		s.PlaybackRegionsEnabled = true
+		s.PlaybackRegion = NumberRange.new(d[5], d[6])
+		s.TimePosition = d[5]
+	end
+	s.Volume = d[2] * volume * (crouched and 0.4 or 1) * rng:NextNumber(0.8, 1.15)
+	s.PlaybackSpeed = rng:NextNumber(d[3], d[4])
+	s:Play()
+	return kind == "debris" and 0.8 or 0.3
+end
+
 local function playStep(tr, volume, crouched)
 	if not ensurePool(tr) then
 		return
@@ -465,6 +513,7 @@ local function playStep(tr, volume, crouched)
 	tr.lastSound = s
 	s.TimePosition = 0
 	volume *= 1 + rng:NextNumber(-VOLUME_JITTER, VOLUME_JITTER)
+	volume *= surfaceStep(tr, volume, crouched)
 	local eq = s:FindFirstChildOfClass("EqualizerSoundEffect")
 	if tr.kind == "brute" then
 		s.PlaybackSpeed = tr.pitch * rng:NextNumber(0.94, 1.06)

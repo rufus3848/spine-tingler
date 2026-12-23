@@ -2131,6 +2131,8 @@ task.spawn(function()
 			else
 				setCycle("RoundEnded")
 			end
+		elseif not M and cycle ~= "Inactive" and progress >= Biomes.DEEP_AT and progress < Biomes.DEEP_AT + 4 then
+			-- Layer 2 has no brute, and it stays down for the first three rooms after it (the team climbs down one at a time)
 		elseif cycle == "Inactive" then
 			progress = math.max(progress, 1)
 			setCycle("GracePeriod", progress + GRACE_ROOMS)

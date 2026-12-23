@@ -15,7 +15,7 @@
 	always somewhere behind you, so quiet you're not sure you heard it. The longer you
 	stay, the closer he gets and the less he stops, until it's all at once, round your
 	head. Then nothing at all for a while, and it starts again. The Watcher's own
-	cough and whisper are made to hide among these (EncounterConfig), and every so often
+	cough is made to hide among these (EncounterConfig), and every so often
 	his EXACT cough comes from the exact same place, and nobody comes.
 
 	In the Stone Maze (room 200) cold wind moans down the corridors, the
@@ -142,6 +142,8 @@ local MANSION_AIR = {
 	color = Color3.fromRGB(40, 30, 22),
 	tint = Color3.fromRGB(240, 222, 200), -- old wood and candlelight
 }
+-- Layer 2, the Deep Catacombs: its air only (all its sound is DeepClient's)
+local DEEP_AIR = require(ReplicatedStorage:WaitForChild("DeepConfig")).AIR
 local CRAWLER_SCRATCH_GAP = { 6, 14 } -- seconds between scratches from where the Wall Crawler really is
 local CRAWLER_SCRATCH_RANGE = 60 -- only heard within this many studs
 
@@ -192,6 +194,9 @@ local function zone()
 	if room:GetAttribute("Biome") == "Mansion" then
 		return "mansion"
 	end
+	if room:GetAttribute("Biome") == "Catacombs" then
+		return "deep"
+	end
 	return room:GetAttribute("RoomType") == "Dirt Tunnel" and "cave" or "stone"
 end
 
@@ -208,11 +213,12 @@ local function setAir(kind) -- "stone", "cave", "maze" or "mansion"
 	if not (atmo and grade) then
 		return
 	end
-	stoneAir = stoneAir or { fogEnd = Lighting.FogEnd, density = atmo.Density, haze = atmo.Haze, color = atmo.Color, tint = grade.TintColor }
+	stoneAir = stoneAir or { fogEnd = Lighting.FogEnd, density = atmo.Density, haze = atmo.Haze, color = atmo.Color, tint = grade.TintColor, ambient = Lighting.Ambient }
 	airNow = kind
-	local a = (kind == "cave" and CAVE_AIR) or (kind == "maze" and MAZE_AIR) or (kind == "mansion" and MANSION_AIR) or stoneAir
+	local a = (kind == "cave" and CAVE_AIR) or (kind == "maze" and MAZE_AIR) or (kind == "mansion" and MANSION_AIR) or (kind == "deep" and DEEP_AIR) or stoneAir
 	local info = TweenInfo.new(kind ~= "stone" and 3 or 4)
-	TweenService:Create(Lighting, info, { FogEnd = a.fogEnd }):Play()
+	local ambient = a.ambient or stoneAir.ambient
+	TweenService:Create(Lighting, info, { FogEnd = a.fogEnd, Ambient = ambient, OutdoorAmbient = ambient }):Play()
 	TweenService:Create(atmo, info, { Density = a.density, Haze = a.haze, Color = a.color }):Play()
 	TweenService:Create(grade, info, { TintColor = a.tint }):Play()
 end
@@ -346,8 +352,8 @@ RunService.Heartbeat:Connect(function(dt)
 		mad.nerve, mad.quietUntil, mad.nextAt = 0, 0, os.clock() + 6
 		mad.coughAt = os.clock() + FALSE_COUGH[1]
 	end
-	setAir((z == "cave" and "cave") or (z == "maze" and "maze") or (z == "mansion" and "mansion") or "stone")
-	if z and os.clock() >= nextShot then
+	setAir((z == "cave" and "cave") or (z == "maze" and "maze") or (z == "mansion" and "mansion") or (z == "deep" and "deep") or "stone")
+	if z and z ~= "deep" and os.clock() >= nextShot then
 		local gap = (z == "cave" and CAVE_GAP) or ((z == "maze" or z == "mansion") and MAZE_GAP) or GAP
 		nextShot = os.clock() + gap[1] + math.random() * (gap[2] - gap[1])
 		oneShot(z)
