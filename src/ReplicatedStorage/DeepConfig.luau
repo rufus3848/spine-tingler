@@ -48,9 +48,9 @@ DeepConfig.POIS = {
 --// THE FIVE FACES AND THE WAY DOWN ------------------------------
 DeepConfig.FACES = 5
 DeepConfig.FACE_RING = { 3, 5 } -- junctions from the start (one face in each fifth of the half circle)
-DeepConfig.FACE_REACH = 3.6 -- studs from the stone: walk up to it and put your hand on it
-DeepConfig.FACE_TOUCH_TIME = 0.35 -- seconds you have to stay there
-DeepConfig.CARVINGS = 0.34 -- how often a junction has another, smaller face in its walls (never wakes, never counts)
+DeepConfig.FACE_REACH = 9 -- studs: how near you have to be for the prompt (E) to come up
+DeepConfig.FACE_TOUCH_TIME = 0.6 -- seconds you hold it: your hand on the stone
+DeepConfig.CARVINGS = 0 -- how often a junction has another, smaller face in its walls (never wakes). 0 = every face you find is one of the five
 DeepConfig.COUNTDOWN = 600 -- seconds from the fifth face to the way down opening
 DeepConfig.EXIT_DEPTH = 12 -- studs down the shaft at which you're put in the next room
 
@@ -68,7 +68,7 @@ DeepConfig.DRAW_PER_FRAME = 45 -- pieces placed a frame at most
 DeepConfig.AIR = { fogEnd = 58, density = 0.42, haze = 1.1, color = Color3.fromRGB(9, 9, 9), tint = Color3.fromRGB(236, 236, 230), ambient = Color3.fromRGB(3, 3, 4), exposure = 0.12 }
 -- your torch down here (shares of what it is in the rest of the game): near stone clear, the far end of a passage a guess.
 -- glint = the light that comes off wet rock; nearDim = how far it eases down on a wall in front of your face
-DeepConfig.TORCH = { reach = 0.72, beam = 0.95, core = 1.1, spill = 0.34, bounce = 0.55 }
+DeepConfig.TORCH = { reach = 0.8, beam = 1.7, core = 1.9, spill = 0.75, bounce = 1.6 }
 
 --// SOUND --------------------------------------------------------
 -- Real recordings only (Pro Sound Effects, licensed through Roblox): stones, water, timber, a pipe, breath. No made sounds and no

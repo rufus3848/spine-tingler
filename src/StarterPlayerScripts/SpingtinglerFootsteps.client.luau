@@ -178,6 +178,9 @@ local DEFAULT_SOUNDS = {
 
 local removedCount = 0
 local function silence(inst)
+	if inst:IsA("AudioEmitter") and inst.AudioInteractionGroup == "Deep" then
+		return -- (ours: DeepSound's water and rubble steps)
+	end
 	-- Roblox's newer audio objects, in case the character sounds use them
 	if REMOVE_ALL_CHARACTER_SOUNDS and (inst:IsA("AudioPlayer") or inst:IsA("AudioEmitter")) then
 		removedCount += 1

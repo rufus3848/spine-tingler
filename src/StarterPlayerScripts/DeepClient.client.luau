@@ -828,7 +828,7 @@ RunService:BindToRenderStep("Deep", Enum.RenderPriority.Last.Value + 1, function
 	if state("DeepSealed") and not w.sealed then
 		w.sealed = true
 		for i = -1, 1, 2 do
-			place("WallMasonA", CFrame.lookAt(origin + Vector3.new(i * 3.6, -1, -0.8), origin + Vector3.new(i * 3.6, -1, -9)), Vector3.new(0.95, 1.1, 0.6))
+			place(i < 0 and "WallMason1" or "WallMason2", CFrame.lookAt(origin + Vector3.new(i * 3.6, -1, -0.8), origin + Vector3.new(i * 3.6, -1, -9)), Vector3.new(0.95, 1.1, 0.6))
 		end
 	end
 

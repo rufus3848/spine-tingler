@@ -142,6 +142,7 @@ spill.Parent = part
 -- the bounce light sits where the beam lands
 local bouncePart = part:Clone()
 bouncePart.Name = "FlashlightBounce"
+bouncePart:ClearAllChildren() -- (the copy brought the torch's own lamps: a second torch that jumped about wherever the beam landed)
 bouncePart.Parent = camera
 local bounce = Instance.new("PointLight")
 bounce.Range = BOUNCE_RANGE
@@ -163,6 +164,8 @@ rayParams.RespectCanCollide = false
 local bounceAmt = 0 -- 0..1, how strongly the beam is landing on something close
 local swayT = 0
 local near = 1 -- NEAR_DIM..1, from how far away the beam lands
+local aimDist = 20 -- how far off the crosshair's target is (eased: past the edge of a pillar it leaps from 3 studs to 60)
+local reach = 1 -- how far out the hand is held: 1 = HAND_OFFSET, 0 = drawn in
 
 local clickSound
 if CLICK_SOUND_ID ~= "" then
@@ -192,11 +195,13 @@ RunService:BindToRenderStep("SpinetinglerFlashlight", Enum.RenderPriority.Camera
 
 	-- aim from the hand at whatever is under the crosshair, so the beam centre stays on it
 	local aimHit = workspace:Raycast(camCF.Position, camCF.LookVector * 200, rayParams)
-	local aimPoint = aimHit and aimHit.Position or (camCF.Position + camCF.LookVector * 200)
-	local handPos = (camCF * CFrame.new(HAND_OFFSET)).Position
-	if (aimPoint - handPos).Magnitude < 2 then
-		aimPoint = handPos + camCF.LookVector * 2
-	end
+	aimDist += (math.clamp(aimHit and aimHit.Distance or RANGE, 3, RANGE) - aimDist) * (1 - math.exp(-7 * dt))
+	local aimPoint = camCF.Position + camCF.LookVector * aimDist
+	-- (never inside the wall you're brushing past: the beam would go out)
+	local hand = camCF:VectorToWorldSpace(HAND_OFFSET)
+	local wall = workspace:Raycast(camCF.Position, hand.Unit * (hand.Magnitude + 0.7), rayParams)
+	reach += ((wall and math.clamp((wall.Distance - 0.7) / hand.Magnitude, 0, 1) or 1) - reach) * (1 - math.exp(-16 * dt))
+	local handPos = camCF.Position + hand * reach
 
 	-- the hand sways more while walking
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -219,13 +224,13 @@ RunService:BindToRenderStep("SpinetinglerFlashlight", Enum.RenderPriority.Camera
 	local want = 0
 	local dist = hit and (hit.Position - part.Position).Magnitude or RANGE
 	local wantNear = NEAR_DIM + (1 - NEAR_DIM) * math.clamp(dist / NEAR_FULL, 0, 1)
-	near += (wantNear - near) * (1 - math.exp(-9 * dt))
+	near += (wantNear - near) * (1 - math.exp(-4 * dt))
 	if hit then
 		local d = (hit.Position - part.Position).Magnitude
 		want = (1 - d / RANGE) ^ 1.5
-		bouncePart.Position = hit.Position + hit.Normal * 1.6
+		bouncePart.Position = bouncePart.Position:Lerp(hit.Position + hit.Normal * 1.6, 1 - math.exp(-14 * dt))
 		local c = hit.Instance:IsA("BasePart") and hit.Instance.Color or COLOR
-		bounce.Color = COLOR:Lerp(c, 0.45)
+		bounce.Color = bounce.Color:Lerp(COLOR:Lerp(c, 0.45), 1 - math.exp(-8 * dt))
 	end
 	bounceAmt += (want - bounceAmt) * (1 - math.exp(-12 * dt))
 end)
@@ -311,7 +316,7 @@ RunService.RenderStepped:Connect(function(dt)
 		end
 		if flickerFor > 0 then
 			flickerFor -= dt
-			recharge *= rng:NextNumber() < 0.5 and rng:NextNumber(0.05, 0.35) or 1
+			recharge *= 1 - 0.6 * math.sin(math.pi * math.clamp(flickerFor / 0.45, 0, 1)) * (0.6 + 0.4 * math.noise(os.clock() * 14, 5)) -- (it sinks and comes back: no strobing)
 		end
 	end
 	recharge *= player:GetAttribute("TorchShare") or 1 -- (AsperClient: what he leaves you of it)

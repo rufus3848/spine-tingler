@@ -8,8 +8,8 @@
 	players (SOLID_IN / SOLID_OUT), and takes them away when nobody is left there; every screen draws the stone for itself from
 	the same seed (DeepClient). Nothing about the tunnels is ever sent, and nothing about them can be wrong on one screen.
 
-	THE FACES. Five, always five, in places the seed fixes. Whoever stands with a hand on one (FACE_REACH, FACE_TOUCH_TIME;
-	judged here from where their body is, no remote to fake) wakes it, once, for everybody. The fifth starts the countdown.
+	THE FACES. Five, always five, in places the seed fixes. Each has a prompt (E: FACE_REACH, FACE_TOUCH_TIME; where
+	the body is gets checked here) that wakes it, once, for everybody. The fifth starts the countdown.
 
 	THE WAY DOWN is always in the first chamber: the capped well everybody walks past on the way in. When the countdown ends
 	the capstone falls in and there's a ladder. Going down it puts you in the next room.
@@ -214,15 +214,6 @@ local function openWell(self)
 end
 
 --// THE FACES ----------------------------------------------------------
-local function buildFaces(self)
-	self.faces = {}
-	for k, c in self.layout:faceCells() do
-		local _, d = dressed(self, c[1], c[2])
-		local at = d.face[2]
-		self.faces[k] = { awake = false, touch = {}, cell = c, normal = d.face[3], at = self.origin + at.Position + d.face[3] * 1.6 }
-	end
-end
-
 local function publishFaces(self)
 	local s = ""
 	for _, f in self.faces do
@@ -237,6 +228,7 @@ local function wake(self, k, who)
 		return false
 	end
 	f.awake = true
+	f.hand:Destroy()
 	self.awake += 1
 	publish("DeepFaceAt", now())
 	publishFaces(self)
@@ -248,21 +240,28 @@ local function wake(self, k, who)
 	return true
 end
 
-local function watchFaces(self, dt)
-	for _, plr in Players:GetPlayers() do
-		local hrp = plr:GetAttribute("TombRoom") == self.idx and standing(plr)
-		if hrp then
-			for k, f in self.faces do
-				if not f.awake then
-					local off = hrp.Position - f.at
-					local near = Vector3.new(off.X, 0, off.Z).Magnitude < DeepConfig.FACE_REACH and math.abs(off.Y) < 7
-					f.touch[plr] = near and (f.touch[plr] or 0) + dt or nil
-					if near and f.touch[plr] >= DeepConfig.FACE_TOUCH_TIME then
-						wake(self, k, plr.Name)
-					end
-				end
+local function buildFaces(self)
+	self.faces = {}
+	for k, c in self.layout:faceCells() do
+		local _, d = dressed(self, c[1], c[2])
+		local at = d.face[2]
+		local f = { awake = false, cell = c, normal = d.face[3], at = self.origin + at.Position + d.face[3] * 1.6 }
+		self.faces[k] = f
+		local hand = solidPart(Vector3.one, CFrame.new(f.at + f.normal * 0.6 + Vector3.new(0, 3.2, 0)))
+		hand.Name = "FaceTouch"
+		hand.CanCollide, hand.CanQuery, hand.AudioCanCollide = false, false, false
+		local prompt = Instance.new("ProximityPrompt")
+		prompt.ActionText, prompt.ObjectText = "Touch", "Stone face"
+		prompt.HoldDuration, prompt.MaxActivationDistance, prompt.RequiresLineOfSight = DeepConfig.FACE_TOUCH_TIME, DeepConfig.FACE_REACH, false
+		prompt.Parent = hand
+		hand.Parent = self.model
+		f.hand = hand
+		prompt.Triggered:Connect(function(plr)
+			local hrp = plr:GetAttribute("TombRoom") == self.idx and standing(plr)
+			if hrp and (hrp.Position - hand.Position).Magnitude < DeepConfig.FACE_REACH + 4 then
+				wake(self, k, plr.Name)
 			end
-		end
+		end)
 	end
 end
 
@@ -323,12 +322,10 @@ function DeepCatacombs.build(model, door, idx, rng, descend)
 		while not model:IsDescendantOf(workspace) do
 			task.wait(0.2)
 		end
-		local last, nextStream = os.clock(), 0
+		local nextStream = 0
 		while model:IsDescendantOf(workspace) do
 			task.wait(0.1)
 			local t = os.clock()
-			watchFaces(self, t - last)
-			last = t
 			if self.endsAt and not self.open and now() >= self.endsAt then
 				openWell(self)
 			end

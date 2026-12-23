@@ -18,12 +18,9 @@ local DeepLayout = require(script.Parent:WaitForChild("DeepLayout"))
 
 local DeepDress = {}
 
-local VARIANTS = {
-	Hague = { "WallHagueA", "WallHagueB", "WallHagueC", "WallHagueA", "WallHagueB", "WallHagueC", "WallHagueB", "WallHagueC", "WallHagueA", "WallHagueGap" },
-	Cut = { "WallCutA", "WallCutB" },
-	Broken = { "WallBrokenA", "WallBrokenB" },
-	Mason = { "WallMasonA", "WallMasonA", "WallMasonA", "WallMasonA", "WallHagueGap" },
-}
+-- the kit's walls come in pairs, 1 and 2, whose edges run on into each other for ever (assets/DeepCatacombs/source/tiles.py): laid in
+-- order they are one wall. So never stretch, turn or shuffle them. Floors and roofs repeat the same way, every TILE studs
+local PIECE, TILE = 8, 12
 local FACES = { "FaceA", "FaceB", "FaceC", "FaceD", "FaceE" }
 local UP = Vector3.yAxis
 local ONE = Vector3.one
@@ -43,7 +40,6 @@ function DeepDress.build(layout, node)
 		local r = DeepLayout.hash(seed, node.x, node.y, 100 + n)
 		return a and a + (b - a) * r or r
 	end
-	local damp = node.damp and "_Damp" or ""
 	local function put(piece, cf, scale)
 		table.insert(draw, { piece, cf, scale or ONE })
 	end
@@ -53,33 +49,46 @@ function DeepDress.build(layout, node)
 	local root = node.poi == "Root"
 
 	--// WALLS
-	for _, w in layout:walls(node) do
+	local walls = layout:walls(node)
+	local laid = 0 -- pieces laid since the pattern last started: it runs on round corners
+	for k, w in walls do
+		local before, after = walls[k - 1], walls[k + 1]
 		local along = flat(w.b) - flat(w.a)
-		local len = along.Magnitude
-		local h = w.top - w.foot
-		local count = math.max(1, math.floor(len / 7.4 + 0.5))
-		local tight = w.arm and w.arm.half < 2.2
+		local len, dir = along.Magnitude, along.Unit
 		local mid = (flat(w.a) + flat(w.b)) / 2
+		local h = w.top - w.foot
 		block(Vector3.new(len + 0.7, h + 6, 1.6), CFrame.lookAt(mid - w.n * 0.8 + UP * (w.foot + h / 2), mid + UP * (w.foot + h / 2)))
-		local tall = h + 2.3
+		local joined = before and (before.b - w.a).Magnitude < 0.01
+		if after and (after.a - w.b).Magnitude < 0.01 and after.n:Dot(w.n) > 0.999 then
+			continue -- (drawn with the next: one straight wall, however the floor bends under it)
+		end
+		local from = w.a
+		if joined and before.n:Dot(w.n) > 0.999 then
+			from, before = before.a, walls[k - 2]
+			joined = before and (before.b - from).Magnitude < 0.01
+		end
+		if not joined then
+			laid = 0 -- (a passage's middle: the other junction's half starts there too, so the two meet at the same edge)
+		end
+		-- past a corner by a little, so the stone closes behind it
+		local a = flat(from) - dir * ((joined or w.arm and w.arm.blocked) and 0.3 or 0)
+		local b = flat(w.b) + dir * 0.3
+		local long, rise = (b - a).Magnitude, w.b.Y - from.Y
+		local tall = h - math.abs(w.b.Y - w.a.Y) + 2.3
+		local count = math.max(1, math.floor(long / PIECE + 0.5))
 		local rows = tall > 13.5 and 2 or 1
+		local face = CFrame.lookAt(Vector3.zero, w.n)
+		local side = face.RightVector:Dot(dir) > 0 and 1 or -1
+		local lean = math.atan2(rise, long) -- (it climbs with the floor)
 		for i = 1, count do
-			local at = flat(w.a):Lerp(flat(w.b), (i - 0.5) / count) - w.n * DeepLayout.INSET
-			for row = 1, rows do
-				local list = VARIANTS[w.style]
-				local style = w.style
-				if rows == 2 and row == 2 and style ~= "Broken" then
-					list, style = VARIANTS.Broken, "Broken" -- (nobody dressed the top of a high wall)
-				end
-				local piece = list[math.floor(rnd() * #list) + 1]
-				local sy = tall / rows / 10
-				local cf = CFrame.lookAt(at, at + w.n) + UP * (w.foot - 1.3 + (row - 1) * tall / rows)
-				if style == "Broken" and rnd() < 0.5 then -- (upside down is another rock)
-					cf *= CFrame.new(0, sy * 10, 0) * CFrame.Angles(0, 0, math.pi)
-				end
-				put(piece .. damp, cf, Vector3.new(len / count * 1.08 / 8, sy, tight and 0.6 or 0.92))
+			local t = (i - 0.5) / count
+			local which = (side < 0 and laid + i - 1 or -laid - i) % 2 + 1
+			local cf = face * CFrame.Angles(0, 0, side * lean) + a:Lerp(b, t) - w.n * DeepLayout.INSET + UP * (from.Y + rise * t - 1.3)
+			for row = 0, rows - 1 do
+				put("Wall" .. w.style .. which, cf * CFrame.new(0, row * tall / rows, 0), Vector3.new(long / count / math.cos(lean) / PIECE, tall / rows / 10, w.arm and w.arm.half < 2.2 and 0.6 or 0.85))
 			end
 		end
+		laid += count
 	end
 
 	--// FLOORS AND ROOFS
@@ -87,8 +96,8 @@ function DeepDress.build(layout, node)
 	local span = R * 1.12 * 2 + 1.6
 	local turn = CFrame.Angles(0, node.arms[1] and -node.arms[1].theta or 0, 0)
 	local rubbly = node.poi == "Cavein" or node.poi == "Fontis" or node.poi == "Quarry"
-	local floorPiece = (rubbly and "FloorC") or (node.poi == "Cistern" and "FloorB") or ({ "FloorA", "FloorB", "FloorA" })[math.floor(rnd() * 3) + 1]
-	local roofPiece = (rubbly or node.poi == "PillarHall" or rnd() < 0.35) and "CeilB" or "CeilA"
+	local floorPiece = rubbly and "Rubble" or "Floor"
+	local roofPiece = (rubbly or node.poi == "PillarHall") and "RoofBroken" or "Roof"
 	local tiles = math.max(1, math.ceil(span / 13.5))
 	if root then
 		tiles = 3
@@ -99,18 +108,17 @@ function DeepDress.build(layout, node)
 			local x, z = (i - 0.5) * size - span / 2, (j - 0.5) * size - span / 2
 			-- (corners of the square past the walls aren't worth drawing)
 			if math.sqrt(x * x + z * z) < span / 2 + size * 0.35 then
-				local spin = CFrame.Angles(0, math.floor(rnd() * 4) * math.pi / 2, 0)
-				local s = size * 1.03 / 12
+				local s = size / TILE
 				if root and i == 2 and j == 2 then
 					local lip = (size - 7.6) / 2
 					for _, e in { { 0, 3.8 + lip / 2, size, lip }, { 0, -3.8 - lip / 2, size, lip }, { 3.8 + lip / 2, 0, lip, 7.6 }, { -3.8 - lip / 2, 0, lip, 7.6 } } do
-						put(floorPiece .. damp, CFrame.new(c) * turn * CFrame.new(e[1], -0.06, e[2]), Vector3.new(e[3] / 12, 1, e[4] / 12))
+						put(floorPiece, CFrame.new(c) * turn * CFrame.new(e[1], -0.06, e[2]), Vector3.new(e[3] / 12, 1, e[4] / 12))
 					end
 				else
-					put(floorPiece .. damp, CFrame.new(c) * turn * CFrame.new(x, -0.06 - ((i + j) % 2) * 0.03, z) * spin, Vector3.new(s, 1, s))
+					put(floorPiece, CFrame.new(c) * turn * CFrame.new(x, -0.06, z), Vector3.new(s, 1, s))
 				end
 				if node.poi ~= "Fontis" then
-					put(roofPiece .. damp, CFrame.new(c) * turn * CFrame.new(x, node.height + ((i + j) % 2) * 0.05, z) * spin, Vector3.new(s, 1, s))
+					put(roofPiece, CFrame.new(c) * turn * CFrame.new(x, node.height, z), Vector3.new(s, 1, s))
 				end
 			end
 		end
@@ -137,25 +145,27 @@ function DeepDress.build(layout, node)
 		local base = flat(c)
 		local from = a.slopeFrom
 		local mouth = math.sqrt(math.max(1, R * R - a.half * a.half))
-		local stopAt = a.len + (a.entry and 0 or 0.9)
+		-- (as far past the middle as the corner of a floor cut square needs, where the two halves meet at an angle)
+		local square = math.clamp(a.dir:Dot(a.stopN), 0.5, 1)
+		local stopAt = a.len + (a.entry and 0 or a.half * math.sqrt(1 - square * square) / square + 0.02)
 		local function strip(piece, d0, d1, y0, y1, lift)
-			local count = math.max(1, math.floor((d1 - d0) / 10.5 + 0.5))
+			local count = math.max(1, math.floor((d1 - d0) / TILE + 0.5))
 			for i = 1, count do
 				local t0, t1 = (i - 1) / count, i / count
 				local p0 = base + a.dir * (d0 + (d1 - d0) * t0) + UP * (y0 + (y1 - y0) * t0 + lift)
 				local p1 = base + a.dir * (d0 + (d1 - d0) * t1) + UP * (y0 + (y1 - y0) * t1 + lift)
 				local cf = CFrame.lookAt((p0 + p1) / 2, p1)
-				if rnd() < 0.5 then
+				if a.first then -- (both halves lie the same way round, so the pattern crosses the middle)
 					cf *= CFrame.Angles(0, math.pi, 0)
 				end
-				put(piece .. damp, cf, Vector3.new((a.half * 2 + 1.9) / 12, 1, (p1 - p0).Magnitude * 1.04 / 12))
+				put(piece, cf, Vector3.new((a.half * 2 + 1.9) / TILE, 1, (p1 - p0).Magnitude / TILE))
 			end
 			local p0, p1 = base + a.dir * d0 + UP * y0, base + a.dir * d1 + UP * y1
 			return CFrame.lookAt((p0 + p1) / 2, p1), (p1 - p0).Magnitude
 		end
 		local cf, long = strip(a.floor, from - 0.8, stopAt, c.Y, a.y, -0.03)
 		block(Vector3.new(a.half * 2 + 2, 2, long + 0.6), cf * CFrame.new(0, -1, 0))
-		cf, long = strip((a.kind == "Squeeze" or rnd() < 0.7) and "CeilA" or "CeilB", mouth - 0.3, stopAt, c.Y + a.height, a.y + a.height, 0)
+		cf, long = strip("Roof", mouth - 0.3, stopAt, c.Y + a.height, a.y + a.height, 0)
 		block(Vector3.new(a.half * 2 + 2, 1.4, long + 0.6), cf * CFrame.new(0, 0.95, 0))
 		-- the rock over the mouth of a low passage, where the chamber is higher
 		local gap = node.height - a.height
@@ -164,7 +174,7 @@ function DeepDress.build(layout, node)
 			local rows = gap > 9 and 2 or 1
 			for row = 1, rows do
 				local h = (gap + 1.6) / rows
-				put(({ "WallBrokenA", "WallBrokenB", "WallCutB" })[math.floor(rnd() * 3) + 1] .. damp, CFrame.lookAt(at, at - a.dir) + UP * (row - 1) * h, Vector3.new((a.half * 2 + 1.8) / 8, h / 10, 0.45))
+				put("WallCut" .. row, CFrame.lookAt(at, at - a.dir) + UP * (row - 1) * h, Vector3.new((a.half * 2 + 1.8) / 8, h / 10, 0.45))
 			end
 			block(Vector3.new(a.half * 2 + 2, gap + 1, 1), CFrame.lookAt(at + a.dir * 0.6 + UP * (gap / 2 + 0.6), at + a.dir * 9 + UP * (gap / 2 + 0.6)))
 		end
@@ -182,8 +192,8 @@ function DeepDress.build(layout, node)
 		if a.entry then
 			-- seen from the lift: masonry over the low way in
 			for i = -1, 1, 2 do
-				put("WallMasonA", CFrame.lookAt(Vector3.new(i * 3.7, 8.4, -0.5), Vector3.new(i * 3.7, 8.4, 5)), Vector3.new(1, 0.75, 0.5))
-				put("WallMasonA", CFrame.lookAt(Vector3.new(i * 7.6, -1, -0.5), Vector3.new(i * 7.6, -1, 5)), Vector3.new(0.6, 1.1, 0.5))
+				put(i < 0 and "WallMason1" or "WallMason2", CFrame.lookAt(Vector3.new(i * 3.7, 8.4, -0.5), Vector3.new(i * 3.7, 8.4, 5)), Vector3.new(1, 0.75, 0.5))
+				put(i < 0 and "WallMason2" or "WallMason1", CFrame.lookAt(Vector3.new(i * 7.6, -1, -0.5), Vector3.new(i * 7.6, -1, 5)), Vector3.new(0.6, 1.1, 0.5))
 			end
 			block(Vector3.new(16, 8, 1), CFrame.new(0, 13.4, -1.2))
 			continue
@@ -386,7 +396,7 @@ function DeepDress.build(layout, node)
 		local g = gaps[1]
 		local t = g and g.mid or (node.arms[1].theta + math.pi)
 		local dir = Vector3.new(math.cos(t), 0, math.sin(t))
-		local at = c + dir * (R + 0.15) + UP * 0.05
+		local at = c + dir * (R - 0.35) + UP * 0.05
 		out.face = { FACES[node.face], CFrame.lookAt(at, at - dir), -dir }
 		block(Vector3.new(4.6, 8, 1.5), CFrame.lookAt(at - dir * 1.1 + UP * 4, c + UP * 4))
 		rock(1, R - 1.6, 0.95, 0.8)
@@ -425,7 +435,7 @@ function DeepDress.build(layout, node)
 			if w and not used[i] and h(k * 10) < DeepConfig.CARVINGS then
 				used[i] = true
 				local s = 0.36 + 0.26 * h(k * 10 + 2)
-				local at = flat(w.a):Lerp(flat(w.b), 0.3 + 0.4 * h(k * 10 + 3)) - w.n * 0.12
+				local at = flat(w.a):Lerp(flat(w.b), 0.3 + 0.4 * h(k * 10 + 3)) - w.n * (0.35 + 0.4 * s) -- (sunk to its rim: only the face stands out of the wall)
 				local low = h(k * 10 + 4) < 0.25 -- (now and then the floor has come up over the chin)
 				local up = w.foot + (low and -2.2 * s or math.max(0.3, 2.1 + 1.6 * h(k * 10 + 5) - 4.2 * s))
 				local face = CFrame.lookAt(at, at + w.n) + UP * up

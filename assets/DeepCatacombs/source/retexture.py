@@ -1,12 +1,11 @@
-"""New stone on the same sculpts: `python3 retexture.py` in a folder with tex/ and out/ beside it. Works out only the maps (same seeds, same height
-fields as build.py, so every unwrap still fits) and packs them on little cards, StoneMaps1-8.glb: the upload makes every image, dry and wet, and
+"""New stone on the sculpts that aren't tiles (walls, floors and roofs: tiles.py): `python3 retexture.py` in a folder with tex/ and out/ beside it. Works out only the maps (same seeds, same height
+fields as build.py, so every unwrap still fits) and packs them on little cards, StoneMaps1-4.glb: the upload makes every image, and
 Studio only has to copy the finished SurfaceAppearances across (retexture steps: ../README.md)."""
 import bpy, cv2, sys, os, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import relief as R, sculpt as S
 def everything():
-    for k, f in dict(HagueA=lambda: R.hague(1), HagueB=lambda: R.hague(2), HagueC=lambda: R.hague(3), HagueGap=lambda: R.hague(4, hole=True), CutA=lambda: R.cut(11), CutB=lambda: R.cut(12), BrokenA=lambda: R.broken(21),
-                     BrokenB=lambda: R.broken(22), MasonA=lambda: R.masonry(31), CeilA=lambda: R.ceiling(41), CeilB=lambda: R.ceiling(42, rough=True), FloorA=lambda: R.floor(51, .55), FloorB=lambda: R.floor(52, .12), FloorC=lambda: R.floor(53, 1.15)).items(): yield k, f(), True
+    for k, f in dict(BrokenA=lambda: R.broken(21), MasonA=lambda: R.masonry(31)).items(): yield k, f(), False  # (the dome of a fontis, the well's shaft)
     for k, r in S.heaps().items(): yield k, r, False
     for p in S.FACES: yield "Face"+p["name"], S.face(p), False
     for k, (sd, d) in S.PLAQUES.items(): yield "Plaque"+k, S.plaque(sd, d), False

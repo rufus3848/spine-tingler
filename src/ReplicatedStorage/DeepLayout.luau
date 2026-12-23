@@ -27,7 +27,7 @@ local START_Z = -34 -- the first chamber's middle, this far north of the lift's 
 local INSET = 0.35 -- the drawn stone's mean surface sits this far behind the solid one
 local ROOT = { radius = 15, height = 14 }
 
-export type Arm = { dir: Vector3, len: number, stop: Vector3, stopN: Vector3, half: number, height: number, kind: string, y: number, blocked: boolean, to: { number }?, theta: number, wallL: string, wallR: string, floor: string, slopeFrom: number, entry: boolean? }
+export type Arm = { dir: Vector3, len: number, stop: Vector3, stopN: Vector3, half: number, height: number, kind: string, y: number, blocked: boolean, to: { number }?, theta: number, wallL: string, wallR: string, floor: string, slopeFrom: number, entry: boolean?, first: boolean? }
 export type Node = { x: number, y: number, pos: Vector3, arms: { Arm }, radius: number, height: number, poi: string, wet: boolean, damp: boolean, face: number?, exits: number, key: string }
 
 -- a number 0..1 from the seed and up to four whole numbers (a small integer hash)
@@ -185,9 +185,11 @@ function DeepLayout:faceCells(): { { number } }
 	return list
 end
 
-local WALL_SETS = { -- { one side, the other }, by district: what the quarrymen left there
-	{ "Hague", "Cut" }, { "Hague", "Hague" }, { "Cut", "Broken" }, { "Broken", "Broken" }, { "Mason", "Hague" }, { "Mason", "Cut" },
-}
+-- how the walls are made here. One kind for a whole district (junctions and passages alike), so a run rarely sees more than two
+local function styleAt(seed: number, p: Vector3): string
+	local v = math.noise(p.X / 520, p.Z / 520, (seed % 7919) * 0.31)
+	return v < -0.24 and "Broken" or (v < -0.02 and "Cut" or (v < 0.34 and "Hague" or "Mason"))
+end
 
 -- everything about the passage between two junctions, the same from both ends
 function DeepLayout:passage(ax: number, ay: number, bx: number, by: number)
@@ -215,9 +217,8 @@ function DeepLayout:passage(ax: number, ay: number, bx: number, by: number)
 	local half, height = kind.half * lerp(0.95, 1.08, hash(s, ax, ay, 12, across)), lerp(kind.height[1], kind.height[2], hash(s, ax, ay, 13, across))
 	-- the direction straight across the middle: shared by both halves
 	local u = ((mid - flat(a) - Vector3.new(0, mid.Y, 0)).Unit + (flat(b) - flat(mid)).Unit).Unit
-	local district = math.noise(mid.X / 120, mid.Z / 120, (s % 7919) * 0.31) + (hash(s, ax, ay, 14, across) - 0.5) * 0.7
-	local set = WALL_SETS[math.clamp(math.floor((district + 0.62) / 1.24 * #WALL_SETS) + 1, 1, #WALL_SETS)]
-	return { mid = mid, across = u, half = half, height = height, kind = kind.name, walls = set, flip = hash(s, ax, ay, 15, across) < 0.5, roll = hash(s, ax, ay, 16, across), low = { ax, ay } }
+	local style = styleAt(s, mid)
+	return { mid = mid, across = u, half = half, height = height, kind = kind.name, walls = style, roll = hash(s, ax, ay, 16, across), low = { ax, ay } }
 end
 
 -- the junction x, y: its chamber and its halves of the passages
@@ -239,12 +240,11 @@ function DeepLayout:node(x: number, y: number): Node
 			local to = flat(p.mid) - flat(pos)
 			local dir, len = to.Unit, to.Magnitude
 			local blocked = link == "fallen"
-			local swap = (p.low[1] ~= x or p.low[2] ~= y) ~= p.flip
 			local arm: Arm = {
 				dir = dir, len = len, stop = Vector3.new(p.mid.X, p.mid.Y, p.mid.Z), stopN = p.across, half = p.half, height = p.height, kind = p.kind,
 				y = p.mid.Y, blocked = blocked, to = { bx, by }, theta = math.atan2(dir.Z, dir.X),
-				wallL = swap and p.walls[2] or p.walls[1], wallR = swap and p.walls[1] or p.walls[2],
-				floor = p.roll < 0.45 and "FloorA" or (p.roll < 0.72 and "FloorB" or "FloorC"), slopeFrom = 0,
+				wallL = p.walls, wallR = p.walls, first = p.low[1] == x and p.low[2] == y,
+				floor = p.roll < 0.86 and "Floor" or "Rubble", slopeFrom = 0,
 			}
 			if p.across:Dot(dir) < 0 then
 				arm.stopN = -p.across
@@ -261,7 +261,7 @@ function DeepLayout:node(x: number, y: number): Node
 		-- the way in from the lift
 		table.insert(arms, {
 			dir = Vector3.zAxis, len = -START_Z, stop = Vector3.zero, stopN = Vector3.zAxis, half = 5, height = 9, kind = "Wide", y = 0, blocked = false, theta = math.pi / 2,
-			wallL = "Mason", wallR = "Mason", floor = "FloorA", slopeFrom = 0, entry = true,
+			wallL = "Mason", wallR = "Mason", floor = "Floor", slopeFrom = 0, entry = true,
 		})
 		shortest = math.min(shortest, -START_Z)
 	end
@@ -349,7 +349,7 @@ function DeepLayout:walls(node: Node): { Wall }
 			table.insert(out, { a = Vector3.new(a.X, ya, a.Z), b = Vector3.new(b.X, yb, b.Z), n = n, style = style, foot = math.min(ya, yb), top = math.max(ya, yb) + h, arm = arm })
 		end
 	end
-	local chamberStyle = ({ "Hague", "Cut", "Broken", "Cut", "Broken" })[math.floor(hash(self.seed, node.x, node.y, 30) * 5) + 1]
+	local chamberStyle = styleAt(self.seed, c)
 	if node.poi == "Root" then
 		chamberStyle = "Mason"
 	elseif node.poi == "Fontis" or node.poi == "Cavein" then
@@ -451,7 +451,7 @@ function DeepLayout:surface(pos: Vector3): (string, number)
 	if depth > 0.12 then
 		return depth > 1.5 and "deep" or "water", depth
 	end
-	local best, floorKind = math.huge, "FloorA"
+	local best, floorKind = math.huge, "Floor"
 	for _, c in self:near(pos, CELL) do
 		local node = self:node(c[1], c[2])
 		local off = flat(pos) - flat(node.pos)
@@ -467,7 +467,7 @@ function DeepLayout:surface(pos: Vector3): (string, number)
 			end
 		end
 	end
-	return floorKind == "FloorC" and "debris" or "stone", 0
+	return floorKind == "Rubble" and "debris" or "stone", 0
 end
 
 DeepLayout.START_Z, DeepLayout.INSET = START_Z, INSET

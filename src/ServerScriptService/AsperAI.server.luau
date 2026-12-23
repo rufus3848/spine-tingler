@@ -251,7 +251,7 @@ local function observe(plr, info, kind)
 	info.id += 1
 	info.lastKind = kind or pickKind(info)
 	info.out, info.outAt = info.id, os.clock()
-	event:FireClient(plr, "observe", info.id, info.lastKind, C.OBSERVER.WINDOW)
+	event:FireClient(plr, "observe", info.id, info.lastKind, C.OBSERVER.WINDOW, info.r.alone)
 end
 
 event.OnServerEvent:Connect(function(plr, what, id, pos)

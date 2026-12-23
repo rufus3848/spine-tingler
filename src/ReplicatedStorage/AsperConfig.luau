@@ -33,7 +33,12 @@ AsperConfig.OBSERVER = {
 	SEEN_TIME = 0.28, -- seconds it has to be plainly on your screen to count
 	RANGE = 40, -- studs: further than this isn't a sighting (past it the dark hides them: DeepConfig.AIR, TORCH)
 	APPROACH = 13, -- studs: come this near and it's gone
-	WHISPER = 0.65, -- how often it says something
+	AHEAD = 0.7, -- how often it comes up somewhere in front of you...
+	SOLO_AHEAD = 0.92, -- ...and when you're on your own
+	FADE = 1.3, -- seconds it takes to come up out of the dark when that happens before your eyes
+	SIZE = 1.5, -- how big they are (1 = about 3 studs, 1.5 = 4.6; you are 5.3). The rig in CreatureRigs is scaled to match: its RigScale
+	CALLS = { 1.2, 3.5 }, -- seconds one stands there unnoticed before it clears its throat
+	WHISPER = 0.8, -- how often it says something
 	STIR = { 30, 85 }, -- between the small sounds of one you never see
 	KINDS = { End = 4, Distant = 4, Corner = 4, Cower = 3, Wedge = 2, Peek = 5, Behind = 5 }, -- how often each (never the same twice running)
 	HOLD = { End = { 1.6, 4 }, Distant = { 2.2, 5 }, Corner = { 0.35, 0.8 }, Cower = { 0.9, 2.2 }, Wedge = { 1.2, 2.6 }, Peek = { 1.4, 3.2 }, Behind = { 1.2, 3 } }, -- seconds it stays once seen
@@ -113,7 +118,8 @@ local function one(level, slow, fast, ids)
 end
 AsperConfig.SOUNDS = {
 	-- whispers with no words you can make out: the last ones have the echo of a room you aren't in
-	Whisper = one(0.24, 0.78, 0.98, { 9126213995, 9126213744, 9126213993, 9126214321, 9126213992, 9126214304, 9126213984, 9114228524, 9126214616, 9126214611, 9126214610, 9114228525 }),
+	Notice = one(0.6, 0.86, 0.96, { 9113812589, 9113812773 }), -- a man clears his throat, close by (Pro Sound Effects)
+	Whisper = one(0.36, 0.78, 0.98, { 9126213995, 9126213744, 9126213993, 9126214321, 9126213992, 9126214304, 9126213984, 9114228524, 9126214616, 9126214611, 9126214610, 9114228525 }),
 	-- HIM: slow, wet, too deep a chest for how thin he is
 	Breath = one(0.34, 0.55, 0.7, { 9114554782, 9114555214, 9120659004, 9120658787, 9114554949, 9114556036, 9114555699 }),
 	Bones = one(0.4, 0.68, 0.9, { 9113546532, 9113540587, 9113547606, 9113538757, 9113547596, 9113540932, 9113540935, 9119560180, 9119558965 }),
@@ -136,7 +142,7 @@ AsperConfig.SOUNDS = {
 }
 -- from how near and how far each carries (studs); not here = in your head
 AsperConfig.REACH = {
-	Whisper = { 3, 46 }, Breath = { 4, 60 }, Bones = { 6, 70 }, Slap = { 4, 58 }, Scrape = { 5, 64 }, Throat = { 4, 50 }, Voice = { 7, 90 }, Mask = { 4, 44 }, Skitter = { 4, 52 }, Reveal = { 16, 160 },
+	Notice = { 6, 70 }, Whisper = { 4, 56 }, Breath = { 4, 60 }, Bones = { 6, 70 }, Slap = { 4, 58 }, Scrape = { 5, 64 }, Throat = { 4, 50 }, Voice = { 7, 90 }, Mask = { 4, 44 }, Skitter = { 4, 52 }, Reveal = { 16, 160 },
 }
 -- near him: the air of a very long pipe, under everything
 AsperConfig.LOOP = { 9112775414, 1, 0.82 }

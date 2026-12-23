@@ -511,7 +511,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   (`ReplicatedStorage.DeepKit`, place file only) and pools them. Change either module and both sides change: never fork them.
 - Every junction has a parent one step nearer the start, so any spot can be walked back from. 90 junctions out (about 4,700 studs) it ends in falls.
 - State = ReplicatedStorage attributes, so late joiners are in step: DeepSeed, DeepOrigin, DeepFaces ("01001"), DeepFaceAt, DeepEndsAt, DeepOpenAt, DeepSealed.
-  Clients send nothing: the server decides a face is touched (FACE_REACH, FACE_TOUCH_TIME) and who is down the well.
+  Clients send nothing: each real face has a server-made ProximityPrompt (`FaceTouch`, gone once awake); the server decides who is down the well.
 - Fifth face -> COUNTDOWN 600 s -> the capped well in the first chamber breaks open. Arrows cut in the walls always point back to it.
 - Fossils are ordinary loot (`QuotaConfig` kind "Quarry Fossil", `only = true` keeps them out of coffins).
 - The lift: ElevatorService state `Descending` + attribute `Deep`, LiftClient moves the shaft, DeepClient shows the title.
@@ -523,11 +523,19 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `DeepTakes` = where each recording really starts and ends and how loud it is, so "level" means the same for every take. A new sound needs a line there
   (measure with `AudioPlayer:GetWaveformAsync`, 1 s at a time: it returns 8,192 samples at most). Quiet is the design: mean about 0.005.
 - Light: `DeepConfig.AIR` and `TORCH` (shares of the normal torch). `TorchShare` on the player = what's left of it while something dims it.
-- Only the five faces count. The small worn carvings (`CARVINGS`) are dressing: they never wake.
-- Stone textures: `assets/DeepCatacombs/source/retexture.py`.
+- Only the five faces count. The small worn carvings (`CARVINGS`) are off (0): people took them for real faces, and they clipped into the walls.
+- SpingtinglerFootsteps deletes every sound made inside a character except its own and AudioEmitters in the group "Deep" (it ate the water steps once).
+- THE STONE IS ONE PIECE (owner's rule, 23 Dec 2026). Walls are pairs (`WallCut1`, `WallCut2`...) that run on into each other for ever, floors and roofs
+  repeat every 12 studs (`assets/DeepCatacombs/source/tiles.py`). DeepDress lays them IN ORDER, starting from each passage's middle, never stretched past
+  what fits, turned, shuffled, overlapped or mixed with a second "wet" set. One kind of wall per district (`styleAt` in DeepLayout). Loose stone, faces and
+  plaques share the palette (`retexture.py`). Keep the tiles' RenderFidelity Precise: a simplified edge no longer meets its neighbour.
+- The torch (SpinetinglerFlashlight, whole game): `FlashlightBounce` was a copy of the torch WITH its lamps, a phantom second torch that jumped about where
+  the beam landed. It is only a dim PointLight now; what the beam aims at, its brightness and the bounce are eased.
 
 ## Asper (Layer 2, 23 Dec 2026)
 - A creature's texture loads only once it's drawn (white until then): AsperClient draws Observer and Asper all but see-through on arrival (`Warming`).
+- Observers are 1.5 x their model (`RigScale` on the rig, OBSERVER.SIZE in AsperConfig: keep them equal), mostly come up before your eyes (AHEAD, SOLO_AHEAD),
+  have faint eyes (CreatureRig EYES) and clear their throat if you haven't noticed them (`Notice`, a real recording).
 - Observers: seven kinds (Peek leans round a corner, Behind hides behind something; both go sooner if stared at). One that finds no spot of its kind in 4 s
   takes any other. OBSERVER.RANGE 40 = as far as the torch shows one (checked on screen); darker air or torch means a shorter RANGE, or unseen ones count.
   The note ("Stay together, and travel in straight lines", `AsperConfig.NOTE`, `DeepNote`) is the ONE thing of his that is shared:

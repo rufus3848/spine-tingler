@@ -260,7 +260,7 @@ function V.WrongWalls(v)
 	local face = CFrame.lookAlong(s.pos, n)
 	local wall = {}
 	for i = -1, 1 do
-		table.insert(wall, stone(v, "WallCutA", face * CFrame.new(i * 7.4, -1, 0)))
+		table.insert(wall, stone(v, i % 2 == 0 and "WallCut1" or "WallCut2", face * CFrame.new(i * 7.4, -1, 0)))
 	end
 	table.insert(wall, stone(v, ({ "FaceA", "FaceB", "FaceC", "FaceD", "FaceE" })[v.rng:NextInteger(1, 5)], face * CFrame.new(0, -0.4, -0.9)))
 	A.play("Scrape", s.pos + Vector3.new(0, 3, 0), { volume = 0.8, speed = 0.7 })

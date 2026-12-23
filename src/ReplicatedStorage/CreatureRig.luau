@@ -28,6 +28,7 @@ CreatureRig.__index = CreatureRig
 local EYES = {
 	Watcher = { at = Vector3.new(0.205, 6.16, -0.755), size = 0.13 },
 	Demon = { at = Vector3.new(0.165, 6.17, -0.965), size = 0.075 },
+	Observer = { at = Vector3.new(0.204, 4.05, -0.77), size = 0.075 }, -- (on a rig RigScale big)
 	-- (the Singing Cultist's eyes are wet black glass in its mesh: nothing glows)
 }
 --// END CONFIG --------------------------------------------------
@@ -54,7 +55,7 @@ local function load(name)
 			walk(p, template:GetPivot():ToObjectSpace(p.CFrame))
 		end
 	end
-	local c = { template = template, rest = rest, names = data.BONES, fps = data.FPS, clips = {}, data = data }
+	local c = { template = template, scale = template:GetAttribute("RigScale") or 1, rest = rest, names = data.BONES, fps = data.FPS, clips = {}, data = data }
 	for _, n in ipairs(data.BONES) do
 		assert(rest[n], ("CreatureRig: %s has no bone %s"):format(name, n))
 	end
@@ -88,7 +89,7 @@ local function clip(c, name)
 			local R = turn[i]
 			pose[i] = a > 1e-5 and R:Inverse() * CFrame.fromAxisAngle(w / a, a) * R or CFrame.identity
 		end
-		pose[1] = CFrame.new(turn[1]:VectorToObjectSpace(vec(0) / 2000)) * pose[1]
+		pose[1] = CFrame.new(turn[1]:VectorToObjectSpace(vec(0) / 2000 * c.scale)) * pose[1]
 		frames[f + 1] = pose
 	end
 	local fps = src.fps or c.fps

@@ -243,6 +243,7 @@ local watching -- the one that's out: { id, stop }
 local room = OverlapParams.new()
 room.FilterType = Enum.RaycastFilterType.Include
 
+local TALL = C.OBSERVER.SIZE
 -- behind something in a chamber (a pillar, a heap, a block): its body hidden, its face not
 local function hiding(layout, origin, eye, out)
 	room.FilterDescendantsInstances = { workspace:FindFirstChild("TombRooms") }
@@ -253,13 +254,13 @@ local function hiding(layout, origin, eye, out)
 				local a = k * math.pi / 5 + rng:NextNumber(0, 0.6)
 				local pos = origin + node.pos + Vector3.new(math.cos(a), 0, math.sin(a)) * node.radius * rng:NextNumber(0.35, 0.82)
 				local d = (pos - eye).Magnitude
-				if d > 10 and d < 34 and pos.Y > origin.Y - 6.5 and blocked(eye, pos + Vector3.new(0, 1, 0)) then
+				if d > C.OBSERVER.APPROACH + 1 and d < 34 and pos.Y > origin.Y - 6.5 and blocked(eye, pos + Vector3.new(0, 1, 0) * TALL) then
 					local toYou = flat(eye - pos).Unit
-					local side = toYou:Cross(Vector3.yAxis) * 0.42
-					local head = pos + Vector3.new(0, 2.6, 0)
+					local side = toYou:Cross(Vector3.yAxis) * 0.42 * TALL
+					local head = pos + Vector3.new(0, 2.6, 0) * TALL
 					local shows = not blocked(eye, head) or not blocked(eye, head + side) or not blocked(eye, head - side)
-					if shows and not onScreen(head) and #workspace:GetPartBoundsInRadius(pos + Vector3.new(0, 1.7, 0), 0.65, room) == 0 then
-						table.insert(out, { at = pos, look = toYou, head = head })
+					if shows and (d > 16 or not onScreen(head)) and #workspace:GetPartBoundsInRadius(pos + Vector3.new(0, 1.7, 0) * TALL, 0.65 * TALL, room) == 0 then
+						table.insert(out, { at = pos, look = toYou, head = head, ahead = onScreen(head) })
 					end
 				end
 			end
@@ -267,8 +268,18 @@ local function hiding(layout, origin, eye, out)
 	end
 end
 
+-- one of these places. inFront = only one before your eyes will do; else out of your sight, if there is such a place
+local function choose(out, inFront)
+	local front, rest = {}, {}
+	for _, p in out do
+		table.insert(p.ahead and front or rest, p)
+	end
+	local from = (inFront or #rest == 0) and front or rest
+	return from[rng:NextInteger(1, math.max(1, #from))]
+end
+
 -- where one could stand for this kind of sighting right now, or nil
-local function perch(kind)
+local function perch(kind, inFront)
 	local layout, origin = DeepLayout.current()
 	if not layout then
 		return nil
@@ -278,12 +289,12 @@ local function perch(kind)
 	local out = {}
 	if kind == "Behind" then
 		hiding(layout, origin, eye, out)
-		return out[rng:NextInteger(1, math.max(1, #out))]
+		return choose(out, inFront)
 	end
 	for _, s in DeepPath.samples(layout, rel, (kind == "End" or kind == "Distant") and C.OBSERVER.RANGE or 34) do
 		local pos = origin + s.pos
 		local d = (pos - eye).Magnitude
-		local head = pos + Vector3.new(0, 2.6, 0)
+		local head = pos + Vector3.new(0, 2.6, 0) * TALL
 		local toYou = flat(eye - pos)
 		toYou = toYou.Magnitude > 0.1 and toYou.Unit or Vector3.zAxis
 		local ok, at, up
@@ -296,28 +307,28 @@ local function perch(kind)
 			at = pos + s.dir * math.min(3, s.half * 0.4)
 		elseif kind == "Wedge" then
 			ok = s.arm and d > 13 and s.half < 4 and not blocked(eye, pos + Vector3.new(0, s.height - 1.6, 0))
-			at = pos + Vector3.new(0, s.height - 2.35, 0) + Vector3.new(-s.dir.Z, 0, s.dir.X) * math.max(0, s.half - 1.3) * (rng:NextNumber() < 0.5 and 1 or -1)
-		elseif s.arm and d > 9 and s.d < s.node.radius + 5.5 then
+			at = pos + Vector3.new(0, s.height - 2.35 * TALL, 0) + Vector3.new(-s.dir.Z, 0, s.dir.X) * math.max(0, s.half - 1.3) * (rng:NextNumber() < 0.5 and 1 or -1)
+		elseif s.arm and d > C.OBSERVER.APPROACH + 1 and s.d < s.node.radius + 5.5 then
 			-- half behind the edge: its left side showing, its right side in the rock's shadow
 			local left = toYou:Cross(Vector3.yAxis) * -1
 			for _, k in { 0.75, 0.45, 0.1, -0.2, -0.5, -0.8 } do
 				local p = pos + Vector3.new(-s.dir.Z, 0, s.dir.X) * k * (s.half - 0.5)
-				local h = p + Vector3.new(0, 1.9, 0)
-				if blocked(eye, h - left * 0.45) and not blocked(eye, h + left * 0.42) then
+				local h = p + Vector3.new(0, 1.9, 0) * TALL
+				if blocked(eye, h - left * 0.45 * TALL) and not blocked(eye, h + left * 0.42 * TALL) then
 					ok, at = true, p
 					break
 				end
 			end
 		end
 		at = at or pos
-		-- never stepping out of nothing while you look: out of view, or far off in the dark
-		-- (one that leans out starts behind the rock: that may happen in front of your eyes)
-		local out0 = kind == "Peek" and ok and blocked(eye, at + Vector3.new(0, 1.9, 0) + toYou:Cross(Vector3.yAxis) * 1.3)
-		if ok and (out0 or d > 36 or not onScreen(at + Vector3.new(0, 2, 0))) then
-			table.insert(out, { at = at, look = toYou, head = at + Vector3.new(0, kind == "Wedge" and 0.6 or 2.4, 0) })
+		-- out of view, or before your eyes: then it comes up out of the dark (never close to), or leans out from behind the rock
+		local out0 = kind == "Peek" and ok and blocked(eye, at + (Vector3.new(0, 1.9, 0) + toYou:Cross(Vector3.yAxis) * 1.3) * TALL)
+		local ahead = onScreen(at + Vector3.new(0, 2, 0) * TALL)
+		if ok and (out0 or d > 16 or not ahead) then
+			table.insert(out, { at = at, look = toYou, head = at + Vector3.new(0, kind == "Wedge" and 0.6 or 2.4, 0) * TALL, ahead = ahead, leans = out0 })
 		end
 	end
-	return out[rng:NextInteger(1, math.max(1, #out))]
+	return choose(out, inFront)
 end
 
 local STAND = { End = { "Watch", "Watch", "Shift", "Tilt", "Wrong" }, Distant = { "Watch", "Tilt", "Wrong", "Shift" }, Corner = { "Cower" }, Cower = { "Cower" }, Wedge = { "Wedge" }, Peek = { "Tilt", "Watch" }, Behind = { "Watch", "Tilt", "Wrong" } }
@@ -325,7 +336,7 @@ local KINDS = {}
 for k in STAND do
 	table.insert(KINDS, k)
 end
-local function observe(id, kind, window)
+local function observe(id, kind, window, alone)
 	if watching then
 		watching.stop = true
 	end
@@ -334,6 +345,7 @@ local function observe(id, kind, window)
 	local _, origin = DeepLayout.current()
 	local ends = os.clock() + window
 	local rig, light, lightAt, p
+	local inFront = rng:NextNumber() < (alone and C.OBSERVER.SOLO_AHEAD or C.OBSERVER.AHEAD)
 	local function clear()
 		if rig then
 			rig:destroy()
@@ -341,13 +353,14 @@ local function observe(id, kind, window)
 		end
 	end
 	while not me.stop and os.clock() < ends and not rig do
-		if os.clock() > ends - window + 4 then
+		local tried = os.clock() - (ends - window)
+		if tried > (inFront and 0.7 or 4) then
 			kind = KINDS[rng:NextInteger(1, #KINDS)] -- (nowhere here for that: any other way of being seen will do)
 		end
-		p = not hidden and UIState.gameplay() and perch(kind)
+		p = not hidden and UIState.gameplay() and perch(kind, inFront and tried < 10)
 		if p then
 			rig = CreatureRig.new("Observer", workspace)
-			lightAt, light = lamp(rig, 0, 7)
+			lightAt, light = lamp(rig, 0, 9)
 			light.Color = Color3.fromRGB(214, 196, 168)
 		else
 			task.wait(0.4)
@@ -365,11 +378,13 @@ local function observe(id, kind, window)
 	local cf = CFrame.lookAlong(p.at, p.look)
 	local seenFor, seenAt, leaveAt = 0, nil, nil
 	local right = p.look:Cross(Vector3.yAxis)
+	local shown = p.ahead and not p.leans and 0 or 1 -- (0 = still the dark, 1 = there)
 	local lean, stared = kind == "Peek" and 0 or 1, 0 -- (how far out it has leaned; how long you've looked straight at it)
 	if rng:NextNumber() < 0.5 then
 		A.play("Mask", p.head, { volume = 0.8 }) -- (stone on stone, once. It might be anything)
 	end
 	local first = (cam().CFrame.Position - p.at).Magnitude
+	local calls = os.clock() + rng:NextNumber(C.OBSERVER.CALLS[1], C.OBSERVER.CALLS[2])
 	local dies = ends + 12 -- (stood somewhere good: a little longer to be found)
 	while not me.stop do
 		local dt = math.min(0.1, RunService.RenderStepped:Wait())
@@ -379,19 +394,21 @@ local function observe(id, kind, window)
 		if lean < 1 then
 			lean = math.min(1, lean + dt / 2.6)
 		end
-		rig:step(dt, cf + right * (1.7 * (1 - smooth(lean))))
+		rig:step(dt, cf + right * (1.7 * TALL * (1 - smooth(lean))))
 		-- its head is always turned to you
 		local eye = cam().CFrame.Position
 		local d = (eye - p.at).Magnitude
 		lightAt.WorldPosition = p.head + p.look * 1.3
-		light.Brightness = 0.22 + 0.9 * smooth((d - 14) / 26)
+		shown = math.min(1, shown + dt / C.OBSERVER.FADE)
+		rig:fadeTo(1 - smooth(shown))
+		light.Brightness = (0.45 + 1.2 * smooth((d - 12) / 26)) * shown
 		local visible = d < C.OBSERVER.RANGE and onScreen(p.head) and not blocked(eye, p.head)
 		if not visible and (kind == "Corner" or kind == "Cower" or kind == "Peek" or kind == "Behind") then
-			local side = p.look:Cross(Vector3.yAxis) * -0.42
+			local side = p.look:Cross(Vector3.yAxis) * -0.42 * TALL
 			visible = d < C.OBSERVER.RANGE and onScreen(p.head + side) and not blocked(eye, p.head + side - Vector3.new(0, 0.5, 0))
 		end
-		if visible and lean < 0.55 then
-			visible = false -- (hardly any of it has come round the edge yet)
+		if visible and (lean < 0.55 or shown < 0.7) then
+			visible = false -- (hardly any of it has come round the edge, or out of the dark, yet)
 		end
 		-- caught out: look straight at one that's hiding and it goes sooner
 		stared = visible and (sees(p.head) or 0) > 0.985 and stared + dt or 0
@@ -409,6 +426,10 @@ local function observe(id, kind, window)
 			end
 		end
 		local t = os.clock()
+		if not seenAt and t > calls then -- (you haven't looked its way: it clears its throat)
+			calls = math.huge
+			A.play("Notice", p.head)
+		end
 		if (leaveAt and t > leaveAt) or t > dies or d < C.OBSERVER.APPROACH or d < first - 9 then
 			break
 		end
@@ -429,7 +450,7 @@ local function observe(id, kind, window)
 		while os.clock() - t0 < length and not me.stop do
 			local dt = math.min(0.1, RunService.RenderStepped:Wait())
 			local k = smooth((os.clock() - t0) / length)
-			rig:step(dt, cf + (back and right * (2.4 * k) or Vector3.zero))
+			rig:step(dt, cf + (back and right * (2.4 * TALL * k) or Vector3.zero))
 			light.Brightness = 0.2 * (1 - k)
 		end
 	end
@@ -646,7 +667,7 @@ end
 local isMad = false
 event.OnClientEvent:Connect(function(what, a, b, c, d, e)
 	if what == "observe" then
-		observe(a, b, c)
+		observe(a, b, c, d)
 	elseif what == "manifest" then
 		haunted = 1
 		manifest()
