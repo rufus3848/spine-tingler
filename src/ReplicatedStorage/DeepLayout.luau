@@ -153,22 +153,27 @@ function DeepLayout:faceCells(): { { number } }
 		local r = lerp(DeepConfig.FACE_RING[1], DeepConfig.FACE_RING[2], hash(self.seed, k, 0, 7))
 		local cx, cy = math.floor(math.cos(a) * r + 0.5), math.max(0, math.floor(math.sin(a) * r + 0.5))
 		-- the quietest junction round there: fewest ways in, so there's wall for the face
+		-- (one run in forty the faces before it have taken all of that: then one junction further out)
 		local best, bestScore
-		for dx = -1, 1 do
-			for dy = -1, 1 do
-				local x, y = cx + dx, cy + dy
-				local far = math.abs(x) + y
-				if y >= 0 and far >= 3 and not used[x .. "," .. y] then
-					local score = self:exits(x, y) * 10 + math.abs(dx) + math.abs(dy) + hash(self.seed, x, y, 8)
-					if self:at(x, y).Y < DeepConfig.WATER_LEVEL + 0.3 then
-						score += 15 -- (not under water)
-					end
-					if not best or score < bestScore then
-						best, bestScore = { x, y }, score
+		local reach = 0
+		repeat
+			reach += 1
+			for dx = -reach, reach do
+				for dy = -reach, reach do
+					local x, y = cx + dx, cy + dy
+					local far = math.abs(x) + y
+					if y >= 0 and far >= 3 and not used[x .. "," .. y] then
+						local score = self:exits(x, y) * 10 + math.abs(dx) + math.abs(dy) + hash(self.seed, x, y, 8)
+						if self:at(x, y).Y < DeepConfig.WATER_LEVEL + 0.3 then
+							score += 15 -- (not under water)
+						end
+						if not best or score < bestScore then
+							best, bestScore = { x, y }, score
+						end
 					end
 				end
 			end
-		end
+		until best
 		for dx = -1, 1 do -- (never two faces side by side)
 			for dy = -1, 1 do
 				used[(best[1] + dx) .. "," .. (best[2] + dy)] = true

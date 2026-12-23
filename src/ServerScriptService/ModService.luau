@@ -39,7 +39,7 @@ local Profile = require(ServerScriptService:WaitForChild("PlayerProfile"))
 --// CONFIG ------------------------------------------------------
 local BLOCK_MIN_HIT = 8 -- smaller drops (damage over time) never use up a block
 local BLOCK_GRACE = 0.5 -- seconds after a block in which the rest of the same attack is ignored too
-local BLOCK_IGNORES = { Demon = true, Host = true } -- kills that are a whole sequence
+local BLOCK_IGNORES = { Demon = true, Host = true, Asper = true } -- kills that are a whole sequence
 local THROW_SPEED = 48 -- studs/second the canister leaves your hand at
 local THROW_LIFT = 14
 local THROW_GRAVITY = 80

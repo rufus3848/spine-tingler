@@ -503,8 +503,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   (`ServerStorage.AdminMansion:Invoke(player, "papers" | "spawn" | "inspect")`).
 
 ## Layer 2: the Deep Catacombs (room 204, 23 Dec 2026)
-- `Biomes.DEEP_AT` = 204, right behind the lift after the mansion; tombs go on at 205. **No entity may be in it (owner's decision)**:
-  `ONLY.Catacombs = {}`. The tombs below it start 175 studs down (`DeepCatacombs.BELOW`) so not even the Brute's heartbeat (160) carries up.
+- `Biomes.DEEP_AT` = 204, right behind the lift after the mansion; tombs go on at 205. **No entity but Asper may be in it (owner's decision)**:
+  `ONLY.Catacombs = { Asper = true }`. The tombs below it start 175 studs down (`DeepCatacombs.BELOW`) so not even the Brute's heartbeat (160) carries up.
   BruteAI does nothing at rooms 204-207: overdue, it used to burst out on whoever climbed down first.
 - One seed, no stored map. `DeepLayout` (pure maths: junctions, passages, walls, floor heights, `surface()`) and `DeepDress` (what stands where)
   give the same answer on the server and every screen. The server builds only invisible collision round players; `DeepClient` draws the meshes
@@ -517,6 +517,23 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - The lift: ElevatorService state `Descending` + attribute `Deep`, LiftClient moves the shaft, DeepClient shows the title.
 - Sources, ids, what's real and what's invented: `assets/DeepCatacombs/README.md`. Testing: admin menu, or
   `ServerStorage.AdminDeep:Invoke(player, "face" | "all" | "hurry" | "well" | "stats")`.
+
+## Asper (Layer 2, 23 Dec 2026)
+- WATCHED (own observers) > HAUNTED (he exists for you: visions, five at most) > INSANE (`AsperMad`, 0.8 speed) > ENRAGED for everybody
+  (everyone in Layer 2 insane, or all five faces awake). Every number, line and sound: `ReplicatedStorage.AsperConfig`.
+- Three rules bring him, each with its own number, none writes to another's (`AsperStalk`, self-tested in Studio): solo 8 (`since`, only while nobody
+  else has ever been in Layer 2 this run), separated 3 (`since`), after 300 s together two more (`groupLeft`). Under 300 s together: no rule, sightings still count.
+- PRIVATE: observers, visions and the first manifestation go to one client only. Asper is no instance on the server (`AsperBody` is numbers):
+  positions go by `AsperAt` only to players who can perceive him. Keep it that way: anything put in Workspace is seen by all.
+- `AsperAI` (progression, calm phase, sightings checked) > `AsperHunt` (enraged state machine, grabs) > `AsperBody` (floor, walls, roof) > `DeepPath` (routes on
+  DeepLayout). `AsperClient` draws, `AsperVisions` is one function per vision, `AsperSound` plays stretches of packed files.
+- Kill = `KilledBy = "Asper"` + Health 0 at the clip's hit; in BLOCK_IGNORES (AxeConfig, ModService) and guardIgnores (ClassConfig): no guard stops it.
+  Down, dead or gone clears `AsperMad`; a revived player stays counted as insane but isn't slowed.
+- The slowdown is worked out every frame in SpinetinglerSprint (`slow`): never set WalkSpeed for it.
+- The flashlight bleaches anything pale: hence the graded colour map (`assets/Asper/source/grade.py`).
+- DeepLayout.faceCells used to crash on about 1 seed in 41 (all spots near a face taken: Layer 2 wouldn't build). Fixed: it looks further out.
+- Testing: `ServerStorage.AsperDebug:Invoke(player, "state" | "observe" kind | "sight" | "haunt" | "vision" kind | "mad" | "rage" | "clock" seconds | "mode" name |
+  "near" | "reveal" deadEnd | "surface" name)`. Offline: `assets/Asper/source/rules_test.py <luau>`. Not in the Entity Index yet.
 
 ## Brute cycle (BruteAI)
 - Progress = the highest `TombRoom` any ready player has reached; it only goes up (backtracking,

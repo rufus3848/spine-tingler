@@ -99,6 +99,7 @@ local SYRINGE_FOV = 6 -- extra field of view during the boost
 -- Stamina: the numbers live in ReplicatedStorage.StaminaConfig (change them there)
 local StaminaConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("StaminaConfig"))
 local AxeConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("AxeConfig")) -- (blocking slows you: BLOCK_WALK_SPEED)
+local MAD_SPEED = require(game:GetService("ReplicatedStorage"):WaitForChild("AsperConfig")).MAD_SPEED
 local STAMINA_ENABLED = StaminaConfig.ENABLED
 local MAX_STAMINA = StaminaConfig.MAX_STAMINA
 local DRAIN = StaminaConfig.SPRINT_DRAIN -- per second while sprinting
@@ -689,6 +690,8 @@ local function step(dt)
 	end
 	local eased = speedBlend * speedBlend * (3 - 2 * speedBlend)
 	sprintAlpha = eased
+	-- driven insane by Asper (AsperAI): everything you do is this much slower. Worked out afresh every frame, so it can't add up or stick
+	local slow = player:GetAttribute("AsperMad") and MAD_SPEED or 1
 
 	local base = exhausted and WALK_SPEED * 0.85 or WALK_SPEED
 	boostAlpha = damp(boostAlpha, os.clock() < boostUntil and 1 or 0, 10, dt)
@@ -719,7 +722,7 @@ local function step(dt)
 	if sliding and hum.FloorMaterial == Enum.Material.Air and vel.Y > 1 then
 		-- jumped out of the slide (caught the instant you leave the floor): keep its speed through the air
 		local k = math.clamp(slideT / SLIDE_TIME, 0, 1) ^ 0.7
-		carrySpeed = math.min(HOP_MAX, (CROUCH_SPEED + (slideStart - CROUCH_SPEED) * k) * HOP_FIRST_GAIN)
+		carrySpeed = math.min(HOP_MAX, (CROUCH_SPEED + (slideStart - CROUCH_SPEED) * k) * HOP_FIRST_GAIN) * slow
 		carryDir = slideDir
 		slideT = 0
 		sliding = false
@@ -744,7 +747,7 @@ local function step(dt)
 		elseif landT then
 			if vel.Y > 5 then
 				-- jumped again in time (a bump or a step down doesn't count: you have to jump)
-				carrySpeed = math.min(HOP_MAX, carrySpeed * HOP_GAIN + HOP_ADD)
+				carrySpeed = math.min(HOP_MAX * slow, carrySpeed * HOP_GAIN + HOP_ADD)
 				hopCount += 1
 				kickVel -= 6
 			end
@@ -755,7 +758,7 @@ local function step(dt)
 	if sliding then
 		slideT -= dt
 		local k = math.clamp(slideT / SLIDE_TIME, 0, 1) ^ 0.7 -- fast at first, easing out
-		local speed = CROUCH_SPEED + (slideStart - CROUCH_SPEED) * k
+		local speed = (CROUCH_SPEED + (slideStart - CROUCH_SPEED) * k) * slow
 		hum.WalkSpeed = speed
 		-- follow the slope under you, so on lumpy cave dirt the slide rides over it instead of digging in
 		local params = RaycastParams.new()
@@ -818,6 +821,7 @@ local function step(dt)
 		if blocking then
 			target = math.min(target, AxeConfig.BLOCK_WALK_SPEED)
 		end
+		target *= slow
 		-- extra speed left over from hopping bleeds away smoothly; anything else follows quickly
 		hum.WalkSpeed = damp(hum.WalkSpeed, target, hum.WalkSpeed > target + 1 and HOP_BLEED or 20, dt)
 	end

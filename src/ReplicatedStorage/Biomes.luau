@@ -21,8 +21,8 @@
 	found the 5 papers; it opens into the second extraction room.
 
 	THE DEEP CATACOMBS (Layer 2): the room behind the lift after the mansion. Endless quarry tunnels under Paris
-	(DeepCatacombs builds them, DeepLayout plans them), one "room" in the room count however far anyone walks. No
-	monster may enter it: it's frightening because it's empty. A ladder leads on to the tombs after it.
+	(DeepCatacombs builds them, DeepLayout plans them), one "room" in the room count however far anyone walks. Only
+	Asper (AsperAI) is down there; no other monster may enter it. A ladder leads on to the tombs after it.
 ]]
 
 local Biomes = {}
@@ -45,7 +45,7 @@ Biomes.ONLY = {
 	Maze = { WallCrawler = true, Mimic = true },
 	Mansion = { Sakasama = true },
 	Extraction = {}, -- (nothing hunts by the lift)
-	Catacombs = {}, -- (nor in the Deep Catacombs, on purpose)
+	Catacombs = { Asper = true }, -- (his, and nobody else's: AsperAI)
 }
 --// END CONFIG --------------------------------------------------
 

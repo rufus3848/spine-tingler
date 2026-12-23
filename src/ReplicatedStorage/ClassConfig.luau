@@ -60,7 +60,7 @@ ClassConfig.CLASSES = {
 		guardMinHit = 15, -- a single drop of at least this much health counts as a blow...
 		guardDotGap = 1.0, -- ...or any drop with no other damage in the last this many seconds
 		-- kills that are a whole scripted sequence (a cutscene / kill animation): the guard never stops these
-		guardIgnores = { Demon = true, Host = true },
+		guardIgnores = { Demon = true, Host = true, Asper = true },
 	},
 	Miner = {
 		name = "MINER",

@@ -1,0 +1,272 @@
+{
+"Whispers": {
+"W1": [
+0.2,
+2.202
+],
+"W2": [
+2.702,
+2.931
+],
+"W3": [
+5.933,
+3.295
+],
+"W4": [
+9.528,
+1.295
+],
+"W5": [
+11.122,
+1.873
+],
+"W6": [
+13.295,
+2.76
+],
+"W7": [
+16.355,
+1.9
+],
+"W8": [
+18.554,
+1.808
+],
+"W9": [
+20.662,
+2.644
+],
+"W10": [
+23.606,
+3.011
+],
+"W11": [
+26.917,
+2.032
+],
+"W12": [
+29.249,
+2.975
+],
+"W13": [
+32.525,
+2.267
+],
+"W14": [
+35.092,
+3.059
+],
+"W15": [
+38.451,
+4.095
+],
+"W16": [
+42.846,
+3.009
+],
+"W17": [
+46.155,
+2.934
+],
+"W18": [
+49.389,
+2.908
+],
+"W19": [
+52.597,
+1.608
+],
+"W20": [
+54.505,
+2.942
+],
+"W21": [
+57.748,
+2.456
+],
+"W22": [
+60.504,
+2.619
+],
+"W23": [
+63.423,
+3.176
+],
+"W24": [
+66.899,
+3.483
+],
+"W25": [
+70.682,
+1.877
+],
+"W26": [
+72.859,
+1.846
+],
+"W27": [
+75.005,
+1.519
+],
+"W28": [
+76.824,
+1.901
+],
+"W29": [
+79.025,
+1.678
+],
+"W30": [
+81.003,
+2.897
+]
+},
+"Body": {
+"Breath1": [
+0.2,
+6.174
+],
+"Breath2": [
+6.674,
+5.782
+],
+"Breath3": [
+12.756,
+4.891
+],
+"Breath4": [
+17.947,
+5.747
+],
+"Breath5": [
+23.994,
+5.71
+],
+"Bones1": [
+30.003,
+2.1
+],
+"Bones2": [
+32.403,
+2.1
+],
+"Bones3": [
+34.803,
+2.1
+],
+"Bones4": [
+37.203,
+2.1
+],
+"Bones5": [
+39.603,
+2.1
+],
+"Slap1": [
+42.003,
+0.85
+],
+"Slap2": [
+43.153,
+0.85
+],
+"Slap3": [
+44.303,
+0.85
+],
+"Slap4": [
+45.453,
+0.85
+],
+"Scrape1": [
+46.603,
+2.3
+],
+"Scrape2": [
+49.203,
+2.3
+],
+"Reveal": [
+51.803,
+2.95
+],
+"Impact": [
+55.053,
+3.0
+],
+"Manifest": [
+58.353,
+14.2
+],
+"VisionIn1": [
+72.853,
+4.0
+],
+"VisionIn2": [
+77.153,
+4.0
+],
+"VisionOut": [
+81.453,
+3.3
+],
+"DeadEnd": [
+85.053,
+9.2
+],
+"Rage": [
+94.553,
+8.5
+],
+"Voice1": [
+103.353,
+3.477
+],
+"Voice2": [
+107.13,
+3.961
+],
+"Voice3": [
+111.392,
+2.949
+]
+},
+"Presence": {
+"Presence": [
+0.2,
+12.0
+]
+},
+"Lines": [
+"How did you make it this far?",
+"You're not supposed to be here.",
+"You should have stayed above.",
+"I can see you.",
+"He knows you're here.",
+"You shouldn't have followed.",
+"It's not safe down here.",
+"Don't look behind you.",
+"You have been here before.",
+"He is waiting.",
+"He counts your steps.",
+"There was only ever one of you.",
+"They can't see me. Only you.",
+"Your light is getting smaller.",
+"He came down for a drink, and never went back up.",
+"He had his keys in his hand.",
+"Eleven years. Nobody came.",
+"The door was right there.",
+"Don't tell the others.",
+"We used to have faces.",
+"You've passed this wall already.",
+"That wasn't your friend.",
+"Stand still. He likes it when you stand still.",
+"Put your hand on the stone.",
+"Tu n'aurais pas dû descendre.",
+"Il t'attend.",
+"Où sont mes clés ?",
+"Ne te retourne pas.",
+"Encore un pas.",
+"Je suis tout près de la sortie."
+]
+}
