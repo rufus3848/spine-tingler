@@ -17,7 +17,7 @@
 	  Verdict    the quota is checked (QuotaService.evaluate)
 	  Ascending -> Arrived   met: up, then the results with RETURN TO LOBBY / CONTINUE RUN (LiftVote remote)
 	  Falling -> Crashed     missed: down, and everyone in it dies
-	  Descending carrying on from the lift after the mansion: down to Layer 2 first (the title: DeepClient)
+	  Descending carrying on from the lift after the maze: down to Layer 2 first (the title: DeepClient)
 	  Open       carrying on: the rear gates are open
 	Anyone who dies, bleeds out or leaves stops counting at once, at every stage.
 ]]

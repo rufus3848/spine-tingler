@@ -706,7 +706,7 @@ local function title(seconds)
 	row("LAYER 2:", 0, 34, 12, C.muted, F.heading)
 	local rule = make("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 62), Size = UDim2.fromOffset(0, 1), BackgroundColor3 = C.blood, BorderSizePixel = 0 }, holder)
 	make("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) }) }, rule)
-	row("THE DEEP CATACOMBS", 76, 92, 7, C.text, F.title)
+	row("ENTRANCE", 76, 92, 7, C.text, F.title)
 	local begin, out = seconds * 0.36, seconds * 0.84
 	startSound()
 	local rumble = DeepSound.loop({ DeepConfig.BEDS[1].take[1], 1, 0.5 })

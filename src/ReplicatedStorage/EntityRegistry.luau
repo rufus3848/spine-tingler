@@ -103,7 +103,7 @@ EntityRegistry.ENTRIES = {
 		description = "Someone very old, wrapped in a grey cloak that has been rotting for longer than the tunnels have had a "
 			.. "name. Bare black legs. Black threads trailing from the hem. Under the hood there is no face at all, only two "
 			.. "small white lights, and steam.",
-		behaviour = "You hear him first: a dying man's cough, right at your shoulder, and a whisper telling you what to do. Then your "
+		behaviour = "You hear him first: a dying man's cough, right at your shoulder. Then your "
 			.. "light goes out. When it comes back he is far down the tunnel, looking at you.\n\nStop. Don't move until "
 			.. "he's gone: it is only four seconds. Every time the light fails, he is closer. You can look at him. You can't "
 			.. "take a step, and neither can anyone with you.\n\nIf anybody does, he goes for "
@@ -169,7 +169,7 @@ EntityRegistry.ENTRIES = {
 	{
 		id = "Host",
 		name = "THE HOST",
-		file = "CASE 09",
+		file = "CASE 08",
 		habitat = "The Catacombs, room 8 onward (never the caves)",
 		threat = "SEVERE",
 		radius = 45,
@@ -188,32 +188,9 @@ EntityRegistry.ENTRIES = {
 		lore = "Survivors describe it as polite. Every one of them mentions the applause.",
 	},
 	{
-		id = "Sakasama",
-		name = "THE SAKASAMA",
-		file = "CASE 10",
-		habitat = "The Abandoned Mansion (just past the Stone Maze)",
-		threat = "LETHAL",
-		radius = 40,
-		model = "Sakasama",
-		view = { yaw = 160, pitch = -10, zoom = 1.05 },
-		description = "A tall, starved woman in a long, filthy white burial gown, barefoot, with wet black hair "
-			.. "hanging to her hips and down over her face. Her skin is grey, her arms too long, and her fingers are "
-			.. "stained black at the tips. You will not see her face unless she is close enough to touch you: one eye, "
-			.. "wide open and bloodshot, and a mouth that keeps opening.",
-		behaviour = "She walks the old house slowly, upright, room to room, and stops to listen. Now and then she "
-			.. "freezes for a heartbeat and jerks on, like a film missing frames. She opens wardrobes "
-			.. "and cupboards: the ones in the room she has stopped in, the ones she passes, and every one near where "
-			.. "she last saw you. She can't see you in there and doesn't know which one you chose, but if she opens "
-			.. "yours, she eats you.\n\nWhen she wants to frighten you she drops to all fours: across the ceiling, down "
-			.. "the walls, or suddenly dragging herself at you on her elbows in the middle of a chase. Dropping off the ceiling onto you is "
-			.. "her favourite trick. Break her line of sight and she loses you.\n\nFind the five papers to break the "
-			.. "seal on the door out.",
-		lore = "Sakasama: \"upside down\". The family kept the doors taped shut from the outside.",
-	},
-	{
 		id = "Dormeur",
 		name = "LE DORMEUR",
-		file = "CASE 11",
+		file = "CASE 09",
 		habitat = "The catacombs: walls of stacked bones in some rooms",
 		threat = "HIGH",
 		radius = 45,
@@ -230,6 +207,43 @@ EntityRegistry.ENTRIES = {
 			.. "far from its wall. If it reaches you, you go down. Then it crawls back inside and sleeps.\n\nThe rings, "
 			.. "crosses and coins at its feet are worth a lot. Take them quietly.",
 		lore = "The quarrymen bricked up whatever they found in the deep galleries. The bones were stacked later, by someone who wanted it to stay asleep.",
+	},
+	{
+		id = "Observer",
+		name = "THE OBSERVERS",
+		file = "CASE 10",
+		habitat = "Layer 2: Entrance",
+		threat = "UNKNOWN",
+		radius = 40,
+		model = "Observer",
+		view = { yaw = 200, pitch = -4, zoom = 1.05 },
+		description = "Small, thin and wrong in the joints, a head shorter than you. Each one wears a broken piece of a "
+			.. "carved stone face, and two faint lights look out from behind it.",
+		behaviour = "They come out while you stand still or walk, never while you run. One leans round a corner. One hangs "
+			.. "by its feet from the roof. One sits and rocks with its back to you. No two in a row are the same.\n\nThe ones you "
+			.. "see are yours: nobody else can see them, however close they stand. Walk up to one and it is gone. Go off by "
+			.. "yourself and they come more often.\n\nThey have never touched anybody. They only count. Every one you see "
+			.. "brings you nearer to him, and the eighth is enough.",
+		lore = "Two surveyors stood side by side and argued about what was at the end of the tunnel. Both were telling the truth.",
+	},
+	{
+		id = "Asper",
+		name = "ASPER",
+		file = "CASE 11",
+		habitat = "Layer 2: Entrance",
+		threat = "LETHAL",
+		radius = 40,
+		model = "Asper",
+		view = { yaw = 200, pitch = -4, zoom = 1 },
+		description = "The Watcher of the deep tunnels. Tall, starved and the colour of the rock, with a long narrow jaw, "
+			.. "raw gums and every tooth set apart from the next. He unfolds more than he stands up.",
+		behaviour = "See eight of his observers and your mind goes. You slow down, your eyes can't be trusted, and he starts to "
+			.. "come near: on the floor, along the walls, across the roof, or a few steps behind you until you turn round. "
+			.. "What he shows you isn't real, and until five stone faces are awake he can't lay a hand on anyone.\n\nThe "
+			.. "fifth face makes him angry. From then on everybody sees him and he hunts you one at a time. When he shows "
+			.. "himself he stands dead still for two seconds. That is all the start you get: run, and don't stop to "
+			.. "look. Stay close and he takes you. No guard and no axe will stop him, and the only way out is the well.",
+		lore = "A scrap of paper turns up down there now and then. It says to stay together, and to travel in straight lines.",
 	},
 }
 

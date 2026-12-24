@@ -57,7 +57,7 @@ local open = button(gui, "ADMIN [P]", UDim2.new(0, 12, 0, 12), UDim2.fromOffset(
 
 local panel = Instance.new("Frame")
 panel.Position = UDim2.new(0, 12, 0, 44)
-panel.Size = UDim2.fromOffset(220, 636)
+panel.Size = UDim2.fromOffset(220, 498)
 panel.BackgroundColor3 = Color3.fromRGB(14, 11, 9)
 panel.BackgroundTransparency = 0.1
 panel.BorderSizePixel = 0
@@ -67,7 +67,7 @@ Instance.new("UICorner").Parent = panel
 
 local status = Instance.new("TextLabel")
 status.BackgroundTransparency = 1
-status.Position = UDim2.fromOffset(10, 606)
+status.Position = UDim2.fromOffset(10, 468)
 status.Size = UDim2.new(1, -20, 0, 22)
 status.Font = Enum.Font.Code
 status.TextSize = 14
@@ -111,14 +111,11 @@ command("Teleport to room 100", 56, "Room100", "walking you to room 100...")
 command("Teleport to cave stage 2", 102, "Cave2", "digging down to room 150...")
 command("Teleport to the stone maze", 148, "Maze", "walking you to the maze...")
 command("Spawn the Mimic (maze)", 194, "Mimic", "something is copying you...")
-command("Teleport to the mansion", 240, "Mansion", "walking you to the mansion...")
-command("Collect all 5 papers", 286, "MansionPapers", "the seal is breaking...")
-command("Spawn the Sakasama", 332, "Sakasama", "something is on the ceiling...")
-command("Teleport to the first lift", 378, "Lift", "walking you to room 200...")
-command("Teleport to the cultist", 424, "Cultist", "something is singing...", faceCultist)
-command("Teleport to Layer 2", 470, "Deep", "a long way down...")
-command("Next stone face (Layer 2)", 516, "DeepFace", "it's looking at you...")
-command("Open the well now (Layer 2)", 562, "DeepHurry", "ten seconds (needs all five)...")
+command("Teleport to the first lift", 240, "Lift", "walking you to room 200...")
+command("Teleport to the cultist", 286, "Cultist", "something is singing...", faceCultist)
+command("Layer 2: Entrance", 332, "Deep", "a long way down...")
+command("Next stone face (Layer 2)", 378, "DeepFace", "it's looking at you...")
+command("Open the well now (Layer 2)", 424, "DeepHurry", "ten seconds (needs all five)...")
 
 local function toggle()
 	panel.Visible = not panel.Visible

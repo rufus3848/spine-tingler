@@ -15,11 +15,8 @@
 	  "Cave2"  sends you to room 150, the start of the second stretch of caves (where the
 	          Angered Demon lives; same rule: only while room 150 still exists)
 	  "Maze"   sends you to the Stone Maze (right after the first lift)
-	  "Mansion" sends you to the Abandoned Mansion (right after the maze)
-	  "Deep"   sends you to Layer 2, the Deep Catacombs (room 204, by the lift)
+	  "Deep"   sends you to Layer 2: Entrance (room 203, by the lift)
 	  "DeepFace" puts you in front of the next stone face still asleep there; "DeepHurry" cuts the countdown to 10 s
-	  "MansionPapers" collects all 5 of the mansion's papers at once (breaks the seal)
-	  "Sakasama" brings the mansion's creature out straight away (MansionAI)
 	  "Cultist" puts you in front of the Singing Cultist (walking you to the room of the next statue first
 	          if none stands yet; CultistAI). Stand still and look at it: it's only a statue while you're
 	          in its room or before it
@@ -76,9 +73,6 @@ local COMMANDS = {
 	Lift = function(plr)
 		teleport(plr, require(ReplicatedStorage:WaitForChild("Biomes")).EXTRACT_EVERY)
 	end,
-	Mansion = function(plr)
-		teleport(plr, require(ReplicatedStorage:WaitForChild("Biomes")).MANSION_FROM)
-	end,
 	Deep = function(plr)
 		teleport(plr, require(ReplicatedStorage:WaitForChild("Biomes")).DEEP_AT)
 	end,
@@ -92,18 +86,6 @@ local COMMANDS = {
 		local f = ServerStorage:FindFirstChild("AdminDeep")
 		if f and f:Invoke(plr, "hurry") then
 			f:Invoke(plr, "well")
-		end
-	end,
-	MansionPapers = function(plr)
-		local f = ServerStorage:FindFirstChild("AdminMansion")
-		if not (f and pcall(f.Invoke, f, plr, "papers")) then
-			warn("[Admin] no mansion to collect papers in (go there first)")
-		end
-	end,
-	Sakasama = function(plr)
-		local f = ServerStorage:FindFirstChild("AdminMansion")
-		if not (f and pcall(f.Invoke, f, plr, "spawn")) then
-			warn("[Admin] no mansion for the Sakasama (go there first)")
 		end
 	end,
 	Cultist = function(plr)

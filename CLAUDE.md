@@ -170,8 +170,6 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Testing (Studio only): `ServerStorage.EncounterDebug:Invoke("start", player) | ("state") | ("stop")`. `StudioTestService:ExecuteMultiplayerTestAsync(2, {})`
   from execute_luau (in a task.spawn) starts a server + 2 clients that list_roblox_studios then shows; end it with `EndTest` on the server.
   Playtests SAVE the real profile: set `SpinetinglerProgress.Enabled = false` on the server first.
-- `src/ReplicatedStorage/EntityModels.rbxm` is out of date (still has Dig, the old Demon and the old Cultist, no Watcher/Dormeur): connecting Rojo puts those old
-  previews back in Studio. Re-export it from Studio (right-click EntityModels > Save to File).
 
 ## Singing Cultist (catacombs)
 - Remade in Blender on 21 Dec 2026 (sources, asset ids and rebuild steps: `assets/SingingCultist/README.md`). The server moves an invisible
@@ -301,13 +299,12 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Where each multiplier acts:
   spawn: BruteAI reappear chance / rooms underground (fewer) / chase rooms (more); FrightAI per-room chance; CultistAI
   hunt grace + return time (still one statue per stretch); the cave encounter isn't scaled (fixed rooms); WallCrawlerAI attack gaps, first delay, per-player cooldown; MimicAI spawn delay + throw gaps (still
-  MAX_REVEALS); MansionAI spawn delay + stalk cooldown.
+  MAX_REVEALS).
   damage: scaled ONCE, by each monster where it hits (not in SpinetinglerRevive, so the KilledBy marking stays right):
-  Brute, Fright, Mimic limbs, WallCrawler grab, Sakasama catch, Cultist scare (never downs). Kills meant to kill (Demon,
-  Host, found in a mansion hide) still kill. AxeBlock / ModService absorb / Brawler guard see the scaled drop.
-  speed: every chase/hunt speed (Brute incl. cultist pace, Cultist, Demon, WallCrawler lurk, Mimic chase, Sakasama
-  roam/search/chase/crawl); never sped up past 38. detection: Brute hearing + direct range, Fright look range, Cultist
-  direct, WallCrawler detect, Mimic reveal/direct, Sakasama vision/hear/close.
+  Brute, Fright, Mimic limbs, WallCrawler grab, Cultist scare (never downs). Kills meant to kill (Demon,
+  Host) still kill. AxeBlock / ModService absorb / Brawler guard see the scaled drop.
+  speed: every chase/hunt speed (Brute incl. cultist pace, Cultist, Demon, WallCrawler lurk, Mimic chase); never sped up past 38. detection: Brute hearing + direct range, Fright look range, Cultist
+  direct, WallCrawler detect, Mimic reveal/direct.
   stamina: SpinetinglerSprint `applyClassStamina` (after Scout x1.2 and chest +20, re-run on Class/Mod_chest/Difficulty).
   healing: revive health (SpinetinglerRevive) and the Studio-only `StarterCharacterScripts.Health` regen.
   resources: TombGenerator SYRINGE_CHANCE; Studio-only OreSystem pieces per deposit (`count`, never below 1; Miner bonus
@@ -318,12 +315,12 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   Mimic chase 15.21, stamina 80 max; Hard: regen 0.9/s, revive 45 HP, Scout 108, Brawler guard intact.
 
 ## The run: coffins, chutes, lifts, quota (18 Dec 2026; replaced the boreholes and the 3-dive loop)
-- Rooms: tombs 1-49, caves 50-99, tombs 100-149, caves 150-199, **200 lift, 201 maze, 202 mansion, 203 lift**, then
+- Rooms: tombs 1-49, caves 50-99, tombs 100-149, caves 150-199, **200 lift, 201 maze, 202 lift, 203 Layer 2: Entrance**, then
   tombs/caves with a lift every 200 (400, 600...). All of it comes from `Biomes` (isCave, isCaveEnd, isExtraction, stretch).
   A RUN = one server from the street to the end (no teleports between dives, no MemoryStore quota any more).
 - Every number is in `QuotaConfig` (quota share, LOOT, RARITIES, COFFIN, CHUTE, LIFT, SHOP). Ore is in Studio-only OreConfig.
   The quota is COMPUTED: `quotaFor` = share x `expected()` (coffins x pieces x value + ore the satchels can hold) x difficulty,
-  so changing loot or ore changes it. Solo Normal, rooms 1-200: 2280. Maze/mansion have nothing to earn: that quota is small
+  so changing loot or ore changes it. Solo Normal, rooms 1-200: 2280. The maze has nothing to earn: that quota is small
   and what is over / carried counts towards it.
 - Sales pay FUNDS at once (Economy) and call `QuotaService.earned(plr, amount)`. Surplus carries to the next quota.
   ReplicatedStorage attributes QuotaIndex/Target/Haul/Streak/Lift, DiveResult, AllDeadCountdown, LiftFell; player RunEarned, Extracted.
@@ -345,7 +342,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Not in the repo: `ServerStorage.StationKit` {CoffinStone, CoffinWood, CoffinIron, Lift, Room, Chute, OreKit},
   `ReplicatedStorage.StationKit` {Loot* x10, Tile}. Blender sources + README in `assets/ExtractionOverhaul`. Kit fronts face -Z.
 - Uploaded sheets over 1024 px are stored smaller: the icon sheet's cell is 204.8, not 256.
-- Testing solo: `AdminTeleportToCave:Invoke(p, 27 / 99 / 200 / 203)` (or admin menu, key P). Two E prompts near each other: aim the
+- Testing solo: `AdminTeleportToCave:Invoke(p, 27 / 99 / 200 / 202)` (or admin menu, key P). Two E prompts near each other: aim the
   camera at the one you want before InputHoldBegin. `LootTools.loot(id, value, cf).Parent = Backpack` makes loot.
   Playtests in Studio use and SAVE the tester's real profile (money, XP).
 - Shop (gear bench on the street, StagingService HANDLERS.buy -> `ShopService.buy`, SHOP tab in StagingClient): spends
@@ -359,9 +356,9 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   only hide themself). At 1 it wakes: an invisible anchored `DormeurRoot` (tag `Dormeur`) hunts the loudest player for
   HUNT_TIME, LEASH from the wall; a catch = KilledBy "Dormeur" + Health 0 (downed). `DormeurClient` breathes the walls
   and draws `DormeurModel` (part-built centipede, BulkMoveTo). Luau gotcha that broke the hunt: `a and f()` keeps only
-  f's FIRST return value (use `select`). Entity Index entry `Dormeur` (CASE 11); preview baked into EntityModels in
+  f's FIRST return value (use `select`). Entity Index entry `Dormeur` (CASE 09); preview baked into EntityModels in
   Studio from `DormeurModel.rest()`, also baked into the lobby's EntityModels
-  (17 Dec 2026), but NOT yet in the repo's EntityModels.rbxm (re-export it from Studio).
+  (17 Dec 2026).
 - Studio-only edits (not in the repo): OreConfig (budget, expectedInRoom, capacity), OreSystem (caves only, machine, `"worth"`),
   OreHUD, OreStorage (SATCHEL / BACKPACK tabs).
 
@@ -406,7 +403,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   street), L1/R1 cycle, L2 block, R2 swing, L3 sprint, R3 drop, D-pad up Entity Index, down satchel,
   left/right modification abilities (ignored while a menu has GuiService.SelectedObject), Select the street's
   PREPARATION menu (selection goes onto its tabs; B closes and clears it). Labels follow PreferredInput.
-  Hiding (mansion) and spectating also look around with the right stick / a finger drag.
+  Spectating also looks around with the right stick / a finger drag.
   Studio testing: the Device Simulator sets PreferredInput to Touch on a phone; its mouse clicks land at
   scaled x positions (and can't reach the far right), and an Xbox preset doesn't switch PreferredInput.
 - Cursor: `SpinetinglerCrosshair` alone decides cursor or dot in the game. A visible `Modal` button frees the mouse but `MouseBehavior`
@@ -425,8 +422,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   panels (no collide, no query), solid square piers (`MazePier`) at grid points, arches (MAZE_ARCH_CHANCE), iron oil
   sconces (flame + shadowed PointLight), roots, rings, tablets, rubble, timber shoring, kit landmarks with invisible
   `MazeSolid` collision. Floor/ceiling use MaterialVariants MazeFlagstone(Damp) / MazeCeilingStone (part Color tints
-  them: a dark Color = black floor). Without the kit folder the blocks show as the old brick. Mansion door from the
-  maze stays 13 wide (`MANSION_DOOR_W`), not the maze's 18-wide gap. `carveMaze` draws it and
+  them: a dark Color = black floor). Without the kit folder the blocks show as the old brick. `carveMaze` draws it and
   redraws (up to 30 tries) until the way through is MAZE_PATH_MIN-MAX x the straight distance with no straight run
   longer than MAZE_MAX_STRAIGHT: a backtracker maze, then open places (`blocks`): MAZE_HALLS 3x3 halls and
   MAZE_CHAMBERS 2x2 chambers spread along the way through, MAZE_OPENINGS plain 2x2 open areas (wide junctions,
@@ -445,7 +441,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - The room carries `MazeOpen` (G*G string of "1"/"0",
   index (j-1)*G+i: walkable cell or not), `MazeCells` and `MazePitch` for monsters. Room 199 is forced to exit
   north so the block can't overlap earlier rooms (the path never heads south). The way in lines up with
-  200's doorway (the lift); the way out is a plain, unmarked gap in the far wall, and room 202 (the mansion)
+  200's doorway (the lift); the way out is a plain, unmarked gap in the far wall, and room 202 (the second lift)
   is placed on it through the room entry's `nextC`. Big rooms carry `half` (room table) and `Half`/`Center`
   attributes; `clearItemsIn`/`roomIndexAt` use them. The maze has no `ExitPos`, so
   SpinetinglerExitMarker shows nothing there (it also hides itself whenever the room's `Biome` is "Maze").
@@ -479,33 +475,13 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Model attributes: `Form`, `Action`, `T0`, `Limbs`, `WindLimb`/`WindTime`, `TargetUserId`.
 - Admin menu: "Spawn the Mimic (maze)" (`ServerStorage.AdminSpawnMimic:Invoke(player)`, made by MimicAI).
 
-## The Abandoned Mansion (room 202) and the Sakasama
-- `Biomes.MANSION_FROM/TO` = 201 (right after the maze, `Biomes.isMansion`, `ONLY.Mansion = { Sakasama }`, so no
-  other monster gets in). TombGenerator gives it `spec.kind = "mansion"`: the 216-stud square is centred one
-  half-size past the maze's exit gap, same exit direction, so room 202's entrance lines up with its exit.
-  Dressed (19 Dec 2026) with the Blender kit in assets/MansionKit (README there): MaterialVariants MansionPlaster/Shoji/
-  Tatami/Boards/Timber/Ceiling/Stone (painted light: part Colors still tint them, so the colour constants are the look)
-  and `ServerStorage.MansionKit` meshes Andon, ChochinFrame, Toro, Ranma (open transoms; the solid transom stays,
-  invisible, for the creature). Shoji lattices are baked into MansionShoji (only torn panes are SurfaceGuis now).
-  Missing kit/variants = the old parts look.
-  `ServerScriptService.MansionBuilder` (ModuleScript) builds it: rooms around a # of corridors and a roofed
-  ancestral hall in the middle (nothing outdoors); folders Structure (walls/ceilings: what the AI raycasts against), Props, Hides, Papers, Nodes.
-- No `ExitPos` until the seal breaks (so the exit marker hides); `SealedExitPos` holds it. Room attributes
-  `PapersNeeded`, `PapersFound`, `SealBroken`.
-- `MansionAI` (server): hide prompts (anchors the HRP at `Inside`, char attribute `Hiding` = HideId, hide's
-  `Occupant`/`Inspecting`), paper prompts, the seal opening, and the creature: only an invisible anchored
-  `SakasamaRoot` (tag `Sakasama`; attributes State, Surface, Posture, LookAt, TargetUserId, Inspect,
-  InspectT0, Victim). Floor paths from PathfindingService, followed along the ceiling via upward raycasts.
-  Chase catch = HIT_DAMAGE (downs, `KilledBy` "Sakasama"); found in a hide = real death (AllowDeath).
-  Remotes: `MansionEvent` (server -> clients), `MansionAction` (client -> server, only "Unhide", rate-limited).
-- `SakasamaModel` (ReplicatedStorage) poses `ReplicatedStorage.SakasamaRig` (place only: one skinned MeshPart `SakasamaBody`, 53 Bones, from `assets/SakasamaRedesign/`, model asset 131019446406960, eye glow mask image 99785170862394) by setting every Bone's `Transform` each frame in code (no animation assets). A yurei in a filthy white gown, wet hair over the face (the front hair chains part, `reveal`). Rest bone tails come from the generated `ReplicatedStorage.SakasamaTails`. Posture 1 (walking upright) is the default; it crawls only off the floor and in MansionAI's chase bursts (low, dragging the legs), and the whole pose freezes for a split second now and then (STUTTER). Rebuild the mesh: `assets/SakasamaRedesign/source/run_all.py` then `export.py` (headless Blender), re-upload, re-import (anchor before ScaleTo 0.01, unlink the package, remove AnimationController/InitialPoses). `MansionClient` draws it, its sounds, the hiding view, jumpscare and PAPERS COLLECTED UI.
-- Admin menu: "Teleport to the mansion", "Collect all 5 papers", "Spawn the Sakasama"
-  (`ServerStorage.AdminMansion:Invoke(player, "papers" | "spawn" | "inspect")`).
-
-## Layer 2: the Deep Catacombs (room 204, 23 Dec 2026)
-- `Biomes.DEEP_AT` = 204, right behind the lift after the mansion; tombs go on at 205. **No entity but Asper may be in it (owner's decision)**:
+## Layer 2: Entrance (the Deep Catacombs in the code; room 203, 23 Dec 2026)
+- **The mansion and the Sakasama were removed on 24 Dec 2026 (owner's request)** from the place and `src/`; Layer 2 took their place and everything after moved up a room.
+  Last versions: commit 288d717, place version 398; Blender sources still in `assets/MansionKit`, `assets/SakasamaRedesign`. The `Hiding` checks left in other scripts are harmless: nothing sets it now.
+- Players see "LAYER 2: ENTRANCE" (the lift title, `RoomType`, the Entity Index): this is the first part of Layer 2.
+- `Biomes.DEEP_AT` = 203, right behind the second lift (202), which is right behind the maze (201); tombs go on at 204. **No entity but Asper may be in it (owner's decision)**:
   `ONLY.Catacombs = { Asper = true }`. The tombs below it start 175 studs down (`DeepCatacombs.BELOW`) so not even the Brute's heartbeat (160) carries up.
-  BruteAI does nothing at rooms 204-207: overdue, it used to burst out on whoever climbed down first.
+  BruteAI does nothing at rooms 203-206: overdue, it used to burst out on whoever climbed down first.
 - One seed, no stored map. `DeepLayout` (pure maths: junctions, passages, walls, floor heights, `surface()`) and `DeepDress` (what stands where)
   give the same answer on the server and every screen. The server builds only invisible collision round players; `DeepClient` draws the meshes
   (`ReplicatedStorage.DeepKit`, place file only) and pools them. Change either module and both sides change: never fork them.
@@ -516,7 +492,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - SHOW_AFTER 600 s after the first player gets down, the nearest sleeping face is marked for everyone, then one more every SHOW_EVERY 360 s (attribute `DeepShown`, a digit per spot).
 - Fifth face -> COUNTDOWN 600 s -> the capped well in the first chamber breaks open. Arrows cut in the walls always point back to it.
 - Down the well (23 Dec 2026): whoever goes in first is held under the shaft (`DeepWaiting`) and spectates until everybody alive in Layer 2 is in (downed players count until
-  they're up or dead; someone still in another room doesn't), then all drop into 205 together. Solo: straight down. Only `DeepWaiting`, dead or extracted players may use
+  they're up or dead; someone still in another room doesn't), then all drop into 204 together. Solo: straight down. Only `DeepWaiting`, dead or extracted players may use
   `SpectateTarget` (server streams the map round whoever they watch) and MAIN MENU. Who's alive = the server's `Alive` attribute (SpinetinglerSession), never the body.
 - Every room needs solid rock overhead in DeepDress: the bell chamber (Fontis) had none and you could jump out over the walls. Check a new room by casting upwards from all over it.
 - Fossils are ordinary loot (`QuotaConfig` kind "Quarry Fossil", `only = true` keeps them out of coffins).
@@ -571,7 +547,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - The flashlight bleaches anything pale: hence the graded colour map (`assets/Asper/source/grade.py`).
 - DeepLayout.faceCells used to crash on about 1 seed in 41 (all spots near a face taken: Layer 2 wouldn't build). Fixed: it looks further out.
 - Testing: `ServerStorage.AsperDebug:Invoke(player, "state" | "observe" kind | "sight" | "haunt" | "vision" kind | "trick" kind | "calm" "Back" ("haunt" first, or he isn't out) | "mad" | "rage" | "clock" seconds (brings the next minion nearer) | "mode" name |
-  "near" | "reveal" deadEnd | "surface" name | "note" studs)`. Offline: `assets/Asper/source/rules_test.py <luau>`. Not in the Entity Index yet.
+  "near" | "reveal" deadEnd | "surface" name | "note" studs)`. Offline: `assets/Asper/source/rules_test.py <luau>`. Entity Index: `Observer` on a sighting, `Asper` once the manifestation is over or he lets go of you (never while he hunts: the NEW ENTRY note would give him away).
 
 ## Brute cycle (BruteAI)
 - Progress = the highest `TombRoom` any ready player has reached; it only goes up (backtracking,
@@ -610,12 +586,10 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   frees the mouse and blocks the hotbar/flashlight keys while open). Look and layout: `EntityIndexUI`.
 - `ReplicatedStorage.EntityRegistry` is the list of creatures (name, habitat, threat, description,
   behaviour, field notes, discovery radius, preview camera). The text must match what the scripts do.
-- Previews: `ReplicatedStorage.EntityModels` (`src/ReplicatedStorage/EntityModels.rbxm`), one anchored,
+- Previews: `ReplicatedStorage.EntityModels` (place files only since 24 Dec 2026: the stale .rbxm in `src/` made Rojo put old previews back), one anchored,
   script-free Model per creature named after the entry's `model`, facing -Z, feet on the origin. They were
-  baked in Studio from the real rigs/modules (BruteRig, the Cultist, Watcher and Demon CreatureRigs, MimicModel,
-  FrightModel, WallCrawlerModel) with their joints flattened. (The Wall of Flesh was removed on 17 Dec 2026: its
-  module, client, registry entry and preview are gone from both places; the repo's EntityModels.rbxm may still hold its
-  preview, harmless since only registry entries are drawn.) Re-bake if a creature's look changes.
+  baked in Studio from the real rigs/modules (BruteRig, the CreatureRigs, MimicModel,
+  FrightModel, WallCrawlerModel) with their joints flattened. Asper, Observer and Host were baked on 24 Dec 2026 (bones: `CFrame *= Transform`). Re-bake if a creature's look changes.
 - Discovery is server-only (`ServerScriptService.EntityIndex`): each AI calls `EntityIndex.near(id, point,
   model)` from its own loop (within the entry's radius with line of sight) and `EntityIndex.discover(player,
   id)` when it attacks or scares someone.

@@ -1,8 +1,8 @@
 --[[
-	SPINETINGLER - LAYER 2: THE DEEP CATACOMBS (server)
+	SPINETINGLER - LAYER 2: ENTRANCE, the Deep Catacombs (server)
 	------------------------------------------------------------
 	ModuleScript in ServerScriptService. TombGenerator calls build() for the room Biomes.isDeep says is this one (right behind
-	the lift after the mansion). It is one "room" in the room count, however far anybody walks.
+	the lift after the maze). It is one "room" in the room count, however far anybody walks.
 
 	THE WORLD is DeepLayout's plan of one seed. The server only makes the SOLID parts (invisible), junction by junction, near
 	players (SOLID_IN / SOLID_OUT), and takes them away when nobody is left there; every screen draws the stone for itself from

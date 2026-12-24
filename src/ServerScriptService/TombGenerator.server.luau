@@ -38,7 +38,6 @@ local Debris = game:GetService("Debris")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
-local MansionBuilder = require(game:GetService("ServerScriptService"):WaitForChild("MansionBuilder"))
 local AxeConfig = require(ReplicatedStorage:WaitForChild("AxeConfig"))
 local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig")) -- (Improved Strike: faster swings)
 local ClassService = require(game:GetService("ServerScriptService"):WaitForChild("ClassService")) -- (the Carpenter chops harder)
@@ -133,7 +132,6 @@ local MAZE_STONE = Color3.fromRGB(92, 92, 95) -- the wall stone (only seen if Se
 local MAZE_STONE_DARK = Color3.fromRGB(58, 58, 62)
 local MAZE_FLOOR = Color3.fromRGB(165, 160, 152) -- a tint over the flagstones (MaterialService.MazeFlagstone): darker = darker floor
 local MAZE_VARIANT = "MazeStoneBrick" -- MaterialService variant on Brick (lives in the place file; fallback walls only)
-local MANSION_DOOR_W = 13 -- how wide the mansion's front door (from the maze's way out) is
 
 local STONE = Color3.fromRGB(215, 206, 190) -- pale catacomb limestone (a tint over the TombStone texture)
 local DARK_STONE = Color3.fromRGB(88, 80, 68)
@@ -2435,7 +2433,7 @@ end
 -- them across some corridors, and oil lamps hang on the walls. Without ServerStorage.MazeKit the blocks
 -- themselves show (the old plain brick), so the maze still works.
 -- You come in through one doorway in the near wall. The way out is a plain, unmarked gap
--- somewhere in the far wall, well away from the way in, into room 202 (the mansion).
+-- somewhere in the far wall, well away from the way in, into room 202 (the second lift).
 -- No planks, syringes or other monsters in here.
 local MAZE_TAG = "MazeWall"
 local MAZE_OUTER = MAZE_SIZE * CELL -- outside size of the maze (studs)
@@ -3761,22 +3759,20 @@ local descendFromDeep -- (set further down: puts a player who took the Deep Cata
 local function generateNext()
 	local prev = rooms[lastIndex]
 	local maze = Biomes.isMaze(lastIndex + 1)
-	local mansion = Biomes.isMansion(lastIndex + 1)
 	local extraction = Biomes.isExtraction(lastIndex + 1)
 	local deep = isTunnel(lastIndex + 1)
 	local catacombs = Biomes.isDeep(lastIndex + 1)
-	if prev and #plan == 0 and not deep and not maze and not mansion and not extraction and not catacombs then
+	if prev and #plan == 0 and not deep and not maze and not extraction and not catacombs then
 		planStructure(prev)
-		-- (a passage run or hall that wouldn't finish before the caves, the maze or the mansion
+		-- (a passage run or hall that wouldn't finish before the caves, the maze or a lift
 		-- begin isn't started: its last rooms would be built as brick rooms inside them)
 		local last = lastIndex + #plan
 		if Biomes.of(last) ~= "Tomb" or isTunnel(last) then
 			table.clear(plan)
 		end
 	end
-	local spec = (not mansion and table.remove(plan, 1))
+	local spec = table.remove(plan, 1)
 		or (maze and { kind = "maze" })
-		or (mansion and { kind = "mansion" })
 		or (extraction and { kind = "extraction" })
 		or (catacombs and { kind = "catacombs" })
 		or (deep and { kind = "tunnel", straight = rng:NextNumber() < 0.5 })
@@ -3822,8 +3818,8 @@ local function generateNext()
 
 	lastIndex += 1
 	local typeIdx = -1
-	local typeName = (spec.kind == "tunnel" and "Dirt Tunnel") or (spec.kind == "maze" and "Stone Maze") or (spec.kind == "mansion" and "Abandoned Mansion") or (spec.kind == "extraction" and "Extraction Lift") or (spec.kind == "catacombs" and "Deep Catacombs") or "Narrow Passage"
-	local bigRoom = spec.kind == "maze" or spec.kind == "mansion" or spec.kind == "extraction" or spec.kind == "catacombs" -- (built by its own code)
+	local typeName = (spec.kind == "tunnel" and "Dirt Tunnel") or (spec.kind == "maze" and "Stone Maze") or (spec.kind == "extraction" and "Extraction Lift") or (spec.kind == "catacombs" and "Layer 2: Entrance") or "Narrow Passage"
+	local bigRoom = spec.kind == "maze" or spec.kind == "extraction" or spec.kind == "catacombs" -- (built by its own code)
 	if spec.kind ~= "passage" and spec.kind ~= "tunnel" and not bigRoom then
 		-- (the newer room types only turn up once the place has started falling apart)
 		repeat
@@ -3900,23 +3896,6 @@ local function generateNext()
 				cf = CFrame.new(C + DIRS[entrance] * (MAZE_OUTER / 2 - WALL_T / 2) + tangentOf(entrance) * slotCentre(inSlot) + up(DH / 2)),
 			},
 		}
-	elseif spec.kind == "mansion" then
-		-- the abandoned mansion (MansionBuilder): its way in lines up with the maze's way out (the
-		-- gap in the maze's far wall), and it carries straight on in the same direction
-		local gapAt = prev and prev.nextC and (prev.nextC - DIRS[prev.exitSide] * (CELL / 2))
-		if prev then
-			exit = prev.exitSide
-		end
-		local half = MansionBuilder.SIZE / 2
-		C = (gapAt or C) + DIRS[exit] * half
-		local info = MansionBuilder.build(model, C, DIRS[exit], (prev and prev.maze) and MANSION_DOOR_W or DW, rng)
-		model:SetAttribute("Center", C)
-		model:SetAttribute("Half", info.half)
-		model:SetAttribute("ExitPos", nil) -- (MansionAI sets it once the seal is broken)
-		model:SetAttribute("OpenExit", nil)
-		model:SetAttribute("SealedExitPos", info.exitPos)
-		model:SetAttribute("SafeSpot", info.safe.Position)
-		mazeInfo = { half = info.half, safe = info.safe, nextC = info.nextC, mansionSeal = info.seal }
 	elseif spec.kind == "extraction" then
 		ElevatorService.build(model, C, lastIndex)
 		model:SetAttribute("ExitPos", nil) -- (the way on is through the lift: ElevatorService sets it when the gates open)
@@ -3968,7 +3947,7 @@ local function generateNext()
 			end
 		end
 	end
-	if not spec.openExit and spec.kind ~= "passage" and spec.kind ~= "tunnel" and not bigRoom then -- (no barricades in the tight passages, the caves, the maze or the mansion)
+	if not spec.openExit and spec.kind ~= "passage" and spec.kind ~= "tunnel" and not bigRoom then -- (no barricades in the tight passages, the caves or the big rooms)
 		buildPlanks(model, C, exit)
 	end
 	model.Parent = container
@@ -3986,16 +3965,14 @@ local function generateNext()
 		passage = spec.kind == "passage",
 		tunnel = spec.kind == "tunnel",
 		maze = spec.kind == "maze",
-		mansion = spec.kind == "mansion",
 		catacombs = spec.kind == "catacombs",
 		half = mazeInfo and mazeInfo.half, -- (nil = a normal CELL-sized room)
 		nextC = mazeInfo and mazeInfo.nextC,
 		mazeSafe = mazeInfo and mazeInfo.safe,
 		mazeSeal = mazeInfo and mazeInfo.seal,
-		mansionSeal = mazeInfo and mazeInfo.mansionSeal,
 	}
 
-	-- Stamina syringes turn up at random (not inside the tight passages, the maze or the mansion)
+	-- Stamina syringes turn up at random (not inside the tight passages or the big rooms)
 	-- (x the difficulty's resources: DifficultyConfig.lootChance)
 	if lastIndex > 1 and spec.kind ~= "passage" and not bigRoom and rng:NextNumber() < Difficulty.lootChance(SYRINGE_CHANCE) then
 		spawnSyringe(rooms[lastIndex])
@@ -4040,13 +4017,6 @@ local function sealEntrance(room)
 	end
 	if room.catacombs then
 		DeepCatacombs.seal(room.model)
-		return
-	end
-	if room.mansion then
-		-- the smashed-in way from the maze is boarded over
-		if room.mansionSeal then
-			mk(room.model, "Seal", room.mansionSeal.size, room.mansionSeal.cf, Color3.fromRGB(46, 32, 24), Enum.Material.WoodPlanks)
-		end
 		return
 	end
 	if room.openEntrance then

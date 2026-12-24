@@ -25,7 +25,7 @@ local QuotaConfig = {}
 QuotaConfig.SHARE = 0.34 -- the first quota: this share of what the stretch should earn
 QuotaConfig.SHARE_STEP = 0.05 -- +this for every quota already met in the run...
 QuotaConfig.SHARE_MAX = 0.6 -- ...up to this (never a perfect run)
--- a stretch with nothing new to earn in it (the maze and mansion): this share of the last quota. What you made
+-- a stretch with nothing new to earn in it (the maze): this share of the last quota. What you made
 -- over the last quota counts towards it, and so does loot you kept; it's never more than REACH of what the
 -- team already has in hand when it sets off, so it can't be impossible.
 QuotaConfig.DRY_SHARE = 0.15
@@ -67,7 +67,7 @@ QuotaConfig.LOOT = {
 }
 QuotaConfig.DEPTH_VALUE = 0.006 -- loot is worth this much more per room deeper (room 50: x1.3)
 
--- COFFINS (tomb rooms only, never the caves, the maze or the mansion)
+-- COFFINS (tomb rooms only, never the caves, the maze or Layer 2)
 QuotaConfig.COFFIN = {
 	models = { "CoffinStone", "CoffinWood", "CoffinIron" }, -- (in ServerStorage.StationKit)
 	gap = { 5, 15 }, -- rooms from one coffin to the next

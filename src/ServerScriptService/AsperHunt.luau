@@ -26,6 +26,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local C = require(ReplicatedStorage:WaitForChild("AsperConfig"))
 local DeepPath = require(ReplicatedStorage:WaitForChild("DeepPath"))
 local Body = require(ServerScriptService:WaitForChild("AsperBody"))
+local EntityIndex = require(ServerScriptService:WaitForChild("EntityIndex"))
 
 local R = C.RAGE
 local Hunt = {}
@@ -107,6 +108,7 @@ end
 
 local function leave(S, rest)
 	S.last = S.target
+	EntityIndex.discover(S.last, "Asper") -- (only now it's over: a note on screen would give him away)
 	S.restUntil = os.clock() + S.between(rest)
 	if S.victim then
 		S.victim = nil

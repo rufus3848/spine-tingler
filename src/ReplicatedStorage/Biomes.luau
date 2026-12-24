@@ -4,23 +4,18 @@
 
 	THE TOMBS AND CAVES: catacombs and dirt tunnels take turns, CAVE_STRETCH rooms each (isCave).
 
-	THE EXTRACTION ROOMS: after each major biome (the tombs and caves, then the maze and mansion, then
+	THE EXTRACTION ROOMS: after each major biome (the tombs and caves, then the maze, then
 	tombs and caves again every EXTRACT_EVERY rooms) there is one room with an old mine lift
 	(ElevatorService). It's the only way on. No monster may enter it.
 
 	THE STONE MAZE: the room after the first lift is one huge stone-brick maze (TombGenerator builds it,
-	3 x 3 normal rooms in size). Its way out leads into the mansion.
+	3 x 3 normal rooms in size). Its way out leads to the second lift.
 	Only the Wall Crawler and the Mimic hunt in it. Every other monster script asks
 	`Biomes.allows("<Monster>", roomNumber)` (or `isMaze`) before it spawns, targets a player
 	or walks somewhere, so nothing else ever turns up in the maze, even from timers or
 	random picks. The other monsters keep working everywhere else.
 
-	THE ABANDONED MANSION: the room right behind the maze's way out (TombGenerator builds it,
-	MansionBuilder lays it out). An old Japanese estate, one big room in the room count like the
-	maze. Only the Sakasama (MansionAI) hunts in it. Its way out is sealed until the team has
-	found the 5 papers; it opens into the second extraction room.
-
-	THE DEEP CATACOMBS (Layer 2): the room behind the lift after the mansion. Endless quarry tunnels under Paris
+	LAYER 2: ENTRANCE (the Deep Catacombs in the code): the room behind the lift after the maze. Endless quarry tunnels under Paris
 	(DeepCatacombs builds them, DeepLayout plans them), one "room" in the room count however far anyone walks. Only
 	Asper (AsperAI) is down there; no other monster may enter it. A ladder leads on to the tombs after it.
 ]]
@@ -35,15 +30,11 @@ Biomes.EXTRACT_EVERY = 200 -- a lift at the end of every stretch of tombs and ca
 Biomes.MAZE_FROM = 201 -- the maze's room number (right after the first lift)
 Biomes.MAZE_TO = 201 -- (the maze is one big room)
 
-Biomes.MANSION_FROM = 202 -- the mansion's room number (right after the maze)
-Biomes.MANSION_TO = 202 -- (one big room too; the second lift is right behind it)
-
-Biomes.DEEP_AT = 204 -- Layer 2, the Deep Catacombs: right behind the lift after the mansion
+Biomes.DEEP_AT = 203 -- Layer 2: Entrance (the Deep Catacombs): right behind the second lift, which is right behind the maze
 
 -- the only monsters allowed inside each biome (biomes not listed here allow every monster)
 Biomes.ONLY = {
 	Maze = { WallCrawler = true, Mimic = true },
-	Mansion = { Sakasama = true },
 	Extraction = {}, -- (nothing hunts by the lift)
 	Catacombs = { Asper = true }, -- (his, and nobody else's: AsperAI)
 }
@@ -53,13 +44,9 @@ function Biomes.isMaze(idx)
 	return typeof(idx) == "number" and idx >= Biomes.MAZE_FROM and idx <= Biomes.MAZE_TO
 end
 
-function Biomes.isMansion(idx)
-	return typeof(idx) == "number" and idx >= Biomes.MANSION_FROM and idx <= Biomes.MANSION_TO
-end
-
 -- an extraction room (the lift)?
 function Biomes.isExtraction(idx)
-	return typeof(idx) == "number" and idx > 0 and (idx % Biomes.EXTRACT_EVERY == 0 or idx == Biomes.MANSION_TO + 1)
+	return typeof(idx) == "number" and idx > 0 and (idx % Biomes.EXTRACT_EVERY == 0 or idx == Biomes.MAZE_TO + 1)
 end
 
 -- the Deep Catacombs?
@@ -67,9 +54,9 @@ function Biomes.isDeep(idx)
 	return idx == Biomes.DEEP_AT
 end
 
--- the biome name of room `idx` ("Maze", "Mansion", "Extraction", "Catacombs" or "Tomb")
+-- the biome name of room `idx` ("Maze", "Extraction", "Catacombs" or "Tomb")
 function Biomes.of(idx)
-	return (Biomes.isMaze(idx) and "Maze") or (Biomes.isMansion(idx) and "Mansion") or (Biomes.isExtraction(idx) and "Extraction") or (Biomes.isDeep(idx) and "Catacombs") or "Tomb"
+	return (Biomes.isMaze(idx) and "Maze") or (Biomes.isExtraction(idx) and "Extraction") or (Biomes.isDeep(idx) and "Catacombs") or "Tomb"
 end
 
 -- is room `idx` in a stretch of caves (dirt tunnels)? The only place ore grows.
@@ -106,11 +93,7 @@ function Biomes.playerInMaze(plr)
 	return Biomes.isMaze(plr:GetAttribute("TombRoom"))
 end
 
-function Biomes.playerInMansion(plr)
-	return Biomes.isMansion(plr:GetAttribute("TombRoom"))
-end
-
--- the number of the room of biome `which` ("Maze", "Mansion") around `pos`, or nil (reads the rooms TombGenerator
+-- the number of the room of biome `which` ("Maze", "Catacombs") around `pos`, or nil (reads the rooms TombGenerator
 -- built; only big rooms, the ones with Center/Half attributes)
 -- (`which` may also be a function: any room whose biome it says yes to)
 function Biomes.roomAt(pos, which)
@@ -139,12 +122,7 @@ function Biomes.mazeRoomAt(pos)
 	return Biomes.roomAt(pos, "Maze")
 end
 
--- the number of the mansion room around `pos`, or nil
-function Biomes.mansionRoomAt(pos)
-	return Biomes.roomAt(pos, "Mansion")
-end
-
--- the number of a big room around `pos` that `monster` may not be in (the maze, the mansion...), or nil
+-- the number of a big room around `pos` that `monster` may not be in (the maze, a lift...), or nil
 function Biomes.closedRoomAt(monster, pos)
 	return Biomes.roomAt(pos, function(b)
 		local only = Biomes.ONLY[b]
@@ -153,9 +131,9 @@ function Biomes.closedRoomAt(monster, pos)
 end
 
 -- self-check: where everything is
-assert(Biomes.isExtraction(200) and Biomes.isExtraction(203) and Biomes.isExtraction(400) and not Biomes.isExtraction(204), "lifts")
-assert(Biomes.isCaveEnd(99) and Biomes.isCaveEnd(199) and not Biomes.isCave(200) and not Biomes.isCave(202), "caves")
-assert(Biomes.of(204) == "Catacombs" and Biomes.of(205) == "Tomb" and Biomes.of(203) == "Extraction" and not Biomes.allows("Brute", 204), "deep catacombs")
-assert(select(2, Biomes.stretch(1)) == 200 and Biomes.stretch(202) == 201 and Biomes.stretch(204) == 204, "stretches")
+assert(Biomes.isExtraction(200) and Biomes.isExtraction(202) and Biomes.isExtraction(400) and not Biomes.isExtraction(203), "lifts")
+assert(Biomes.isCaveEnd(99) and Biomes.isCaveEnd(199) and not Biomes.isCave(200) and not Biomes.isCave(204), "caves")
+assert(Biomes.of(203) == "Catacombs" and Biomes.of(204) == "Tomb" and Biomes.of(202) == "Extraction" and not Biomes.allows("Brute", 203), "deep catacombs")
+assert(select(2, Biomes.stretch(1)) == 200 and Biomes.stretch(202) == 201 and Biomes.stretch(203) == 203, "stretches")
 
 return Biomes

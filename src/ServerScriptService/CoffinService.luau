@@ -6,7 +6,7 @@
 	a body, chains, a padlock and a lid already cut into pieces).
 
 	- TombGenerator asks tryRoom() for every tomb room it builds: one coffin every 5-15 rooms, in the burial
-	  alcove TombGenerator lets into one wall of each room (room.alcove). Never in the caves, the maze, the mansion or by a lift.
+	  alcove TombGenerator lets into one wall of each room (room.alcove). Never in the caves, the maze or by a lift.
 	- StagingService asks lobby() for each player on the street: their own coffin, always exactly
 	  COFFIN.lobbyPieces (2) pieces, and only they can open it and take them.
 	- Breaking one: the axe. TombGenerator works out what a swing hit (AxeConfig.findTarget) and calls hit().

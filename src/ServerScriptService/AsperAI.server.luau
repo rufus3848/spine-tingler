@@ -37,6 +37,7 @@ local DeepPath = require(ReplicatedStorage:WaitForChild("DeepPath"))
 local AsperStalk = require(ServerScriptService:WaitForChild("AsperStalk"))
 local AsperBody = require(ServerScriptService:WaitForChild("AsperBody"))
 local AsperHunt = require(ServerScriptService:WaitForChild("AsperHunt"))
+local EntityIndex = require(ServerScriptService:WaitForChild("EntityIndex"))
 
 if RunService:IsStudio() then
 	AsperStalk.selfTest(C.STALK)
@@ -156,6 +157,7 @@ local function haunt(plr)
 	if first then
 		info.busyUntil = os.clock() + C.MANIFEST.LENGTH
 		event:FireClient(plr, "manifest")
+		task.delay(C.MANIFEST.LENGTH, EntityIndex.discover, plr, "Asper") -- (the Entity Index: once he has shown himself, not before)
 	end
 	local hrp = standing(plr)
 	if hrp and not S.out then
@@ -225,6 +227,7 @@ end
 local function sighting(plr)
 	local info = S.who[plr]
 	local comes = S.stalk:sighting(plr.UserId)
+	EntityIndex.discover(plr, "Observer")
 	log(("%s saw theirs (%d, %s)"):format(plr.Name, info.r.seen, comes and "that was enough" or S.stalk:need(plr.UserId) .. " to go"))
 	if comes then
 		haunt(plr)
