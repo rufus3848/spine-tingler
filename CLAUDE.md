@@ -158,8 +158,9 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   then everything at once and total silence, and again. Quiet on purpose (about 0.01-0.03 heard). The Watcher's cough and whisper are tuned to about
   twice that (cough 0.04) or below it (whisper, about 0.02), so you have to listen for them: keep that ratio if you change either (MAD_LOUD,
   EncounterConfig.SOUNDS). Every FALSE_COUGH 18-40 s the EXACT WatcherCough plays from the exact same place (COUGH_AT) with no Watcher: change one, change both.
-- WARNING WORDS (24 Dec 2026): `ReplicatedStorage.WarningText.flicker(text, seconds, wild)` scratches words on the screen from strokes (Path2D, no font, no image; a new
-  letter = a line in GLYPHS). `WarningClient` shows RUN AWAY while you can SEE a creature in its wind-up (`ABOUT_TO`: tag, attribute, values): Brute, Demon, Mimic,
+- WARNING WORDS (24 Dec 2026): `ReplicatedStorage.WarningText.flicker(text, seconds, wild)` scratches words from strokes (a new letter = a line in GLYPHS) into
+  EditableImages broken up into static, drawn at load; a real TV static recording rises while they show and is cut dead after (own SoundGroup `WarningStatic`: the Watcher hushes the rest).
+  Not CanvasGroup: Studio screenshots ignore its transparency, so it can't be checked. `WarningClient` shows RUN AWAY while you can SEE a creature in its wind-up (`ABOUT_TO`: tag, attribute, values): Brute, Demon, Mimic,
   Dormeur, Cultist (`Waking`), WallCrawler (`WarnAt`), Asper (tag and `Clip` set on the client's own rig). A new creature = a tag, an attribute, a line there. The Fright and the
   Host have no wind-up. WatcherClient shows DONT MOVE (`wild`) itself, from the black until he has gone or somebody moves.
 - After a pass WatcherClient eases everything back over FADE 5.5 s by itself and ignores the server's "end" meanwhile.
