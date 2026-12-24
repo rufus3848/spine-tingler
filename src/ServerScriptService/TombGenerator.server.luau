@@ -39,15 +39,15 @@ local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
 local AxeConfig = require(ReplicatedStorage:WaitForChild("AxeConfig"))
-local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig")) -- (Improved Strike: faster swings)
 local ClassService = require(game:GetService("ServerScriptService"):WaitForChild("ClassService")) -- (the Carpenter chops harder)
 local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig")) -- (resources: how often stamina syringes turn up)
 local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig")) -- (loot, chutes, bone walls)
 local LootTools = require(game:GetService("ServerScriptService"):WaitForChild("LootTools"))
 local QuotaService = require(game:GetService("ServerScriptService"):WaitForChild("QuotaService"))
-local InventoryService = require(game:GetService("ServerScriptService"):WaitForChild("InventoryService")) -- (the 8 slots)
+local InventoryService = require(game:GetService("ServerScriptService"):WaitForChild("InventoryService")) -- (the carrying slots)
 local CoffinService = require(game:GetService("ServerScriptService"):WaitForChild("CoffinService"))
 local ChuteService = require(game:GetService("ServerScriptService"):WaitForChild("ChuteService"))
+local ExpeditionProps = require(game:GetService("ServerScriptService"):WaitForChild("ExpeditionProps")) -- (hoists, wells, objectives, curios)
 local ElevatorService = require(game:GetService("ServerScriptService"):WaitForChild("ElevatorService"))
 local DeepCatacombs = require(game:GetService("ServerScriptService"):WaitForChild("DeepCatacombs")) -- (Layer 2, room Biomes.DEEP_AT)
 local CatacombKit = require(game:GetService("ServerScriptService"):WaitForChild("CatacombKit")) -- (the Blender walls, props and caves)
@@ -931,8 +931,7 @@ swingRemote.OnServerEvent:Connect(function(plr, hint)
 		return
 	end
 	local now = os.clock()
-	local rate = ModificationConfig.equippedTier(plr, "armR") >= 1 and ModificationConfig.byId.armR.tiers[1].strikeSpeed or 1
-	if now - (lastSwing[plr] or -math.huge) < AxeConfig.SERVER_MIN_GAP / rate then
+	if now - (lastSwing[plr] or -math.huge) < AxeConfig.SERVER_MIN_GAP then
 		return
 	end
 	lastSwing[plr] = now
@@ -940,14 +939,13 @@ swingRemote.OnServerEvent:Connect(function(plr, hint)
 		hint = nil -- (findTarget only ever takes a hint that is a real plank hitbox or deposit in reach)
 	end
 	tool:SetAttribute("SwingAt", workspace:GetServerTimeNow())
-	tool:SetAttribute("SwingRate", rate ~= 1 and rate or nil) -- (other screens play it at this speed)
 	tool:SetAttribute("SwingN", (tool:GetAttribute("SwingN") or 0) + 1)
-	task.delay(AxeConfig.WINDUP * 0.7 / rate, function()
+	task.delay(AxeConfig.WINDUP * 0.7, function()
 		if tool.Parent == char then
 			swingSound(hrp.Position, plr)
 		end
 	end)
-	task.delay(AxeConfig.IMPACT_AT / rate, function()
+	task.delay(AxeConfig.IMPACT_AT, function()
 		if tool.Parent ~= char or hum.Health <= 0 or char:GetAttribute("Downed") then
 			return
 		end
@@ -3991,6 +3989,13 @@ local function generateNext()
 		end
 	elseif spec.kind == "extraction" then
 		nextChute = lastIndex + QuotaConfig.SELL_EVERY -- (there's one by the lift)
+	end
+	-- the hoists, wells, objectives and curios (ExpeditionProps)
+	if not bigRoom and spec.kind ~= "extraction" then
+		local ok, err = pcall(ExpeditionProps.dress, built, lastIndex, rng)
+		if not ok then
+			warn(("[Expedition] couldn't dress room %d: %s"):format(lastIndex, tostring(err)))
+		end
 	end
 	-- Le Dormeur's bone wall (DormeurAI): only in plain catacomb rooms, never with a chute
 	if spec.kind == "normal" and not bigRoom and lastIndex >= QuotaConfig.NEST_FROM and lastIndex - lastNest >= QuotaConfig.NEST_GAP

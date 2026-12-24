@@ -61,13 +61,10 @@ returnRemote.Parent = ReplicatedStorage
 local crouchRemote = Instance.new("RemoteEvent")
 crouchRemote.Name = "SetCrouch"
 crouchRemote.Parent = ReplicatedStorage
-local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
 crouchRemote.OnServerEvent:Connect(function(plr, crouching, sliding)
 	if typeof(crouching) == "boolean" and plr.Character then
-		-- (sliding is the Legs modification's tier 1: without it equipped you only crouch)
-		local canSlide = ModificationConfig.equippedTier(plr, "legs") >= 1
 		plr.Character:SetAttribute("Crouching", crouching or nil)
-		plr.Character:SetAttribute("Sliding", (typeof(sliding) == "boolean" and sliding and crouching and canSlide) or nil)
+		plr.Character:SetAttribute("Sliding", (typeof(sliding) == "boolean" and sliding and crouching) or nil)
 	end
 end)
 
@@ -115,7 +112,9 @@ TeleportService.TeleportInitFailed:Connect(function(plr, result, message)
 	end
 end)
 
-local function sendToMenu(everyone)
+-- placeId / options: where to (nothing = the menu). Returns true when everyone has gone; back to the menu, whoever
+-- can't be sent is kicked so nobody sits in a dead run
+local function sendTo(everyone, placeId, options)
 	local list = {}
 	for _, plr in ipairs(everyone) do
 		if plr.Parent and not sending[plr] then -- (the countdown and the MAIN MENU button can overlap)
@@ -137,8 +136,8 @@ local function sendToMenu(everyone)
 		for _, plr in ipairs(list) do
 			sending[plr] = true
 		end
-		dprint("teleporting", #list, "player(s) to the main menu, attempt", attempt)
-		local ok, err = pcall(TeleportService.TeleportAsync, TeleportService, MENU_PLACE_ID, list)
+		dprint("teleporting", #list, "player(s) to place", placeId or MENU_PLACE_ID, "attempt", attempt)
+		local ok, err = pcall(TeleportService.TeleportAsync, TeleportService, placeId or MENU_PLACE_ID, list, options)
 		if not ok then
 			warn("[Session] Teleport failed (attempt " .. attempt .. "): " .. tostring(err))
 		end
@@ -164,18 +163,43 @@ local function sendToMenu(everyone)
 		end
 		task.wait(1.5)
 	end
-	-- the menu game can't be reached: end the run properly rather than respawning
 	for _, plr in ipairs(list) do
 		sending[plr] = nil
+	end
+	if placeId then
+		return -- (sendToHeadquarters tries the menu next)
+	end
+	-- the menu game can't be reached: end the run properly rather than respawning
+	for _, plr in ipairs(list) do
 		if plr.Parent then
 			plr:Kick(KICK_MESSAGE)
 		end
 	end
 end
 
--- The run is over once every player is out (by the lift) or really dead: QuotaService shows the
--- results and sends everyone back to the menu.
-QuotaService.toMenu = sendToMenu
+-- The run is over once every player is out (by a hoist or the lift) or really dead: QuotaService shows the
+-- results and takes everyone back to the headquarters.
+local function sendToMenu(list)
+	sendTo(list)
+end
+-- The team stays together: a new private server of this same game, so a fresh headquarters with three new
+-- objectives. If that can't be reached, the menu.
+local function sendToHeadquarters(list)
+	if menuConfigured() then
+		local options = Instance.new("TeleportOptions")
+		options.ShouldReserveServer = true
+		sendTo(list, game.PlaceId, options)
+		local left = {}
+		for _, plr in ipairs(list) do
+			if plr.Parent then
+				table.insert(left, plr)
+			end
+		end
+		list = left
+	end
+	sendTo(list)
+end
+QuotaService.toMenu = sendToHeadquarters
 local diveOver = false
 local function evaluate()
 	local total, done = 0, 0
@@ -283,9 +307,9 @@ spectateRemote.OnServerEvent:Connect(function(plr, target)
 	focusOn(plr, target)
 end)
 
--- The MAIN MENU button (only for players who are dead, out or waiting in the well)
+-- The MAIN MENU button (only for players who are dead, out, waiting in the well or still in the headquarters)
 returnRemote.OnServerEvent:Connect(function(plr)
-	if not dead[plr] and not QuotaService.isExtracted(plr) and not plr:GetAttribute("DeepWaiting") then
+	if not dead[plr] and not QuotaService.isExtracted(plr) and not plr:GetAttribute("DeepWaiting") and not plr:GetAttribute("InStaging") then
 		return
 	end
 	local now = os.clock()

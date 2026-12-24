@@ -19,6 +19,7 @@ local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
 local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
 local ClassConfig = require(ReplicatedStorage:WaitForChild("ClassConfig"))
 local ClassUI = require(ReplicatedStorage:WaitForChild("ClassUI"))
+local EquipmentConfig = require(ReplicatedStorage:WaitForChild("EquipmentConfig"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 local make, tween = HorrorUI.make, HorrorUI.tween
 
@@ -203,6 +204,7 @@ local prompts = {}
 local function relabel(p)
 	if p.Parent then
 		p.ActionText = (player:GetAttribute("Medkits") or 0) > 0 and "Revive" or "Revive (no medkit)"
+		p.HoldDuration = EquipmentConfig.kit(player).hold -- (a better medkit is quicker; the server checks each reviver's own)
 	end
 end
 local function watch(d)

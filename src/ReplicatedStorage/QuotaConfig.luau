@@ -1,5 +1,5 @@
 --[[
-	QuotaConfig: the quota's numbers, the coffins, the loot in them and the street shop, in one place.
+	QuotaConfig: the quota's numbers, the coffins and everything worth picking up, in one place.
 	------------------------------------------------------------
 	ModuleScript in ReplicatedStorage (the game). Read by the server (QuotaService, CoffinService,
 	ChuteService, ElevatorService, ShopService, TombGenerator) and the clients (HUD, backpack, results).
@@ -17,6 +17,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Biomes = require(ReplicatedStorage:WaitForChild("Biomes"))
+local EquipmentConfig = require(ReplicatedStorage:WaitForChild("EquipmentConfig"))
 
 local QuotaConfig = {}
 
@@ -46,6 +47,7 @@ QuotaConfig.RARITIES = {
 -- and a line here. value = FUNDS in room 1 (DEPTH_VALUE makes it worth more deeper), weight = how much it slows
 -- you, icon = its cell on the ICONS sheet (column, row from 0) or an image id of its own.
 QuotaConfig.ICONS = { image = "rbxassetid://131118644382650", cell = 204.8 } -- (the 1280 x 512 sheet is stored at 1024 x 410)
+QuotaConfig.SHEETS = { QuotaConfig.ICONS, EquipmentConfig.ICONS } -- (an icon's third number: which sheet it's on, 1 if left out)
 QuotaConfig.LOOT = {
 	{ id = "signet", name = "Worn Signet Ring", kind = "Ancient Jewellery", rarity = "Common", value = 85, weight = 0.1, model = "SignetRing", icon = { 3, 1 } },
 	{ id = "cuff", name = "Sapphire Burial Cuff", kind = "Ancient Jewellery", rarity = "Uncommon", value = 150, weight = 0.3, model = "Bracelet", icon = { 1, 0 } },
@@ -64,6 +66,26 @@ QuotaConfig.LOOT = {
 	{ id = "urchin", name = "Petrified Sea Urchin", kind = "Quarry Fossil", rarity = "Uncommon", value = 210, weight = 0.6, model = "QuarryUrchin", icon = "rbxassetid://119694241995749", only = true },
 	{ id = "crab", name = "Lutetian Crab", kind = "Quarry Fossil", rarity = "Rare", value = 380, weight = 0.7, model = "QuarryCrab", icon = "rbxassetid://122251810115468", only = true },
 	{ id = "campanile", name = "Campanile Giganteum", kind = "Quarry Fossil", rarity = "Legendary", value = 760, weight = 1.4, model = "QuarryCampanile", icon = "rbxassetid://109244347964291", only = true },
+	-- funny things lying about in any biome (`only`: never in a coffin; ExpeditionProps leaves them about; what they do: NoveltyConfig)
+	{ id = "violin", name = "Untuned Violin", kind = "Novelty", rarity = "Rare", value = 420, weight = 0.8, model = "Violin", hold = 2.3, icon = { 2, 3, 2 }, only = true, blurb = "Two strings left, and neither agrees with the other." },
+	{ id = "gramophone", name = "Travelling Gramophone", kind = "Novelty", rarity = "Legendary", value = 680, weight = 2.5, model = "Gramophone", hold = 2.2, icon = { 4, 2, 2 }, only = true, blurb = "Set it down and it plays. Things come to listen." },
+	{ id = "duck", name = "Squeaky Rubber Duck", kind = "Novelty", rarity = "Common", value = 95, weight = 0.2, model = "Duck", icon = { 1, 2, 2 }, only = true, blurb = "Squeaks when squeezed." },
+	{ id = "clownhorn", name = "Clown Horn", kind = "Novelty", rarity = "Uncommon", value = 150, weight = 0.4, model = "ClownHorn", icon = { 6, 1, 2 }, only = true, blurb = "Honk." },
+	{ id = "mouse", name = "Wind-Up Mouse", kind = "Novelty", rarity = "Uncommon", value = 130, weight = 0.2, model = "Mouse", icon = { 6, 2, 2 }, only = true, blurb = "Still runs, in a circle." },
+	{ id = "alarmclock", name = "Broken Alarm Clock", kind = "Novelty", rarity = "Uncommon", value = 170, weight = 0.5, model = "AlarmClock", icon = { 4, 1, 2 }, only = true, blurb = "It's always the wrong time to wake something." },
+	{ id = "musicbox", name = "Ballerina Music Box", kind = "Novelty", rarity = "Rare", value = 340, weight = 0.6, model = "MusicBox", icon = { 7, 2, 2 }, only = true, blurb = "She hasn't stopped turning since 1911." },
+	{ id = "toyphone", name = "Toy Telephone", kind = "Novelty", rarity = "Uncommon", value = 145, weight = 0.5, model = "ToyPhone", icon = { 1, 3, 2 }, only = true, blurb = "Somebody is on the line." },
+	{ id = "doll", name = "Porcelain Doll", kind = "Novelty", rarity = "Rare", value = 310, weight = 0.6, model = "Doll", icon = { 0, 2, 2 }, only = true, blurb = "It was facing the other way a moment ago." },
+	{ id = "bell", name = "Tiny Brass Bell", kind = "Novelty", rarity = "Common", value = 100, weight = 0.2, model = "Bell", icon = { 5, 1, 2 }, only = true, blurb = "Rings much further than it should." },
+	{ id = "cone", name = "Miniature Traffic Cone", kind = "Novelty", rarity = "Common", value = 60, weight = 0.3, model = "Cone", icon = { 7, 1, 2 }, only = true, blurb = "Safety first." },
+	{ id = "hammer", name = "Squeaky Hammer", kind = "Novelty", rarity = "Common", value = 110, weight = 0.4, model = "Hammer", icon = { 5, 2, 2 }, only = true, blurb = "Tested on nothing at all." },
+	{ id = "figurine", name = "Dancing Figurine", kind = "Novelty", rarity = "Uncommon", value = 220, weight = 0.4, model = "Figurine", icon = { 2, 2, 2 }, only = true, blurb = "Dances whether you want it to or not." },
+	{ id = "pocketwatch", name = "Stopped Pocket Watch", kind = "Novelty", rarity = "Rare", value = 380, weight = 0.1, model = "PocketWatch", icon = { 0, 3, 2 }, only = true, blurb = "Stopped at 02:47." },
+	{ id = "gnome", name = "Garden Gnome", kind = "Novelty", rarity = "Uncommon", value = 240, weight = 1.2, model = "Gnome", icon = { 3, 2, 2 }, only = true, blurb = "Nobody knows how it got down here." },
+	{ id = "whoopee", name = "Whoopee Cushion", kind = "Novelty", rarity = "Common", value = 50, weight = 0.1, model = "Whoopee", icon = { 3, 3, 2 }, only = true, blurb = "A classic." },
+	-- what the objectives send you for (ObjectiveConfig)
+	{ id = "ruby", name = "The Cardinal's Ruby", kind = "Expedition Find", rarity = "Legendary", value = 850, weight = 0.4, folder = "PropRuby", icon = { 7, 3, 2 }, only = true, blurb = "Worth far more on the surface." },
+	{ id = "relic", name = "Gold Reliquary", kind = "Expedition Find", rarity = "Legendary", value = 700, weight = 1, folder = "PropRelic", icon = { 6, 3, 2 }, only = true, blurb = "Whatever is inside, it isn't a saint." },
 }
 QuotaConfig.DEPTH_VALUE = 0.006 -- loot is worth this much more per room deeper (room 50: x1.3)
 
@@ -98,24 +120,8 @@ QuotaConfig.WEIGHT_SLOW = 0.035
 QuotaConfig.WEIGHT_MIN = 0.4
 QuotaConfig.HELP_RANGE = 9
 
--- THE SHOP (the gear bench on the street). kind:
---   "supply"  bought for this dive: a tool in your hands now (medkit: one more medkit)
---   "gear"    yours for good, in tiers (prices = the price of tier 2, 3...)
---   "fun"     a toy for this dive
-QuotaConfig.SHOP = {
-	{ id = "medkit", kind = "supply", name = "MEDKIT", price = 300, blurb = "One more medkit for reviving a teammate.", max = 6 },
-	{ id = "flare", kind = "supply", name = "FLARE", price = 150, blurb = "Light it near the Brute to blind it on the spot." },
-	{ id = "battery", kind = "supply", name = "BATTERY", price = 100, blurb = "Recharges your flash instantly." },
-	{ id = "glowstick", kind = "supply", name = "GLOWSTICK", price = 20, blurb = "Drop it to mark the way. Lasts the dive." },
-	{ id = "axe", kind = "gear", name = "AXE", prices = { 2500, 8000 }, blurb = "Chops planks and mines ore faster." },
-	{ id = "flash", kind = "gear", name = "FLASHLIGHT", prices = { 2000, 6000 }, blurb = "Brighter beam, the flash recharges faster." },
-	{ id = "satchel", kind = "gear", name = "SATCHEL", prices = { 1500, 5000 }, blurb = "Room for 6 more pieces of ore, per tier." },
-	{ id = "airhorn", kind = "fun", name = "AIR HORN", price = 200, blurb = "Very loud. Everything hears it." },
-	{ id = "disco", kind = "fun", name = "DISCO BALL", price = 400, blurb = "Drop it for a party. Everything hears that too." },
-	{ id = "camera", kind = "fun", name = "CAMERA", price = 500, blurb = "Flash photo: briefly blinds the Brute up close." },
-	{ id = "kazoo", kind = "fun", name = "KAZOO", price = 50, blurb = "Why." },
-}
-QuotaConfig.BASE_SLOTS = 8 -- everything you can carry besides ore: the hotbar and the backpack page are these same 8 slots
+-- (the shop and the equipment, with every price: ReplicatedStorage.EquipmentConfig)
+QuotaConfig.BASE_SLOTS = 8 -- everything you can carry besides ore, without a backpack (EquipmentConfig.SLOTS adds more): the hotbar shows these, the backpack page all of them
 
 -- sounds of the shop's toys (Roblox's licensed ProSoundEffects library)
 QuotaConfig.SOUNDS = {
@@ -132,12 +138,8 @@ QuotaConfig.GRAVE_GOODS = { 1, 2 } -- pieces of jewellery lying at its foot (few
 --// END CONFIG --------------------------------------------------
 
 QuotaConfig.lootById = {}
-QuotaConfig.shopById = {}
 for _, def in ipairs(QuotaConfig.LOOT) do
 	QuotaConfig.lootById[def.id] = def
-end
-for _, def in ipairs(QuotaConfig.SHOP) do
-	QuotaConfig.shopById[def.id] = def
 end
 
 -- a random piece: the rarity first, then any piece of that rarity (`kind`: only jewellery / only fossils)
@@ -246,16 +248,9 @@ function QuotaConfig.carrySpeed(weight, helped)
 	return math.clamp(1 - slow, QuotaConfig.WEIGHT_MIN, 1)
 end
 
--- the price of the next tier of gear `id` when you have `tier` (1 = the starting kit), or nil at the top
-function QuotaConfig.gearPrice(id, tier)
-	local def = QuotaConfig.shopById[id]
-	return def and def.prices and def.prices[tier] or nil
-end
-
 -- self-check (runs once when first required)
 do
 	assert(QuotaConfig.carrySpeed(0, false) == 1 and QuotaConfig.carrySpeed(100, false) == QuotaConfig.WEIGHT_MIN, "carry speed")
-	assert(QuotaConfig.gearPrice("axe", 1) == 2500 and QuotaConfig.gearPrice("axe", 3) == nil, "gear tiers")
 	local names = {}
 	for _, def in ipairs(QuotaConfig.LOOT) do
 		assert(not names[def.name] and QuotaConfig.RARITIES[def.rarity] and def.value > 0, "loot " .. def.id)

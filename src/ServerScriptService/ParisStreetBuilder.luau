@@ -30,7 +30,7 @@ local CollectionService = game:GetService("CollectionService")
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ClassConfig = require(ReplicatedStorage:WaitForChild("ClassConfig"))
-local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
+local ModificationConfig = { PATHS = {}, byId = {} } -- (modifications are gone: this old street has an empty gear bench)
 
 --// CONFIG ------------------------------------------------------
 local ROAD_HALF = 12 -- half the width of the cobbled road

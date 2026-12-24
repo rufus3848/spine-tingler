@@ -3,7 +3,8 @@
 	------------------------------------------------------------
 	ModuleScript in ServerScriptService. Builds every carryable thing of the quota loop as a Tool.
 	Loot (the jewellery and fossils in the coffins: QuotaConfig.LOOT) is a Blender model from
-	ReplicatedStorage.StationKit; the street shop's supplies and toys (ShopService) are part-built.
+	ReplicatedStorage.StationKit; the quartermaster's supplies and toys (ShopService) are part-built.
+	EquipmentService makes its flask, camera and bear with LootTools.gear.
 	Every tool is tagged "PickupItem" (so TombGenerator gives it a pickup prompt while it lies about,
 	and DropItem can drop it). Loot is also tagged "LootItem" and carries LootId, Value (FUNDS) and
 	Weight (SpinetinglerSprint slows you).
@@ -27,8 +28,6 @@ local LOOT_TAG = "LootItem"
 local NOISE = { airhorn = 140, kazoo = 45, disco = 70 } -- studs monsters hear them from
 local FLARE_RANGE = 35 -- studs: a lit flare blinds the Brute this close
 local FLARE_LIFE = 25 -- seconds a flare burns
-local CAMERA_RANGE = 16 -- the camera's flash blinds the Brute this close
-local CAMERA_COOLDOWN = 8
 local DISCO_LIFE = 20
 --// END CONFIG --------------------------------------------------
 
@@ -103,7 +102,7 @@ local kit = ReplicatedStorage:WaitForChild("StationKit")
 function LootTools.display(id)
 	local def = QuotaConfig.lootById[id]
 	assert(def, "unknown loot " .. tostring(id))
-	local src = kit:FindFirstChild("Loot" .. def.model)
+	local src = kit:FindFirstChild(def.folder or "Loot" .. def.model)
 	assert(src, "no model for loot " .. id)
 	local m = src:Clone()
 	m.Name = def.name
@@ -111,14 +110,21 @@ function LootTools.display(id)
 	return m
 end
 
--- a piece of loot `id` worth `value` FUNDS as a Tool, its foot at `cf`
-function LootTools.loot(id, value, cf)
-	local def = QuotaConfig.lootById[id]
-	local model = LootTools.display(id)
+-- turns a kit model into a Tool, its foot at `cf`. The moving pieces (Spin, Key, Hand...: `<Piece>__<Material>`) are
+-- held by Welds named after them, so ItemFxClient can turn them; `hold`: the longest it may be, in studs
+local function wrap(model, name, glow, cf, hold)
+	local scale = hold and math.min(1, hold / math.max(1e-3, (function(v)
+		return math.max(v.X, v.Y, v.Z)
+	end)(model:GetExtentsSize()))) or 1
+	model:ScaleTo(scale)
 	model:PivotTo(cf)
+	local root = model:FindFirstChild("Root")
+	if root then
+		root:Destroy() -- (only there to hold the model together)
+	end
 	local box, size = model:GetBoundingBox()
-	local tool, handle = baseTool(def.name, Vector3.new(math.max(size.X, 0.4), math.max(size.Y, 0.4), math.max(size.Z, 0.4)),
-		Color3.new(1, 1, 1), Enum.Material.SmoothPlastic, false, QuotaConfig.RARITIES[def.rarity].color)
+	local tool, handle = baseTool(name, Vector3.new(math.max(size.X, 0.4), math.max(size.Y, 0.4), math.max(size.Z, 0.4)),
+		Color3.new(1, 1, 1), Enum.Material.SmoothPlastic, false, glow)
 	handle.Transparency = 1
 	handle.CFrame = box
 	for _, p in ipairs(model:GetChildren()) do
@@ -126,13 +132,30 @@ function LootTools.loot(id, value, cf)
 			p.Parent = tool
 			p.Anchored = false
 			p.Massless = true
-			local w = Instance.new("WeldConstraint")
+			p.CanCollide = false
+			local w = Instance.new("Weld")
+			w.Name = p.Name:match("^(%w+)__") or "Item"
 			w.Part0, w.Part1 = handle, p
+			w.C0 = box:ToObjectSpace(p.CFrame)
 			w.Parent = p
 		end
 	end
 	model:Destroy()
+	tool:SetAttribute("Foot", box:ToObjectSpace(cf)) -- (where the model's own origin is, from the Handle)
+	tool:SetAttribute("Scale", scale)
 	tool.GripPos = Vector3.new(0, -handle.Size.Y * 0.3, 0)
+	return tool
+end
+
+-- a piece of equipment as a Tool (EquipmentService): `model` from the kit
+function LootTools.gear(model, name, hold)
+	return wrap(kit:WaitForChild(model):Clone(), name, Color3.fromRGB(230, 220, 200), CFrame.new(), hold)
+end
+
+-- a piece of loot `id` worth `value` FUNDS as a Tool, its foot at `cf`
+function LootTools.loot(id, value, cf)
+	local def = QuotaConfig.lootById[id]
+	local tool = wrap(LootTools.display(id), def.name, QuotaConfig.RARITIES[def.rarity].color, cf, def.kind == "Novelty" and (def.hold or 1.5) or nil)
 	tool.ToolTip = def.rarity .. "  -  £" .. value
 	tool:SetAttribute("LootId", id)
 	tool:SetAttribute("Value", value)
@@ -161,7 +184,7 @@ function LootTools.carried(plr)
 	return total, list
 end
 
---// SUPPLIES AND TOYS (the street shop) --------------------------------
+--// SUPPLIES AND TOYS (the quartermaster) --------------------------------
 local function consume(tool)
 	tool:Destroy()
 end
@@ -329,29 +352,6 @@ SUPPLIES.disco = function()
 				task.wait(0.05)
 			end
 		end)
-	end)
-	return tool
-end
-
-SUPPLIES.camera = function()
-	local tool, handle = baseTool("Camera", Vector3.new(0.9, 0.6, 0.5), Color3.fromRGB(30, 30, 34), Enum.Material.SmoothPlastic)
-	tool.ToolTip = "Flash photo: blinds the Brute up close"
-	local last = -CAMERA_COOLDOWN
-	tool.Activated:Connect(function()
-		local plr = standingHolder(tool)
-		if not plr or os.clock() - last < CAMERA_COOLDOWN then
-			return
-		end
-		last = os.clock()
-		local flash = Instance.new("PointLight")
-		flash.Range = 30
-		flash.Brightness = 8
-		flash.Parent = handle
-		Debris:AddItem(flash, 0.15)
-		local blind = ServerStorage:FindFirstChild("BruteFlare")
-		if blind then
-			blind:Invoke(plr, handle.Position, CAMERA_RANGE)
-		end
 	end)
 	return tool
 end

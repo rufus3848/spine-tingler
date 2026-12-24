@@ -1,8 +1,8 @@
 --[[
-	SPINETINGLER - The 8 carrying slots (server)
+	SPINETINGLER - The carrying slots (server)
 	------------------------------------------------------------
 	ModuleScript in ServerScriptService. Everything you carry besides ore is a Tool in one of
-	QuotaConfig.BASE_SLOTS (8) slots. The hotbar (Health+InvUI) and the backpack page (BackpackPage) are two
+	8 slots, more with a backpack (EquipmentConfig.SLOTS). The hotbar shows the first 8. The hotbar (Health+InvUI) and the backpack page (BackpackPage) are two
 	views of the same slots: which one a tool is in is its `Slot` attribute, set here only, so every screen
 	agrees with the server. Ore is separate (the satchel: OreSystem).
 
@@ -13,9 +13,9 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig"))
+local EquipmentConfig = require(ReplicatedStorage:WaitForChild("EquipmentConfig"))
 
-local SLOTS = QuotaConfig.BASE_SLOTS
+local slotsOf = EquipmentConfig.slots -- (the server's own GearBackpack attribute)
 local MOVE_GAP = 0.08 -- seconds between moves
 
 local InventoryService = {}
@@ -37,15 +37,15 @@ function InventoryService.tools(plr)
 end
 
 function InventoryService.isFull(plr)
-	return #InventoryService.tools(plr) >= SLOTS
+	return #InventoryService.tools(plr) >= slotsOf(plr)
 end
 
 -- every tool gets a slot of its own; the ones that have a good one keep it
 local function assign(plr)
-	local used, homeless = {}, {}
+	local used, homeless, count = {}, {}, slotsOf(plr)
 	for _, t in ipairs(InventoryService.tools(plr)) do
 		local s = t:GetAttribute("Slot")
-		if type(s) == "number" and s >= 1 and s <= SLOTS and not used[s] then
+		if type(s) == "number" and s >= 1 and s <= count and not used[s] then
 			used[s] = t
 		else
 			table.insert(homeless, t)
@@ -53,7 +53,7 @@ local function assign(plr)
 	end
 	for _, t in ipairs(homeless) do
 		local free
-		for s = 1, SLOTS do
+		for s = 1, count do
 			if not used[s] then
 				free = s
 				break
@@ -100,6 +100,9 @@ local function onPlayer(plr)
 	plr.CharacterAdded:Connect(function(char)
 		watch(plr, char)
 	end)
+	plr:GetAttributeChangedSignal("GearBackpack"):Connect(function()
+		assign(plr) -- (a bigger backpack: anything without a slot gets one)
+	end)
 	if plr.Character then
 		watch(plr, plr.Character)
 	end
@@ -114,12 +117,12 @@ Players.PlayerRemoving:Connect(function(plr)
 	lastMove[plr] = nil
 end)
 
-local function slotOk(n)
-	return type(n) == "number" and n == math.floor(n) and n >= 1 and n <= SLOTS
+local function slotOk(plr, n)
+	return type(n) == "number" and n == math.floor(n) and n >= 1 and n <= slotsOf(plr)
 end
 
 function InventoryService.move(plr, from, to)
-	if not (slotOk(from) and slotOk(to)) or from == to then
+	if not (slotOk(plr, from) and slotOk(plr, to)) or from == to then
 		return false
 	end
 	local used = assign(plr)

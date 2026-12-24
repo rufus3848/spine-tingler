@@ -12,7 +12,7 @@
 	What you make over a quota carries on to the next one.
 
 	WHAT THE SCREENS READ (ReplicatedStorage attributes): QuotaIndex, QuotaTarget, QuotaHaul, QuotaStreak (quotas
-	met), QuotaLift (the lift's room number); DiveResult ("home", "wipe", "fell") and AllDeadCountdown (the run is
+	met), QuotaLift (the lift's room number); DiveResult ("home", "out", "wipe", "fell") and AllDeadCountdown (the run is
 	over: BruteAI stops, the spectate screen counts down). Player attributes: RunEarned, Extracted.
 	Remote DiveReport (server -> clients): the results screen (SpinetinglerDiveReport).
 ]]
@@ -121,6 +121,8 @@ function QuotaService.note(plr, kind, a, b, c)
 	local s = statsFor(plr)
 	if kind == "death" then
 		s.diedBy, s.diedRoom, s.lost = a, b, c or 0
+	elseif kind == "paid" then
+		s.paid = a -- (what they were paid for getting out: ExtractionService)
 	elseif kind == "revive" then
 		s.revives += 1
 	elseif kind == "noise" then
@@ -202,7 +204,7 @@ function QuotaService.report(result, extra)
 		return a.brought > b.brought
 	end)
 	local r = { result = result, quota = state.quota, room = state.lift, haul = haul, target = target, met = met,
-		streak = state.streak + (met and result ~= "wipe" and 1 or 0), players = rows, awards = awards(rows) }
+		streak = state.streak + (met and result ~= "wipe" and result ~= "out" and 1 or 0), players = rows, awards = awards(rows) }
 	for k, v in pairs(extra or {}) do
 		r[k] = v
 	end
@@ -222,7 +224,7 @@ function QuotaService.preview(lift, carried)
 	return target, over
 end
 
-QuotaService.toMenu = nil -- (set by SpinetinglerSession: sends a list of players back to the lobby)
+QuotaService.toMenu = nil -- (set by SpinetinglerSession: takes the team to a new headquarters, or the lobby if that fails)
 
 -- The run is over: the results screen, everything saved, then everyone goes back to the lobby.
 -- result nil = nobody is left alive. Only ever runs once.
@@ -231,7 +233,15 @@ function QuotaService.finish(result)
 		return
 	end
 	ending = true
-	local report = QuotaService.report(result or (ReplicatedStorage:GetAttribute("LiftFell") and "fell" or "wipe"))
+	if not result then
+		result = ReplicatedStorage:GetAttribute("LiftFell") and "fell" or "wipe"
+		for _, s in pairs(stats) do
+			if s.paid then
+				result = "out" -- (somebody got out by a hoist)
+			end
+		end
+	end
+	local report = QuotaService.report(result)
 	print(("[Quota] run over: %s (%d / %d, %d quota(s) met)"):format(report.result, report.haul, report.target, report.streak))
 	ReplicatedStorage:SetAttribute("DiveResult", report.result)
 	QuotaService.show(report)

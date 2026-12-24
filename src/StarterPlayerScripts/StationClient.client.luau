@@ -293,7 +293,7 @@ if coffinFx then
 			return
 		end
 		if kind == "notyours" then
-			notice("NOT YOUR COFFIN", "EVERYONE HAS THEIR OWN ON THE STREET")
+			notice("NOT YOUR COFFIN", "EVERYONE HAS THEIR OWN AT THE HEADQUARTERS")
 			return
 		end
 		local material = m:GetAttribute("Kind") or "wood"
