@@ -305,8 +305,9 @@ local function run()
 	local header = make("Frame", { Position = UDim2.fromOffset(34, 30), Size = UDim2.fromOffset(560, 110), BackgroundTransparency = 1 }, root)
 	HorrorUI.autoScale(header, 1080, 0.6, 1.3)
 	HorrorUI.tag(header, LOCATION, { Size = UDim2.new(1, 0, 0, 14), TextColor3 = C.bloodBright, TextSize = 12 })
-	label(header, TITLE, F.title, 44, C.text, { Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, 0, 0, 50) })
-	label(header, SUBTITLE, F.body, 16, C.muted, { Position = UDim2.fromOffset(0, 66), Size = UDim2.new(1, 0, 0, 20) })
+	local again = ReplicatedStorage:GetAttribute("StagingAgain") -- (back from Layer 2: Entrance: go on, or go home)
+	label(header, again and "YOU MADE IT BACK" or TITLE, F.title, 44, C.text, { Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, 0, 0, 50) })
+	label(header, again and "Ready up for Layer 2, or leave for the lobby with what you carry." or SUBTITLE, F.body, 16, C.muted, { Position = UDim2.fromOffset(0, 66), Size = UDim2.new(1, 0, 0, 20) })
 	HorrorUI.rule(header, { Position = UDim2.fromOffset(0, 92), Size = UDim2.fromOffset(300, 1) })
 
 	-- the notice line (top middle)
@@ -1309,6 +1310,18 @@ local function run()
 		end
 	end)
 
+	if again then
+		task.delay(2.5, function() -- (not at once: the menu holds the camera still, and it's still on its way up from the well)
+			if gui.Parent and not allReady and not menuOpen then
+				local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+				if hrp then
+					cam.CFrame = hrp.CFrame.Rotation + cam.CFrame.Position -- (they come out of a well: still looking at their feet)
+				end
+				setMenu(true) -- (LEAVE FOR THE LOBBY is under it)
+			end
+		end)
+	end
+
 	--// leave the street (the cutscene starts, or something went wrong)
 	while player:GetAttribute("InStaging") do
 		task.wait(0.1)
@@ -1333,7 +1346,7 @@ local function run()
 	if not playerGui:FindFirstChild("SpinetinglerIntro") then
 		-- no cutscene came (it's off, or broke): straight into the game
 		hookCamera()
-		UIState.set(UIState.InGame)
+		UIState.set(player:GetAttribute("Extracted") and UIState.Dead or UIState.InGame)
 	end
 end
 

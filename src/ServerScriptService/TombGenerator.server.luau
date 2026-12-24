@@ -47,7 +47,7 @@ local QuotaService = require(game:GetService("ServerScriptService"):WaitForChild
 local InventoryService = require(game:GetService("ServerScriptService"):WaitForChild("InventoryService")) -- (the carrying slots)
 local CoffinService = require(game:GetService("ServerScriptService"):WaitForChild("CoffinService"))
 local ChuteService = require(game:GetService("ServerScriptService"):WaitForChild("ChuteService"))
-local ExpeditionProps = require(game:GetService("ServerScriptService"):WaitForChild("ExpeditionProps")) -- (hoists, wells, objectives, curios)
+local ExpeditionProps = require(game:GetService("ServerScriptService"):WaitForChild("ExpeditionProps")) -- (wells, objectives, curios)
 local ElevatorService = require(game:GetService("ServerScriptService"):WaitForChild("ElevatorService"))
 local DeepCatacombs = require(game:GetService("ServerScriptService"):WaitForChild("DeepCatacombs")) -- (Layer 2, room Biomes.DEEP_AT)
 local CatacombKit = require(game:GetService("ServerScriptService"):WaitForChild("CatacombKit")) -- (the Blender walls, props and caves)
@@ -3990,7 +3990,7 @@ local function generateNext()
 	elseif spec.kind == "extraction" then
 		nextChute = lastIndex + QuotaConfig.SELL_EVERY -- (there's one by the lift)
 	end
-	-- the hoists, wells, objectives and curios (ExpeditionProps)
+	-- the wells, objectives and curios (ExpeditionProps)
 	if not bigRoom and spec.kind ~= "extraction" then
 		local ok, err = pcall(ExpeditionProps.dress, built, lastIndex, rng)
 		if not ok then
@@ -4187,6 +4187,9 @@ descendFromDeep = function(plr, char)
 		sendToTomb(char, rooms[idx])
 		playerRoom[plr] = idx
 		lost[plr] = 0
+		-- (now, not at the main loop's next look: it leaves them alone while they're up in the headquarters)
+		plr:SetAttribute("TombRoom", idx)
+		plr:SetAttribute("Biome", Biomes.of(idx))
 	end
 end
 

@@ -237,7 +237,7 @@ function QuotaService.finish(result)
 		result = ReplicatedStorage:GetAttribute("LiftFell") and "fell" or "wipe"
 		for _, s in pairs(stats) do
 			if s.paid then
-				result = "out" -- (somebody got out by a hoist)
+				result = "out" -- (somebody left from the headquarters after Layer 2: Entrance)
 			end
 		end
 	end

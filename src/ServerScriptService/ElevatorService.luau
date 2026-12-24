@@ -363,7 +363,7 @@ local function run(model, lift, front, rear, cab, idx)
 		setState(lift, "Home")
 		local out = survivors()
 		for _, s in ipairs(out) do
-			pcall(ExtractionService.payOut, s.plr) -- (objectives, valuables, photographs: the same as by a hoist)
+			pcall(ExtractionService.payOut, s.plr) -- (objectives, valuables, photographs)
 		end
 		task.spawn(QuotaService.finish, "home") -- (first, so the last player out doesn't end the run a second time)
 		for _, s in ipairs(out) do

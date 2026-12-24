@@ -198,7 +198,9 @@ local function revive(plr, reviver)
 		return
 	end
 	print(("[Revive] %s revived %s (%d medkits left)"):format(reviver.Name, plr.Name, ClassService.medkits(reviver)))
-	QuotaService.note(reviver, "revive") -- (the HERO award)
+	if reviver ~= plr then
+		QuotaService.note(reviver, "revive") -- (the HERO award)
+	end
 	d.char:SetAttribute("KilledBy", nil) -- (EncounterAI won't hunt anyone still marked as killed)
 	d.hrp.Anchored = false
 	d.hum.WalkSpeed = d.walk
@@ -376,6 +378,12 @@ local function onPlayer(plr)
 	end)
 	-- a medkit used, given or taken anywhere: someone down may have just lost (or kept) their rescue
 	plr:GetAttributeChangedSignal("Medkits"):Connect(checkAllDown)
+	-- crawled down Layer 2's well: back on their feet in the headquarters, no medkit needed
+	plr:GetAttributeChangedSignal("InStaging"):Connect(function()
+		if plr:GetAttribute("InStaging") and downed[plr] then
+			revive(plr, plr)
+		end
+	end)
 	if plr.Character then
 		task.spawn(onCharacter, plr, plr.Character)
 	end

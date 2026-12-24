@@ -3,7 +3,6 @@
 	------------------------------------------------------------
 	ModuleScript in ServerScriptService (the game). TombGenerator calls dress() on every ordinary room it has just
 	built (never the tight passages, the lift rooms, the maze or Layer 2), and this adds:
-	  - an extraction hoist every HOIST.every rooms (ExtractionService runs it)
 	  - a well every WELL.every rooms, to fill a flask at
 	  - whatever the three objectives still need finding (ObjectiveConfig: prop, from)
 	  - a curio now and then (QuotaConfig.LOOT, kind "Novelty")
@@ -24,12 +23,10 @@ local CatacombKit = require(ServerScriptService:WaitForChild("CatacombKit")) -- 
 local LootTools = require(ServerScriptService:WaitForChild("LootTools"))
 local ObjectiveService = require(ServerScriptService:WaitForChild("ObjectiveService"))
 local EquipmentService = require(ServerScriptService:WaitForChild("EquipmentService"))
-local ExtractionService = require(ServerScriptService:WaitForChild("ExtractionService"))
 require(ServerScriptService:WaitForChild("NoveltyService")) -- (runs the curios)
 
 --// CONFIG ------------------------------------------------------
 local HALF = 36 -- inside half-size of a room (TombGenerator's HALF)
-local HOIST = { from = 5, every = 12 }
 local WELL = { from = 4, every = 9 }
 local GENERATOR = { near = 25, seconds = 20, stall = 8, noise = 70 } -- studs, seconds near it in all, seconds alone before it dies
 local CRATE_NOISE = 45
@@ -384,7 +381,7 @@ function PROPS.Generator(room, _, rng)
 	return m
 end
 
---// WELLS AND HOISTS --------------------------------------------------
+--// WELLS -------------------------------------------------------------
 local function well(room, _, rng)
 	local cf = standing(room, Vector3.new(9, 9, 7.5), rng)
 	local m = cf and put(room, "PropWell", cf, { Vector3.new(5.6, 3, 5.6), Vector3.new(0, 1.5, 0) })
@@ -399,32 +396,13 @@ local function well(room, _, rng)
 	return m
 end
 
-local function hoist(room, idx, rng)
-	local cf
-	if room.tunnel then
-		-- (only the chambers are wide enough: across the way through, you walk over its platform. Its mast goes up through the roof)
-		cf = caveSpot(room, Vector3.new(11.6, 8.5, 8), rng, 150)
-	else
-		cf = wallSpot(room, Vector3.new(14, 19, 9), rng)
-	end
-	if not cf then
-		return nil
-	end
-	local m = put(room, "PropHoist", cf, { Vector3.new(11, 0.6, 7.2), Vector3.new(0, 0.3, 0) })
-	ExtractionService.run(m, idx)
-	return m
-end
-
 --// EVERY ROOM -------------------------------------------------------
-local nextHoist, nextWell = HOIST.from, WELL.from
+local nextWell = WELL.from
 local placed = {} -- [prop] = { nextAt = room, live = { Instance } }
 
 function ExpeditionProps.dress(room, idx, rng)
 	if room.passage or idx < 2 then
 		return
-	end
-	if idx >= nextHoist and hoist(room, idx, rng) then
-		nextHoist = idx + HOIST.every
 	end
 	if idx >= nextWell and well(room, idx, rng) then
 		nextWell = idx + WELL.every

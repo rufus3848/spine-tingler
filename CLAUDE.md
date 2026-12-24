@@ -16,6 +16,9 @@ catacomb, chopping through plank barricades while a monster hunts them. Owner: R
   `ReplicatedStorage.ModRoomConfig`, `RadioConfig`). Rojo does NOT sync `lobby/`: mirror
   it by hand into the lobby place. `PlayerProfile`, `Progression` are
   only in the place. The old `MusicClient` sits disabled in its `ServerStorage.RemovedScripts`.
+- THE REPO WAS CAUGHT UP WITH STUDIO on 24 Dec 2026 (commit dc083c3): somebody else also edits this place in Studio, without the repo. Compare checksums before editing a
+  script, and pull Studio's version first if they differ. The modifications (ModService, ModClient, ModificationConfig in the game) are gone, replaced by equipment
+  (`EquipmentConfig`, `EquipmentService`); the Paris street is replaced by the headquarters (`HeadquartersBuilder`), objectives by `ObjectiveService`. Older notes below on those are history.
 - Main game place: 117985618608273 (this repo). No title screen here any more:
   `SpinetinglerMainMenu` is only the loading screen, which marks the player ready (GameStarted)
   by itself and hands over to the intro.
@@ -498,7 +501,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - SHOW_AFTER 600 s after the first player gets down, the nearest sleeping face is marked for everyone, then one more every SHOW_EVERY 360 s (attribute `DeepShown`, a digit per spot).
 - Fifth face -> COUNTDOWN 600 s -> the capped well in the first chamber breaks open. Arrows cut in the walls always point back to it.
 - Down the well (23 Dec 2026): whoever goes in first is held under the shaft (`DeepWaiting`) and spectates until everybody alive in Layer 2 is in (downed players count until
-  they're up or dead; someone still in another room doesn't), then all drop into 204 together. Solo: straight down. Only `DeepWaiting`, dead or extracted players may use
+  they're up or dead; someone still in another room doesn't), then all go together (since 24 Dec: up to the headquarters first, see below). Solo: at once. Only `DeepWaiting`, dead or extracted players may use
   `SpectateTarget` (server streams the map round whoever they watch) and MAIN MENU. Who's alive = the server's `Alive` attribute (SpinetinglerSession), never the body.
 - Every room needs solid rock overhead in DeepDress: the bell chamber (Fontis) had none and you could jump out over the walls. Check a new room by casting upwards from all over it.
 - Fossils are ordinary loot (`QuotaConfig` kind "Quarry Fossil", `only = true` keeps them out of coffins).
@@ -523,6 +526,14 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   Tiles carry their own normals at the rim and DeepStone must really repeat (`retexture.plain`), or every join shows as a line in the torch.
 - The torch (SpinetinglerFlashlight, whole game): `FlashlightBounce` was a copy of the torch WITH its lamps, a phantom second torch that jumped about where
   the beam landed. It is only a dim PointLight now; what the beam aims at, its brightness and the bounce are eased.
+
+## Back to the headquarters after the well (24 Dec 2026, owner's request)
+- **No hoists**: the friend's extraction hoists (leave from any room) were removed; you can only leave at a lift or here. The model is in `ServerStorage.RemovedProps.PropHoist`, the code in commit dc083c3.
+- Everybody alive down the well > TombGenerator's descend puts them in 204 > `ServerStorage.PlayReturn` (IntroCutscene) > a SECOND headquarters 600 studs above Layer 2 (built when
+  the well opens, removed after) > READY = the jump into 204, or LEAVE FOR THE LOBBY = `ExtractionService.goHome` (paid like the lift's RETURN HOME, body removed, lobby after PAID_WAIT).
+- Same StagingService, phase Closed > Open once more (`again`): class, difficulty, equipment and quota stay as they are; no second coffin. ReplicatedStorage `StagingAgain` = it's this one.
+- Downed in the well: back on their feet up there (SpinetinglerRevive, on InStaging). The dead stay dead and spectate. If anything breaks they simply carry on in 204.
+- Playtest it with test players (StudioTestService): leaving really pays the profile.
 
 ## Asper (Layer 2, 23 Dec 2026)
 - A creature's texture loads only once it's drawn (white until then): AsperClient draws Observer and Asper all but see-through on arrival (`Warming`).

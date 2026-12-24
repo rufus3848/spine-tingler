@@ -70,6 +70,7 @@ local STREET_FOG = { Density = 0.22, Offset = 0, Haze = 1, Glare = 0, Color = Co
 
 local TITLE = "THE CATACOMBS OF PARIS"
 local SUBTITLE = "20 metres under the streets"
+local TITLE_AGAIN, SUBTITLE_AGAIN = "LAYER 2", "the Deep Catacombs" -- (the second jump: after Layer 2: Entrance)
 
 -- Sounds (all free, from the Creator Store, by ProSoundEffects)
 local SOUNDS = {
@@ -340,7 +341,8 @@ local function run()
 	title.BackgroundTransparency = 1
 	title.FontFace = HorrorUI.Fonts.title
 	title.TextScaled = true
-	title.Text = TITLE
+	local again = ReplicatedStorage:GetAttribute("StagingAgain")
+	title.Text = again and TITLE_AGAIN or TITLE
 	title.TextColor3 = HorrorUI.Colors.text
 	title.TextTransparency = 1
 	title.ZIndex = 12
@@ -349,7 +351,7 @@ local function run()
 	sub.Position = UDim2.fromScale(0.5, 0.49)
 	sub.Size = UDim2.fromScale(0.6, 0.03)
 	sub.FontFace = HorrorUI.Fonts.tech
-	sub.Text = SUBTITLE
+	sub.Text = again and SUBTITLE_AGAIN or SUBTITLE
 	sub.TextColor3 = HorrorUI.Colors.bloodBright
 	sub.Parent = gui
 

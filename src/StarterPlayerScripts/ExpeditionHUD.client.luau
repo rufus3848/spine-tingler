@@ -5,7 +5,6 @@
 	  - the three objectives, small, on the right (ReplicatedStorage attribute "Objectives"); one that has just
 	    moved on shows what it asks for, a finished one is ticked and struck through
 	  - FUNDS, and over the hotbar the water in the flask or the film in the camera you're holding
-	  - the hoist: called, open, leaving (ReplicatedStorage attribute "Hoist")
 	  - what a photograph showed (TakePhoto), and what you were paid when you got out (ExpeditionPaid)
 ]]
 
@@ -184,39 +183,6 @@ local function drawMeter()
 	end
 end
 
---// THE HOIST ----------------------------------------------------------
-local hoist = make("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 14), Size = UDim2.fromOffset(400, 58), BackgroundColor3 = C.black, BackgroundTransparency = 0.35, BorderSizePixel = 0, Visible = false }, gui)
-HorrorUI.stroke(hoist, C.blood, 1)
-HorrorUI.autoScale(hoist, 1080, 0.65, 1.2)
-local hoistHead = label(hoist, "", F.title, 24, C.text, { Position = UDim2.fromOffset(0, 5), Size = UDim2.new(1, 0, 0, 28), TextXAlignment = CENTRE })
-local hoistLine = label(hoist, "", F.tech, 12, C.muted, { Position = UDim2.fromOffset(0, 34), Size = UDim2.new(1, 0, 0, 14), TextXAlignment = CENTRE })
-local function drawHoist()
-	local state, ends, room = (ReplicatedStorage:GetAttribute("Hoist") or ""):match("^(%a+):([%d%.]+):(%d+)$")
-	hoist.Visible = state ~= nil
-	if not state then
-		return
-	end
-	local left = math.max(0, math.ceil(tonumber(ends) - workspace:GetServerTimeNow()))
-	local mine, there = player:GetAttribute("TombRoom") or 0, tonumber(room)
-	local where = mine == there and "THIS ROOM" or ("ROOM %d, %s"):format(there, there > mine and "AHEAD OF YOU" or "BEHIND YOU")
-	if state == "Called" then
-		hoistHead.Text = ("HOIST ARRIVING  %d"):format(left)
-		hoistLine.Text = where .. ".  ANYTHING NEARBY CAN HEAR IT."
-	elseif state == "Open" then
-		hoistHead.Text = ("HOIST LEAVES IN  %d"):format(left)
-		hoistLine.Text = where .. ".  STAND ON THE PLATFORM TO GET OUT."
-	else
-		hoistHead.Text = player:GetAttribute("Leaving") and "GOING UP" or "THE HOIST IS LEAVING"
-		hoistLine.Text = player:GetAttribute("Leaving") and "STAY ON THE PLATFORM" or "IT CAN BE CALLED AGAIN"
-	end
-	hoistHead.TextColor3 = state == "Open" and DONE or C.text
-end
-local black = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0 }, over)
-player:GetAttributeChangedSignal("Leaving"):Connect(function()
-	local going = player:GetAttribute("Leaving")
-	tween(black, going and 2.6 or 1.2, { BackgroundTransparency = going and 0 or 1 })
-end)
-
 --// PHOTOGRAPHS ---------------------------------------------------------
 local white = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(225, 228, 235), BackgroundTransparency = 1, BorderSizePixel = 0 }, over)
 ReplicatedStorage:WaitForChild("TakePhoto").OnClientEvent:Connect(function(kind, worth)
@@ -290,7 +256,6 @@ applyState()
 while true do
 	if gui.Enabled then
 		drawMeter()
-		drawHoist()
 	end
 	task.wait(0.15)
 end

@@ -29,6 +29,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ClassService = require(game:GetService("ServerScriptService"):WaitForChild("ClassService"))
 local QuotaService = require(game:GetService("ServerScriptService"):WaitForChild("QuotaService"))
+local ExtractionService = require(game:GetService("ServerScriptService"):WaitForChild("ExtractionService"))
 
 if not RunService:IsServer() then
 	warn("[Session] This must be a normal Script in ServerScriptService, not a LocalScript.")
@@ -40,6 +41,7 @@ local MENU_PLACE_ID = 133133689833350 -- <-- paste the place id of your main men
 local KICK_MESSAGE = "The run is over, but the main menu could not be reached. Rejoin to play again."
 local TELEPORT_RETRIES = 3
 local TELEPORT_WAIT = 20 -- seconds a teleport gets to take everyone away before it counts as failed
+local PAID_WAIT = 5 -- seconds someone who leaves after Layer 2: Entrance gets to read what they were paid
 local DEBUG = true
 --// END CONFIG --------------------------------------------------
 
@@ -177,7 +179,7 @@ local function sendTo(everyone, placeId, options)
 	end
 end
 
--- The run is over once every player is out (by a hoist or the lift) or really dead: QuotaService shows the
+-- The run is over once every player is out (the lift, or the headquarters after Layer 2: Entrance) or really dead: QuotaService shows the
 -- results and takes everyone back to the headquarters.
 local function sendToMenu(list)
 	sendTo(list)
@@ -318,5 +320,9 @@ returnRemote.OnServerEvent:Connect(function(plr)
 	end
 	lastReturn[plr] = now
 	dprint(plr.Name, "pressed MAIN MENU")
+	if plr:GetAttribute("InStaging") and ReplicatedStorage:GetAttribute("StagingAgain") then
+		ExtractionService.goHome(plr) -- (they got out alive, with everything they carry)
+		task.wait(PAID_WAIT)
+	end
 	sendToMenu({ plr })
 end)

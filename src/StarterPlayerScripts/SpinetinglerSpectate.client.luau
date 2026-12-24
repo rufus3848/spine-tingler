@@ -654,7 +654,9 @@ player:GetAttributeChangedSignal("DeepWaiting"):Connect(function()
 	else
 		task.wait(0.6) -- (DeepClient has the screen dark by then)
 		stopSpectating()
-		UIState.set("InGame")
+		if not player:GetAttribute("InStaging") then -- (already up in the headquarters: StagingClient's)
+			UIState.set("InGame")
+		end
 	end
 end)
 

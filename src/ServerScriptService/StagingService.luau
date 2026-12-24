@@ -16,6 +16,8 @@
 	3. Once EVERY player in the server is ready, the staging area closes ("AllReady"): classes and gear
 	   lock, the shaft opens (red glow, the railing goes down), and after ALL_READY_PAUSE the cutscene.
 	   It can only close once (phase goes Open -> AllReady -> Closed, never back).
+	AFTER LAYER 2: ENTRANCE everybody who got down the well is back here (IntroCutscene's PlayReturn, run's third argument):
+	READY goes on into Layer 2, LEAVE FOR THE LOBBY pays what they carry and takes them home (ExtractionService.goHome).
 	Players who leave are dropped from the count. Players still loading hold the start for up to
 	LATE_JOIN_GRACE seconds, then join the staging area as soon as they arrive. Anyone who walks out
 	of the area, falls, or gets a new body is put back on the street.
@@ -79,7 +81,8 @@ local remote = ReplicatedStorage:FindFirstChild("StagingAction") or Instance.new
 remote.Name = "StagingAction"
 remote.Parent = ReplicatedStorage
 
-local phase = "Idle" -- Idle -> Open -> AllReady -> Closed
+local phase = "Idle" -- Idle -> Open -> AllReady -> Closed (-> Open again, once: back from Layer 2)
+local again = false -- the second time: the run is on, so classes, difficulty, equipment and the quota stay as they are
 local area = nil -- { spawns = { Vector3 }, centre = CFrame, half = Vector3, face = Vector3 } from HeadquartersBuilder
 local members = {} -- [player] = { char = Model?, ready = bool, picked = bool }
 local lastAction = {} -- [player] = os.clock()
@@ -147,12 +150,12 @@ local function setReady(plr, on)
 end
 
 local function add(plr)
-	if phase ~= "Open" or members[plr] or plr.Parent ~= Players then
+	if phase ~= "Open" or members[plr] or plr.Parent ~= Players or plr:GetAttribute("Extracted") then
 		return
 	end
-	members[plr] = { char = plr.Character, ready = false, picked = false }
+	members[plr] = { char = plr.Character, ready = false, picked = again }
 	plr:SetAttribute("StagingReady", nil)
-	plr:SetAttribute("StagingPicked", nil)
+	plr:SetAttribute("StagingPicked", again or nil)
 	-- (InStaging BEFORE InIntro: a screen that saw InIntro alone would start the cutscene)
 	plr:SetAttribute("InStaging", true)
 	plr:SetAttribute("InIntro", true) -- (TombGenerator and the monsters leave InIntro players alone)
@@ -226,8 +229,8 @@ HANDLERS.toggleGear = function(plr, m, id)
 	local ok, why = EquipmentService.toggle(plr, id)
 	if ok then
 		dirtyGear[plr] = true
-	elseif why then
-		notice(plr, why)
+	elseif why or again then
+		notice(plr, why or "YOU ALREADY HAVE WHAT YOU BROUGHT")
 	end
 end
 
@@ -329,10 +332,12 @@ end)
 --// THE STAGING AREA ---------------------------------------------
 -- Blocks until every player is ready (or the time limit). Returns the players to put in the cutscene.
 -- Safe: an error inside never keeps the game from starting (IntroCutscene pcalls it).
-function StagingService.run(stagingArea, list)
-	if phase ~= "Idle" then
+-- back: the second time, after Layer 2: Entrance
+function StagingService.run(stagingArea, list, back)
+	if phase ~= (back and "Closed" or "Idle") then
 		return {}
 	end
+	again = back or false
 	area = stagingArea
 	phase = "Open"
 	local endsAt = TIME_LIMIT > 0 and now() + TIME_LIMIT or nil
@@ -362,7 +367,7 @@ function StagingService.run(stagingArea, list)
 			lastKeep = os.clock()
 		end
 		for plr, m in pairs(members) do
-			if plr.Parent ~= Players then
+			if plr.Parent ~= Players or plr:GetAttribute("Extracted") then
 				remove(plr)
 			elseif keepCheck then
 				local char, _, hrp = aliveCharacter(plr)
@@ -403,7 +408,9 @@ function StagingService.run(stagingArea, list)
 	phase = "AllReady"
 	ClassService.lock()
 	DifficultyService.lock() -- (the host's pick; nobody picked = Normal)
-	QuotaService.diveStarted() -- (this quota's target is fixed now: players and difficulty are known)
+	if not again then
+		QuotaService.diveStarted() -- (this quota's target is fixed now: players and difficulty are known)
+	end
 	for plr in pairs(members) do
 		task.spawn(EquipmentService.depart, plr) -- (what's in their backpack is what they're taking)
 	end
@@ -446,6 +453,9 @@ function StagingService.run(stagingArea, list)
 	ReplicatedStorage:SetAttribute("StagingReadyCount", nil)
 	return cast
 end
+
+-- someone who got down Layer 2's well after the others (does nothing once the area has closed)
+StagingService.join = add
 
 -- is a player on the street right now? (for other scripts)
 function StagingService.isStaging(plr)

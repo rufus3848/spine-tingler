@@ -46,6 +46,10 @@
 	  RemoteEvent ReplicatedStorage.IntroJump (screen -> server, no arguments):
 	  "I pressed jump". The server ignores it unless that player is in the cutscene,
 	  alive, hasn't jumped yet and the jump is open; it's rate limited.
+
+BACK FROM LAYER 2: ENTRANCE (ServerStorage's PlayReturn, called by DeepCatacombs once everybody alive is down the well): a
+second headquarters, high above the catacombs, the same READY and the same jump, which ends in the next room instead of Room 1.
+ReplicatedStorage attribute StagingAgain is set the whole time.
 ]]
 
 local Players = game:GetService("Players")
@@ -80,6 +84,7 @@ local AUTO_JUMP = true -- true: everyone jumps together at JUMP_OPEN (the team a
 local JUMP_STAGGER = 0.12 -- (AUTO_JUMP) seconds between one player's jump and the next, so they tumble in one after another
 local JUMP_WAIT_LIMIT = 60 -- (AUTO_JUMP false) seconds after that: anyone who still hasn't pressed jump (AFK) is moved down (not jumped)
 local LAND_TIMEOUT = 7 -- seconds after a player's jump: not landed by then (stuck) = put down in Room 1
+local RETURN_HEIGHT = 600 -- studs above Layer 2 the second headquarters stands (well clear of everything)
 local REVEAL_DELAY = 0.4 -- black pause at the bottom after the last player has landed
 
 -- The jump's shape (the client reads these, so change them only here)
@@ -168,56 +173,8 @@ local function barrier(parent, cf)
 	end
 end
 
-local function buildScene(room)
-	-- Room 1's ceiling: one big slab called "Ceiling" (TombGenerator)
-	local ceiling
-	for _, d in ipairs(room:GetDescendants()) do
-		if d:IsA("BasePart") and d.Name == "Ceiling" and d.Size.X >= 60 and d.Size.Z >= 60 then
-			ceiling = d
-			break
-		end
-	end
-	if not ceiling then
-		warn("[Intro] Room 1 has no Ceiling part: the cutscene is off for this server")
-		return nil
-	end
-	local cc = ceiling.Position
-	local ceilingTop = cc.Y + ceiling.Size.Y / 2
-	local ceilingBottom = cc.Y - ceiling.Size.Y / 2
-	local hx, hz = cc.X + HOLE_OFFSET.X, cc.Z + HOLE_OFFSET.Z
-
-	-- the floor under the hole
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { room }
-	local hit = workspace:Raycast(Vector3.new(hx, ceilingBottom - 1, hz), up(-80), params)
-	local floorY = hit and hit.Position.Y or (ceilingBottom - 26)
-
-	-- 1. cut the hole in Room 1's ceiling (same stone, four pieces around the opening)
-	local pieces = slabWithHole(ceiling.Parent, "Ceiling", cc, ceiling.Size.X, ceiling.Size.Z, ceiling.Size.Y, hx, hz, HOLE_HALF, ceiling.Color, ceiling.Material)
-	for _, p in ipairs(pieces) do
-		p.MaterialVariant = ceiling.MaterialVariant
-		p.Reflectance = ceiling.Reflectance
-	end
-	ceiling:Destroy()
-
-	-- 2. clear anything hanging or standing in the way of the fall (lanterns, chains, roots, crates)
-	local overlap = OverlapParams.new()
-	overlap.FilterType = Enum.RaycastFilterType.Include
-	overlap.FilterDescendantsInstances = { room }
-	local colH = ceilingBottom - (floorY + 0.6)
-	local keep = { Floor = true, Wall = true, Ceiling = true, CornerPost = true, Lintel = true }
-	for _, p in ipairs(workspace:GetPartBoundsInBox(CFrame.new(hx, floorY + 0.6 + colH / 2, hz), Vector3.new(HOLE_HALF * 2 - 1, colH, HOLE_HALF * 2 - 1), overlap)) do
-		if not keep[p.Name] and p.Size.Magnitude < 40 then
-			local model = p:FindFirstAncestorWhichIsA("Model")
-			if model and model ~= room and model.Parent ~= nil and model:IsDescendantOf(room) and model:GetExtentsSize().Magnitude < 25 then
-				model:Destroy()
-			elseif p.Parent then
-				p:Destroy()
-			end
-		end
-	end
-
+-- the shaft and the headquarters above (hx, ceilingTop, hz). Returns the model, the middle of the hole and the staging area
+local function buildStreet(hx, hz, ceilingTop)
 	local streetY = ceilingTop + SHAFT_DEPTH
 	local hole = Vector3.new(hx, streetY, hz)
 
@@ -283,6 +240,62 @@ local function buildScene(room)
 
 	m.Parent = workspace
 
+	return m, hole, area
+end
+
+local function buildScene(room)
+	-- Room 1's ceiling: one big slab called "Ceiling" (TombGenerator)
+	local ceiling
+	for _, d in ipairs(room:GetDescendants()) do
+		if d:IsA("BasePart") and d.Name == "Ceiling" and d.Size.X >= 60 and d.Size.Z >= 60 then
+			ceiling = d
+			break
+		end
+	end
+	if not ceiling then
+		warn("[Intro] Room 1 has no Ceiling part: the cutscene is off for this server")
+		return nil
+	end
+	local cc = ceiling.Position
+	local ceilingTop = cc.Y + ceiling.Size.Y / 2
+	local ceilingBottom = cc.Y - ceiling.Size.Y / 2
+	local hx, hz = cc.X + HOLE_OFFSET.X, cc.Z + HOLE_OFFSET.Z
+
+	-- the floor under the hole
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { room }
+	local hit = workspace:Raycast(Vector3.new(hx, ceilingBottom - 1, hz), up(-80), params)
+	local floorY = hit and hit.Position.Y or (ceilingBottom - 26)
+
+	-- 1. cut the hole in Room 1's ceiling (same stone, four pieces around the opening)
+	local pieces = slabWithHole(ceiling.Parent, "Ceiling", cc, ceiling.Size.X, ceiling.Size.Z, ceiling.Size.Y, hx, hz, HOLE_HALF, ceiling.Color, ceiling.Material)
+	for _, p in ipairs(pieces) do
+		p.MaterialVariant = ceiling.MaterialVariant
+		p.Reflectance = ceiling.Reflectance
+	end
+	ceiling:Destroy()
+
+	-- 2. clear anything hanging or standing in the way of the fall (lanterns, chains, roots, crates)
+	local overlap = OverlapParams.new()
+	overlap.FilterType = Enum.RaycastFilterType.Include
+	overlap.FilterDescendantsInstances = { room }
+	local colH = ceilingBottom - (floorY + 0.6)
+	local keep = { Floor = true, Wall = true, Ceiling = true, CornerPost = true, Lintel = true }
+	for _, p in ipairs(workspace:GetPartBoundsInBox(CFrame.new(hx, floorY + 0.6 + colH / 2, hz), Vector3.new(HOLE_HALF * 2 - 1, colH, HOLE_HALF * 2 - 1), overlap)) do
+		if not keep[p.Name] and p.Size.Magnitude < 40 then
+			local model = p:FindFirstAncestorWhichIsA("Model")
+			if model and model ~= room and model.Parent ~= nil and model:IsDescendantOf(room) and model:GetExtentsSize().Magnitude < 25 then
+				model:Destroy()
+			elseif p.Parent then
+				p:Destroy()
+			end
+		end
+	end
+
+	-- 3-5. everything above it
+	local m, hole, area = buildStreet(hx, hz, ceilingTop)
+
 	-- the room the players land in, and which way they should face (into the room)
 	local land = Vector3.new(hx, floorY + 3, hz)
 	local face = Vector3.new(cc.X - hx, 0, cc.Z - hz)
@@ -307,6 +320,33 @@ local function buildScene(room)
 		area = area,
 	}
 end
+
+-- the second headquarters: its shaft goes nowhere (a hidden floor stops the fall behind the black screen)
+local backScene = nil
+local function buildReturn()
+	if backScene then
+		return
+	end
+	local old = workspace:FindFirstChild("IntroStreet")
+	if old then
+		old:Destroy() -- (Room 1's: long empty. The screens look for this name)
+	end
+	local top = ReplicatedStorage:GetAttribute("DeepOrigin") + up(RETURN_HEIGHT)
+	local m, hole, area = buildStreet(top.X, top.Z, top.Y)
+	part(m, "Catch", Vector3.new(60, 4, 60), CFrame.new(top - up(30)), Color3.new(), Enum.Material.Slate, { Transparency = 1, CastShadow = false })
+	area.coffins = {} -- (one coffin each a run)
+	backScene = { hole = hole, ceilingTop = top.Y, ceilingBottom = top.Y - 2, area = area, model = m, again = true }
+	dprint("the second headquarters is built")
+end
+-- (as soon as the well breaks open: it has to have reached every screen by the time they're down it)
+ReplicatedStorage:GetAttributeChangedSignal("DeepOpenAt"):Connect(function()
+	if ENABLED and ReplicatedStorage:GetAttribute("DeepOpenAt") then
+		local ok, err = pcall(buildReturn)
+		if not ok then
+			warn("[Intro] couldn't build the second headquarters: " .. tostring(err))
+		end
+	end
+end)
 
 task.spawn(function()
 	if not ENABLED then
@@ -509,26 +549,11 @@ local function putDown(plr, s)
 	end
 end
 
-local function playIntro(list)
-	-- only ever once per server, and never on top of a game that is already going
-	if played or not ENABLED or ReplicatedStorage:GetAttribute("GameRunning") then
-		return false
-	end
-	played = true
-
-	-- wait (a little) for the street if the server is still building it
-	local t = os.clock()
-	while not scene and os.clock() - t < 15 do
-		task.wait(0.2)
-	end
-	if not scene then
-		warn("[Intro] no street to play the cutscene in: starting the game without it")
-		return false
-	end
-
+-- the staging area, the jump and the landing, in `scene`
+local function perform(list)
 	-- first the staging area: everyone free on the street until the whole team is READY
 	-- (StagingService). Whoever is on the street when it closes is who jumps.
-	local okStaging, staged = pcall(StagingService.run, scene.area, list)
+	local okStaging, staged = pcall(StagingService.run, scene.area, list, scene.again)
 	if okStaging and type(staged) == "table" then
 		list = staged
 	else
@@ -692,6 +717,20 @@ local function playIntro(list)
 	table.sort(landed, function(a, b)
 		return a.plr.UserId < b.plr.UserId
 	end)
+	if scene.again then
+		-- (the room is nowhere near the shaft: fetch it while the screens are black)
+		local waiting = #landed
+		for _, e in ipairs(landed) do
+			task.spawn(function()
+				pcall(e.plr.RequestStreamAroundAsync, e.plr, scene.land, 4)
+				waiting -= 1
+			end)
+		end
+		local t2 = os.clock()
+		while waiting > 0 and os.clock() - t2 < 4.5 do
+			task.wait(0.1)
+		end
+	end
 	local right = scene.face:Cross(Vector3.yAxis)
 	for i, e in ipairs(landed) do
 		local k = i - (#landed + 1) / 2
@@ -712,6 +751,53 @@ local function playIntro(list)
 	return true
 end
 
+local function playIntro(list)
+	-- only ever once per server, and never on top of a game that is already going
+	if played or not ENABLED or ReplicatedStorage:GetAttribute("GameRunning") then
+		return false
+	end
+	played = true
+
+	-- wait (a little) for the street if the server is still building it
+	local t = os.clock()
+	while not scene and os.clock() - t < 15 do
+		task.wait(0.2)
+	end
+	if not scene then
+		warn("[Intro] no street to play the cutscene in: starting the game without it")
+		return false
+	end
+
+	return perform(list)
+end
+
+-- back from Layer 2: Entrance. land = where in the next room they come out
+local returned = false
+local function playReturn(list, land)
+	if ReplicatedStorage:GetAttribute("StagingAgain") then
+		for _, plr in ipairs(list) do -- (down the well after the others: up they come too, if there's still time)
+			StagingService.join(plr)
+		end
+		return true
+	end
+	if returned or not ENABLED then
+		return false
+	end
+	returned = true
+	buildReturn()
+	scene = backScene
+	local look = land.LookVector * Vector3.new(1, 0, 1)
+	scene.land, scene.face = land.Position, look.Magnitude > 0.1 and look.Unit or Vector3.new(0, 0, -1)
+	for _, name in ipairs({ "IntroT0", "IntroJumpOpen", "IntroJumpBy" }) do
+		ReplicatedStorage:SetAttribute(name, nil) -- (the screens wait for the new times)
+	end
+	ReplicatedStorage:SetAttribute("StagingAgain", true)
+	local ok = perform(list)
+	ReplicatedStorage:SetAttribute("StagingAgain", nil)
+	task.delay(5, scene.model.Destroy, scene.model)
+	return ok
+end
+
 Players.PlayerRemoving:Connect(function(plr)
 	lastRequest[plr] = nil
 	clearPlayer(plr)
@@ -719,42 +805,47 @@ end)
 
 -- BruteAI calls this when the game should start. It returns when the players are
 -- standing in Room 1 (or straight away if there is no cutscene). It never throws.
-local playFunction = Instance.new("BindableFunction")
-playFunction.Name = "PlayIntro"
-playFunction.OnInvoke = function(list)
-	local ok, result = pcall(playIntro, typeof(list) == "table" and list or {})
-	if not ok then
-		warn("[Intro] the cutscene broke, starting the game anyway: " .. tostring(result))
-		-- put everybody back on their feet in Room 1, wherever they ended up
-		local state = current or {}
-		current = nil
-		jumpOpenAt = math.huge
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr:GetAttribute("InIntro") then
-				local char, hum, hrp = aliveCharacter(plr)
-				local s = state[plr]
-				if s then
-					pcall(releaseBody, plr, s, true)
-				end
-				if char and hum and hrp then
-					hrp.Anchored = false
-					if scene then
-						hrp.AssemblyLinearVelocity = Vector3.zero
-						char:PivotTo(CFrame.lookAt(scene.land, scene.land + scene.face))
+local function callable(name, play)
+	local playFunction = Instance.new("BindableFunction")
+	playFunction.Name = name
+	playFunction.OnInvoke = function(list, land)
+		local ok, result = pcall(play, typeof(list) == "table" and list or {}, land)
+		if not ok then
+			ReplicatedStorage:SetAttribute("StagingAgain", nil)
+			warn("[Intro] the cutscene broke, starting the game anyway: " .. tostring(result))
+			-- put everybody back on their feet in Room 1, wherever they ended up
+			local state = current or {}
+			current = nil
+			jumpOpenAt = math.huge
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr:GetAttribute("InIntro") then
+					local char, hum, hrp = aliveCharacter(plr)
+					local s = state[plr]
+					if s then
+						pcall(releaseBody, plr, s, true)
 					end
-					if hum.WalkSpeed == 0 then
-						hum.WalkSpeed = game:GetService("StarterPlayer").CharacterWalkSpeed
-						hum.JumpPower = game:GetService("StarterPlayer").CharacterJumpPower
-						hum.JumpHeight = game:GetService("StarterPlayer").CharacterJumpHeight
+					if char and hum and hrp then
+						hrp.Anchored = false
+						if scene then
+							hrp.AssemblyLinearVelocity = Vector3.zero
+							char:PivotTo(CFrame.lookAt(scene.land, scene.land + scene.face))
+						end
+						if hum.WalkSpeed == 0 then
+							hum.WalkSpeed = game:GetService("StarterPlayer").CharacterWalkSpeed
+							hum.JumpPower = game:GetService("StarterPlayer").CharacterJumpPower
+							hum.JumpHeight = game:GetService("StarterPlayer").CharacterJumpHeight
+						end
+						hum.AutoRotate = true
 					end
-					hum.AutoRotate = true
+					clearPlayer(plr)
 				end
-				clearPlayer(plr)
 			end
+			ReplicatedStorage:SetAttribute("IntroState", "Done")
+			return false
 		end
-		ReplicatedStorage:SetAttribute("IntroState", "Done")
-		return false
+		return result
 	end
-	return result
+	playFunction.Parent = ServerStorage
 end
-playFunction.Parent = ServerStorage
+callable("PlayIntro", playIntro)
+callable("PlayReturn", playReturn)

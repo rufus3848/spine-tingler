@@ -12,7 +12,8 @@
 	the body is gets checked here) that wakes it, once, for everybody. The fifth starts the countdown.
 
 	THE WAY DOWN is always in the first chamber: the capped well everybody walks past on the way in. When the countdown ends
-	the capstone falls in and there's a ladder. Going down it puts you in the next room.
+	the capstone falls in and there's a ladder. Once everybody alive is down it, the team is brought up to the headquarters
+	(IntroCutscene's PlayReturn): ready up again and it's the jump into the next room, or leave for the lobby.
 
 	NO CREATURES here yet (Biomes.ONLY.Catacombs is empty: every monster script asks it). To add one: list it there, and move it
 	along DeepLayout's arms (layout:node(x, y).arms), as CaveNav does in the caves.
@@ -321,7 +322,7 @@ local function someoneLeft(self)
 end
 
 local function goDown(self)
-	local n = 0
+	local team = {}
 	for plr, l in self.leaving do
 		if l.going then
 			continue
@@ -331,18 +332,36 @@ local function goDown(self)
 			plr:SetAttribute("DeepWaiting", nil)
 			plr:SetAttribute("DeepLeaving", now()) -- (dark again)
 		end
-		local side = n * 4 - 6 -- (next to each other, not inside)
-		n += 1
-		task.delay(BLACK, function()
-			if l.hrp.Parent then
-				self.descend(plr, l.char)
-				l.char:PivotTo(l.char:GetPivot() * CFrame.new(side, 0, 0))
-				l.hrp.Anchored = false
-				l.hrp.AssemblyLinearVelocity = Vector3.zero
-			end
-			self.leaving[plr] = nil
-		end)
+		table.insert(team, { plr = plr, l = l })
 	end
+	if #team == 0 then
+		return
+	end
+	task.delay(BLACK, function()
+		-- into the next room first (so Layer 2 is behind them, whatever happens)...
+		local list, land = {}, nil
+		for n, e in team do
+			local l = e.l
+			if l.hrp.Parent then
+				self.descend(e.plr, l.char)
+				land = land or l.char:GetPivot()
+				l.char:PivotTo(l.char:GetPivot() * CFrame.new((n - 1) * 4 - 6, 0, 0)) -- (next to each other, not inside)
+				table.insert(list, e.plr)
+			end
+			self.leaving[e.plr] = nil
+		end
+		-- ...and from there up to the headquarters. Comes back when they've jumped down again, or at once if it can't be done
+		local back = ServerStorage:FindFirstChild("PlayReturn")
+		if back and #list > 0 then
+			pcall(back.Invoke, back, list, land)
+		end
+		for _, e in team do
+			if e.l.hrp.Parent then
+				e.l.hrp.Anchored = false
+				e.l.hrp.AssemblyLinearVelocity = Vector3.zero
+			end
+		end
+	end)
 end
 
 local function watchShaft(self)
