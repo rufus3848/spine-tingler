@@ -387,7 +387,9 @@ local function step(c, dt)
 		end
 	elseif c.state == "Waking" then
 		-- the grace: still stone; then, the first moment nobody is looking, it's alive
-		if os.clock() - c.woke >= Difficulty.wait(GRACE) and not seenAt(c.cf, model) then
+		local ready = os.clock() - c.woke >= Difficulty.wait(GRACE)
+		model:SetAttribute("Waking", not ready) -- (WarningClient)
+		if ready and not seenAt(c.cf, model) then
 			CultistModel.setStone(model, false)
 			model:SetAttribute("Pose", CultistModel.HUNT_POSES[rng:NextInteger(1, #CultistModel.HUNT_POSES)])
 			c.state = "Hunt"

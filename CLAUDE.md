@@ -141,10 +141,11 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 ## The cave encounter: the Watcher, then the Demon (20 Dec 2026; replaced Dig and the old wandering Demon)
 - Every number and sound id: `ReplicatedStorage.EncounterConfig`. Cave rooms 60, 70, 80, 90, 150, 160... once each per run
   (FIRST_ROOM, EVERY). Passing a due room during another encounter (or within REST 12 s of one) makes it wait, not skip.
-- `ServerScriptService.EncounterAI`, one state machine, one encounter at a time: Warning (cough + "don't move" whisper 2.1 s, drone 0.5 s) > Observe
+- `ServerScriptService.EncounterAI`, one state machine, one encounter at a time: Warning (cough 2.1 s, drone 0.5 s) > Observe
   (4 s; the first SETTLE 0.7 s is for stopping) > Released, or Scare (a SNAP of nothing, the lunge, HUSH; EVERYONE in it, never damage) > Grace (5 s) > Chase <> Kill >
   Leaving > Idle. In it = everyone within TOGETHER (1) room of whoever walked in. Judged by the server on movement only
   (MOVE_LIMIT / SPEED_LIMIT); crouching isn't needed (owner's decision, 20 Dec).
+  Time to stop, first cough to first judged step: 3.3 s on his first appearance in a run, down to 1.7 s by the 9th (`watcherTiming`; owner's number, 24 Dec: it was 1 s).
 - The chase lasts CHASE_SHORT-CHASE_LONG by how far they got in the grace; its speed is whatever closes the gap to LOSE_GAP by then,
   never under SPEED_MIN (39.5; sprint is 38). Kill = `KilledBy = "Demon"` + Health 0 at KILL.strike (downed, revive, spectating as usual).
 - Staging (WatcherClient): the server sends floor points every 3 studs down the tunnel both ways ("here"); he appears at the farthest one in sight (up to
@@ -157,6 +158,10 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   then everything at once and total silence, and again. Quiet on purpose (about 0.01-0.03 heard). The Watcher's cough and whisper are tuned to about
   twice that (cough 0.04) or below it (whisper, about 0.02), so you have to listen for them: keep that ratio if you change either (MAD_LOUD,
   EncounterConfig.SOUNDS). Every FALSE_COUGH 18-40 s the EXACT WatcherCough plays from the exact same place (COUGH_AT) with no Watcher: change one, change both.
+- WARNING WORDS (24 Dec 2026): `ReplicatedStorage.WarningText.flicker(text, seconds, wild)` scratches words on the screen from strokes (Path2D, no font, no image; a new
+  letter = a line in GLYPHS). `WarningClient` shows RUN AWAY while you can SEE a creature in its wind-up (`ABOUT_TO`: tag, attribute, values): Brute, Demon, Mimic,
+  Dormeur, Cultist (`Waking`), WallCrawler (`WarnAt`), Asper (tag and `Clip` set on the client's own rig). A new creature = a tag, an attribute, a line there. The Fright and the
+  Host have no wind-up. WatcherClient shows DONT MOVE (`wild`) itself, from the black until he has gone or somebody moves.
 - After a pass WatcherClient eases everything back over FADE 5.5 s by itself and ignores the server's "end" meanwhile.
 - Remote `Encounter` (server -> client only): "warning" | "here" | "pass" | "scare" | "kill" | "end". Player attribute `Adrenaline` (server time until which
   stamina doesn't drain; SpinetinglerSprint also refills it when set). `workspace.Demon` (tag `Demon`) is one invisible `Root` part with State, T0,

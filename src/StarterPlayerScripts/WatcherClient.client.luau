@@ -5,7 +5,7 @@
 	everything and keeps the time), ReplicatedStorage > EncounterConfig, CreatureRig, WatcherClipData and CreatureRigs.Watcher.
 
 	Everyone in an encounter gets their own Watcher, on their own screen, down the tunnel from their own eyes:
-	- A dying man's cough behind you, among the cave's own noises, "don't move" whispered in your ear, half a second of drone, then nothing at all.
+	- A dying man's cough behind you, among the cave's own noises, half a second of drone, then nothing at all.
 	- The dark blinks, and he is far down the tunnel, looking at you. The whole game goes quiet but your own heart.
 	  Every time the light fails he's closer, until he's right in front of you. Your view closes in on him.
 	- You kept still: he folds up backwards into the dark. Then something breathes out behind you, while your eyes, the
@@ -27,6 +27,7 @@ local C = require(ReplicatedStorage:WaitForChild("EncounterConfig"))
 local CreatureRig = require(ReplicatedStorage:WaitForChild("CreatureRig"))
 local Sounds = require(ReplicatedStorage:WaitForChild("EncounterSound"))
 local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
+local WarningText = require(ReplicatedStorage:WaitForChild("WarningText"))
 local remote = ReplicatedStorage:WaitForChild("Encounter")
 
 --// CONFIG ------------------------------------------------------
@@ -341,12 +342,8 @@ local function update(dt)
 	if w.phase == "Warning" then
 		-- behind you, wherever you turn
 		w.mouth.CFrame = camera.CFrame * CFrame.new(C.COUGH_AT * Vector3.new(w.side, 1, 1))
-		local dark = math.clamp((t - C.COUGH) / C.DRONE, 0, 1)
-		if not w.whispered and t >= C.WHISPER then
-			w.whispered = true
-			w.sounds.whisper = Sounds.play("WatcherWhisper", SoundService)
-		end
-		if not w.droned and t >= C.COUGH then
+		local dark = math.clamp((t - w.cough) / C.DRONE, 0, 1)
+		if not w.droned and t >= w.cough then
 			w.droned = true
 			w.sounds.drone = Sounds.play("WatcherDrone", SoundService)
 			Sounds.hush(0, C.DRONE)
@@ -355,9 +352,10 @@ local function update(dt)
 			e.BackgroundTransparency = 1 - 0.85 * dark
 		end
 		grade.Saturation, grade.Brightness, grade.Contrast = -0.5 * dark, -0.06 * dark, 0.1 * dark
-		local over = t - (C.COUGH + C.DRONE)
+		local over = t - (w.cough + C.DRONE)
 		if over >= 0 then
 			black.BackgroundTransparency = 0 -- pitch black, and not a sound
+			WarningText.flicker("DONT MOVE", 0.12, true) -- (from here until he has gone, or somebody moves)
 		end
 		if over >= C.DARK and w.ahead then
 			w.phase = "Here"
@@ -447,6 +445,7 @@ local function update(dt)
 			end
 		else
 			stare(serverTime() - w.hereT0)
+			WarningText.flicker("DONT MOVE", 0.12, true)
 		end
 	end
 	if w.face and W then
@@ -458,13 +457,13 @@ end
 --// WHAT THE SERVER SAYS ------------------------------------------------
 local ON = {}
 
-function ON.warning(id, t0)
+function ON.warning(id, t0, cough)
 	cleanup()
 	if not UIState.gameplay() then
 		return
 	end
 	camera = workspace.CurrentCamera
-	W = { id = id, t0 = t0, phase = "Warning", parts = {}, sounds = {}, lights = {}, nextBeat = C.DARK, beatAt = 0, step = 1, darkUntil = C.DARK + BLINK, side = rng:NextNumber() < 0.5 and -1 or 1 }
+	W = { id = id, t0 = t0, phase = "Warning", parts = {}, sounds = {}, lights = {}, nextBeat = C.DARK, beatAt = 0, step = 1, darkUntil = C.DARK + BLINK, side = rng:NextNumber() < 0.5 and -1 or 1, cough = type(cough) == "number" and cough or C.COUGH }
 	local headRest = ReplicatedStorage.CreatureRigs.Watcher:FindFirstChild("Head", true)
 	-- (the middle of its face, from the head bone: the bone's rest frame is all position here)
 	local rest = CFrame.identity

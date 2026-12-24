@@ -5,7 +5,7 @@
 	and StarterPlayerScripts > WatcherClient / DemonClient (which show it).
 
 	THE ENCOUNTER, in order:
-	  Warning   a dying man's cough behind you, hidden in the noises of the cave, a whisper in your ear ("don't move"), then a drone, cut dead
+	  Warning   a dying man's cough behind you, hidden in the noises of the cave, then a drone, cut dead
 	  Observe   darkness. Then he is far down the tunnel, looking at you, for OBSERVE seconds. Every time the light
 	            fails, he is closer. Stop, and don't move
 	  (passed)  he's gone. Then something breathes out behind you
@@ -28,13 +28,18 @@ C.TOGETHER = 1 -- players within this many rooms of whoever walked in are in it 
 -- The Watcher (seconds)
 C.COUGH = 2.1
 C.COUGH_AT = Vector3.new(5, -0.3, 8) -- where the cough comes from: behind you, to one side or the other (the false alarms too)
-C.WHISPER = 0.8 -- when the whisper starts, under the cough (you hear the words about 0.6 s later)
 C.DRONE = 0.5
 C.OBSERVE = 4
 C.SETTLE = 0.7 -- of those four seconds, how long you have to stop before it judges you
 C.MOVE_LIMIT = 1.1 -- studs: further than this from where you were when it started judging = you moved
 C.SPEED_LIMIT = 2.2 -- studs a second: faster than this = you moved (a crouched step is 7)
 C.DARK = 0.25 -- how long it's pitch black and silent before he's there
+-- Each time he comes in a run you get less warning: the drone cuts the cough off sooner and he judges sooner.
+-- From COUGH + DRONE + SETTLE (3.3 s to stop) on his first appearance down to these by appearance RAMP_TO (and no lower)
+-- (at the hardest: 0.5 + DRONE 0.5 + 0.7 = 1.7 s to stop)
+C.COUGH_MIN = 0.5
+C.SETTLE_MIN = 0.7 -- (must stay above DARK: he has to be there before anyone is judged)
+C.RAMP_TO = 9 -- (there are 9 Watcher rooms in a run: only the last is at the hardest)
 C.WATCHER_FAR = 30 -- studs down the tunnel he first stands (nearer if it bends before that)
 C.CLOSER = { { 1.5, 1.95, 0.62 }, { 2.5, 2.85, 0.36 }, { 3.35, 3.55, 0 } } -- when the light fails (between these seconds) and how much of the distance is left after
 C.WATCHER_DISTANCE = 6.5 -- studs: as close as he comes (and where his jumpscare starts: it's animated for exactly this)
@@ -80,20 +85,18 @@ C.REST = 12 -- and at least this long before the next encounter (run past one wh
 -- KILL.hit, KILL.strike): change a `start` and it goes out of step.
 C.LOUDNESS = 1 -- all of it, up or down (a limiter stops it crackling; the rest of the game has its own volume)
 C.SOUNDS = {
-	-- (these three are only a little louder than the cave's own muttering, SpinetinglerAmbience: you have to be listening)
+	-- (the cough is only a little louder than the cave's own muttering, SpinetinglerAmbience: you have to be listening)
 	WatcherCough = {
 		{ 9116461801, 0.15, speed = 0.8, start = 0.3, length = 1.75, echo = true }, -- a man coughing his lungs up, slowed
 		{ 9126167604, 0.05, speed = 0.72, start = 1.2, length = 1.5, echo = true }, -- wet, underneath it
 		{ 9120659004, 0.6, speed = 0.85, delay = 1.5, length = 0.8 }, -- and the wheeze trying to get its air back
 	},
-	WatcherWhisper = { { 116162208114087, 0.05 } }, -- "don't move" (made for this: no library has it)
 	WatcherDrone = { -- everything sucked out of the room, then cut off
 		{ 9126102694, 0.5, start = 1.2, length = 0.5 },
 		{ 9112840575, 1.2, start = 2, length = 0.5 },
 	},
 	WatcherAppear = { { 9120575390, 1, speed = 0.9, echo = true } }, -- a bowed waterphone
 	WatcherCloser = { -- the light fails
-		{ 1841354419, 1.3, start = 0.3, length = 1.1, echo = true }, -- a low hit
 		{ 9119560180, 4, speed = 0.8 }, -- wet bones
 		{ 9116271264, 0.9, speed = 0.9 }, -- the bulb
 	},
@@ -142,6 +145,12 @@ C.SOUNDS = {
 }
 --// END CONFIG --------------------------------------------------
 
+-- the cough and settle times for his `n`th appearance this run (1 = first), easing to the minimums by RAMP_TO
+function C.watcherTiming(n)
+	local k = math.clamp((n - 1) / (C.RAMP_TO - 1), 0, 1)
+	return C.COUGH * (1 - k) + C.COUGH_MIN * k, C.SETTLE * (1 - k) + C.SETTLE_MIN * k -- (this form lands exactly on the minimums)
+end
+
 -- does an encounter wait in room `idx`? (the caller checks it's a cave)
 function C.isEncounterRoom(idx)
 	return idx >= C.FIRST_ROOM and idx % C.EVERY == 0
@@ -169,6 +178,13 @@ end
 assert(C.SPEED_MIN > C.SPRINT, "the Demon must be faster than a sprinting player")
 assert(C.isEncounterRoom(60) and not C.isEncounterRoom(50) and not C.isEncounterRoom(61) and C.isEncounterRoom(150), "encounter rooms")
 assert(C.CLOSER[#C.CLOSER][2] < C.OBSERVE and C.DARK < C.SETTLE, "he must be there before anyone is judged, and arrive in time")
+do
+	local c1, s1 = C.watcherTiming(1)
+	local c9, s9 = C.watcherTiming(99)
+	local c3, s3 = C.watcherTiming(3)
+	assert(c1 == C.COUGH and s1 == C.SETTLE and c9 == C.COUGH_MIN and s9 == C.SETTLE_MIN and c3 < c1 and c3 > c9 and s3 <= s1 and s3 >= s9, "watcher ramp")
+	assert(C.SETTLE_MIN > C.DARK and C.COUGH_MIN > 0, "he must be there before anyone is judged")
+end
 assert(C.hesitation(C.BEHIND) == 1 and C.hesitation(500) == 0, "hesitation")
 
 return C

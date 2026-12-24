@@ -198,6 +198,7 @@ local function stepHim(dt)
 		local rig = CreatureRig.new("Asper", workspace)
 		him = { rig = rig, cf = want, phase = 0, beat = 0 }
 		him.lampAt, him.light = lamp(rig, 0, 9)
+		rig.model:AddTag("Asper") -- (WarningClient: only the real one, never a vision)
 	end
 	local rig = him.rig
 	local jump = (want.Position - him.cf.Position).Magnitude > 22
@@ -206,6 +207,7 @@ local function stepHim(dt)
 	him.cf = cf
 	if him.clip ~= told.clip or him.clipAt ~= told.clipAt then
 		him.clip, him.clipAt = told.clip, told.clipAt
+		rig.model:SetAttribute("Clip", told.clip)
 		rig:play(told.clip, { fade = jump and 0 or 0.22, at = math.max(0, now() - told.clipAt), restart = true })
 	end
 	rig.gaze = WATCHES[told.clip] and cam().CFrame.Position or nil

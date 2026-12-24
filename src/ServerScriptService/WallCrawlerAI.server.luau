@@ -95,6 +95,7 @@ local scareRemote = remote("WallCrawlerScare") -- server -> the victim only: the
 local marker = Instance.new("Folder")
 marker.Name = "WallCrawler"
 marker:SetAttribute("State", "Dormant")
+marker:AddTag("WallCrawler") -- (WarningClient)
 marker.Parent = workspace
 
 local function R(a, b)
@@ -321,6 +322,7 @@ local function runAttack(target, spot)
 	-- 1. WARNING: scraping and cracking in the wall
 	local range = spot.behind and BEHIND_WARN_TIME or WARN_TIME
 	local warnTime = R(range[1], range[2])
+	marker:SetAttribute("WarnAt", P + N * 0.5)
 	marker:SetAttribute("State", "Warn")
 	event:FireAllClients({ kind = "Warn", id = id, pos = P, normal = N, time = warnTime, behind = spot.behind })
 	task.wait(math.max(0, warnTime - AIM_LOCK))

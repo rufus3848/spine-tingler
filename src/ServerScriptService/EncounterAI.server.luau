@@ -46,6 +46,7 @@ local lastId = 0
 local restUntil = 0 -- no new encounter before this (os.clock)
 local done = {} -- [room number] = its encounter has happened this run
 local waiting = {} -- [room number] = someone walked in while another encounter was going on
+local appearances = 0 -- times he has come this run (each one gives less warning: C.watcherTiming)
 
 local function log(...)
 	print("[Encounter]", ...)
@@ -271,7 +272,7 @@ end
 function STEP.Warning(t)
 	if not anyoneLeft() then
 		finish("nobody left in it")
-	elseif t >= C.COUGH + C.DRONE then
+	elseif t >= E.cough + C.DRONE then
 		enter("Observe")
 		for plr in pairs(E.who) do
 			local hrp = alive(plr)
@@ -302,7 +303,7 @@ function STEP.Observe(t)
 		finish("nobody left in it")
 		return
 	end
-	if t >= C.SETTLE then
+	if t >= E.settle then
 		for plr, info in pairs(E.who) do
 			local why = broke(plr, info)
 			if why then
@@ -436,9 +437,11 @@ local function start(plr, idx, force)
 		end
 	end
 	done[idx], waiting[idx] = true, nil
+	appearances += 1
+	E.cough, E.settle = C.watcherTiming(appearances)
 	enter("Warning")
-	log(("room %d: the Watcher comes for %d player(s)"):format(idx, n))
-	tell("warning", E.t0)
+	log(("room %d: the Watcher comes for %d player(s) (appearance %d: %.2f s to stop)"):format(idx, n, appearances, E.cough + C.DRONE + E.settle))
+	tell("warning", E.t0, E.cough)
 	return true
 end
 
@@ -494,6 +497,7 @@ rooms.ChildRemoved:Connect(function()
 		end
 		table.clear(done)
 		table.clear(waiting)
+		appearances = 0
 	end
 end)
 
