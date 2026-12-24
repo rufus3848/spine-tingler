@@ -5,7 +5,7 @@
 	(LocalScript, StarterPlayerScripts). Nothing has to be built by hand.
 
 	WHAT IT DOES:
-	- Builds a dark Paris street directly above Room 1 (ParisStreetBuilder), with an
+	- Builds the headquarters directly above Room 1 (HeadquartersBuilder; still called "the street" below), with an
 	  open sewer hole in the middle of the road. The hole is a real shaft: it goes
 	  straight down and comes out through Room 1's ceiling. Players really fall into
 	  the real tomb.
@@ -55,7 +55,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local RunService = game:GetService("RunService")
 local PhysicsService = game:GetService("PhysicsService")
 
-local ParisStreetBuilder = require(ServerScriptService:WaitForChild("ParisStreetBuilder"))
+local HeadquartersBuilder = require(ServerScriptService:WaitForChild("HeadquartersBuilder"))
 local StagingService = require(ServerScriptService:WaitForChild("StagingService"))
 local DifficultyService = require(ServerScriptService:WaitForChild("DifficultyService"))
 
@@ -262,8 +262,8 @@ local function buildScene(room)
 			 hz + rng:NextNumber(-4, 4)), Color3.fromRGB(26, 30, 22), Enum.Material.SmoothPlastic, { CanCollide = false, Transparency = 0.2 })
 	end
 
-	-- 4. the street around the hole, the buildings, the tower: the staging area (ParisStreetBuilder)
-	local area = ParisStreetBuilder.build(m, hole, HOLE_HALF, { part = part, slabWithHole = slabWithHole, barrier = barrier })
+	-- 4. the headquarters around the hole: the staging area (HeadquartersBuilder)
+	local area = HeadquartersBuilder.build(m, hole, HOLE_HALF, { part = part, slabWithHole = slabWithHole, barrier = barrier })
 
 	-- 5. steam and cold air breathing out of the hole, and the sounds' home
 	local mouth = part(m, "HoleMouth", Vector3.new(HOLE_HALF * 2, 0.2, HOLE_HALF * 2), CFrame.new(hole - up(1)), Color3.new(0, 0, 0), Enum.Material.SmoothPlastic, { Transparency = 1, CanCollide = false, CanQuery = false, CanTouch = false })

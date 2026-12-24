@@ -571,7 +571,7 @@ local function refreshMessage()
 	elseif remaining ~= nil then
 		bigLabel.Text = "EVERYONE IS DEAD"
 		bigLabel.Visible = true
-		subLabel.Text = "Returning to the main menu in " .. tostring(remaining) .. "..."
+		subLabel.Text = "Back to headquarters in " .. tostring(remaining) .. "..."
 		subLabel.Visible = true
 	elseif spectating and player:GetAttribute("DeepWaiting") then
 		local here, down = 0, 0

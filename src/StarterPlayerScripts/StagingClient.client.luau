@@ -1,31 +1,30 @@
 --[[
-	SPINETINGLER - The Paris staging area (each player's screen)
+	SPINETINGLER - The headquarters (each player's screen)
 	------------------------------------------------------------
-	LocalScript in StarterPlayer > StarterPlayerScripts. Works with StagingService (server) and the
-	street ParisStreetBuilder builds. Nothing to set up by hand.
+	LocalScript in StarterPlayer > StarterPlayerScripts. Works with StagingService (server) and the hall
+	HeadquartersBuilder builds. Nothing to set up by hand.
 
-	While the player's InStaging attribute is set (the server puts them on the street):
-	- the night air: dark blue sky, fog, a little moonlight, quiet city sounds (distant traffic, wind,
-	  now and then footsteps somewhere down the street or a far-off siren), the tower's searchlight
-	  turning;
-	- the EXPEDITION KIT on the street (built by ParisStreetBuilder, pressed with E / X / a tap): the
-	  CLASS LOCKERS on the left pavement, the GEAR BENCH on the right, the FIELD RADIO by the hole to
-	  report ready, and the chalk board listing the team. This screen relabels them for this player
-	  ("Take", "Put back", "Taken: NAME"...) and lights them; the server decides what a press does;
+	While the player's InStaging attribute is set (the server puts them in the headquarters):
+	- the hall's air and sounds; one lamp stutters, the red warning lights breathe;
+	- the stations (pressed with E / X / a tap): the CLASS BAYS, the equipment CABINETS and the quartermaster's
+	  COUNTER (both open this menu on the right page), the OBJECTIVE BOARD, and the FIELD TERMINAL to report
+	  ready. This screen writes their signs for this player; the server decides what a press does;
 	- you walk and look around normally (first person). The PREPARATION menu (TAB, or the button; Select
 	  on a controller) frees the mouse and holds the camera still while it's open; it has one tab per feature:
 	    CLASS  the five classes, who holds which (one player per class), yours marked
-	    GEAR   which two of your owned modifications you take down (saved to your profile)
+	    EQUIPMENT  what you own and what you take down with you
+	    SHOP   the quartermaster: equipment, upgrades, supplies and curios, paid in FUNDS
+	    OBJECTIVES  this expedition's three
 	    DIFFICULTY  your vote (one each, changeable until the team is ready); the votes per tier and
 	                who cast them; locks when the hole opens (most votes, a tie goes to the easier one)
 	  New features later = a new entry in TABS below (and a handler in StagingService);
-	- the TEAM bar at the bottom: everyone on the street, their class and READY / PREPARING, and the
+	- the TEAM bar at the bottom: everyone here, their class and READY / PREPARING, and the
 	  READY button (Y on a controller). Class and gear can't change while you're ready.
 	When the whole team is ready (ReplicatedStorage StagingState = "AllReady"): THE TEAM IS READY,
 	a deep boom, the hole glows red, the screen goes black, and IntroCutsceneClient takes over (this
 	screen waits for the cutscene's own black screen before it removes itself, so nothing shows in
 	between). Every request goes to the server (StagingAction), which checks it; this screen only
-	draws what the server says (player attributes Class, StagingReady, ModLoadout, ModOwned).
+	draws what the server says (player attributes Class, StagingReady, Bring, Gear..., Money).
 ]]
 
 local Players = game:GetService("Players")
@@ -42,16 +41,17 @@ local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
 local UIState = require(ReplicatedStorage:WaitForChild("UIState"))
 local ClassConfig = require(ReplicatedStorage:WaitForChild("ClassConfig"))
 local ClassUI = require(ReplicatedStorage:WaitForChild("ClassUI"))
-local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
+local EquipmentConfig = require(ReplicatedStorage:WaitForChild("EquipmentConfig"))
+local ObjectiveConfig = require(ReplicatedStorage:WaitForChild("ObjectiveConfig"))
 local DifficultyConfig = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 local make, tween, label = HorrorUI.make, HorrorUI.tween, HorrorUI.label
 
 --// CONFIG ------------------------------------------------------
-local LOCATION = "// RUE SANS NOM, 15e ARRONDISSEMENT  -  02:47"
-local TITLE = "THE STREET ABOVE"
-local SUBTITLE = "Class at the lockers, gear at the bench, break your coffin, then the radio."
+local LOCATION = "// SO FAR BELOW  -  LEVEL 0  -  02:47"
+local TITLE = "HEADQUARTERS"
+local SUBTITLE = "Pick a class, take your equipment, read the board, then report ready."
 local TOGGLE_KEYS = { [Enum.KeyCode.Tab] = true, [Enum.KeyCode.ButtonSelect] = true }
 local READY_KEYS = { [Enum.KeyCode.ButtonY] = true }
 local FADE_AFTER_ALL_READY = 2.2 -- seconds after THE TEAM IS READY before the screen goes black (server waits 3)
@@ -59,31 +59,30 @@ local FADE_AFTER_ALL_READY = 2.2 -- seconds after THE TEAM IS READY before the s
 -- the menu's tabs, in order (add new preparation features here)
 local TABS = {
 	{ id = "class", label = "CLASS" },
-	{ id = "gear", label = "GEAR" },
-	{ id = "shop", label = "SHOP" },
+	{ id = "gear", label = "EQUIPMENT" },
+	{ id = "shop", label = "SHOP", plain = true }, -- (plain: lays itself out, no scrolling list)
+	{ id = "objectives", label = "OBJECTIVES" },
 	{ id = "difficulty", label = "DIFFICULTY" },
 }
 
--- the night air on this screen only (put back when the street is left)
+-- the hall's air on this screen only (put back when the headquarters is left)
 local AIR = {
-	Ambient = Color3.fromRGB(30, 34, 46),
-	OutdoorAmbient = Color3.fromRGB(58, 66, 90),
-	Brightness = 1, -- moonlight (shadows from the moon)
-	ClockTime = 0.2,
-	FogStart = 0, -- (the tomb's black fog ends at 90 studs: it would hide the tower)
+	Ambient = Color3.fromRGB(52, 48, 46),
+	OutdoorAmbient = Color3.fromRGB(52, 48, 46),
+	Brightness = 0, -- (no sun or moon: it's underground)
+	ClockTime = 0,
+	FogStart = 0,
 	FogEnd = 100000,
 }
-local FOG = { Density = 0.26, Offset = 0.1, Color = Color3.fromRGB(44, 54, 80), Decay = Color3.fromRGB(18, 22, 36), Glare = 0, Haze = 1.6 }
+local FOG = { Density = 0.22, Offset = 0, Color = Color3.fromRGB(58, 50, 44), Decay = Color3.fromRGB(26, 20, 18), Glare = 0, Haze = 1 }
 -- the tomb's own screen effects, switched off up here and back on when the street is left
 local HIDE_EFFECTS = { "TombGrade", "TombFocus" }
 
 -- sounds (free, Creator Store: ProSoundEffects unless noted)
 local SOUNDS = {
-	city = { id = "rbxassetid://9112757705", volume = 0.16 }, -- city ambience, traffic far away (muffled below)
-	wind = { id = "rbxassetid://9125742262", volume = 0.12 }, -- airy wind
+	hall = { id = "rbxassetid://9125742262", volume = 0.14 }, -- air moving through the building
+	engine = { id = "rbxassetid://86237059218057", volume = 0.035 }, -- a generator, somewhere behind the walls
 	hole = { id = "rbxassetid://9125742111", volume = 0.5 }, -- cold air breathing out of the hole (at the hole)
-	siren = { id = "rbxassetid://9112871933", volume = 0.05 }, -- police sirens, very far off, now and then
-	steps = { id = "rbxassetid://74849259058998", volume = 0.5 }, -- footsteps somewhere down the street (Zeroolen83)
 	boom = { id = "rbxassetid://9113551995", volume = 0.9 }, -- the team is ready
 }
 --// END CONFIG --------------------------------------------------
@@ -116,14 +115,6 @@ local function setResetButton(on)
 	end)
 end
 
--- "chest=1,legs=3" -> { chest = 1, legs = 3 }
-local function parseOwned(s)
-	local t = {}
-	for id, tier in string.gmatch(s or "", "(%w+)=(%d)") do
-		t[id] = tonumber(tier)
-	end
-	return t
-end
 local function parseList(s)
 	local t = {}
 	for id in string.gmatch(s or "", "[^,]+") do
@@ -260,55 +251,21 @@ local function run()
 		tween(s, 3, { Volume = def.volume })
 		return s
 	end
-	local city = loop(SOUNDS.city)
-	make("EqualizerSoundEffect", { HighGain = -22, MidGain = -6, LowGain = 2 }, city) -- (far away, behind buildings)
-	loop(SOUNDS.wind)
-	local hole = ReplicatedStorage:GetAttribute("IntroHole")
+	loop(SOUNDS.hall)
+	make("EqualizerSoundEffect", { HighGain = -20, MidGain = -8, LowGain = 2 }, loop(SOUNDS.engine)) -- (through a wall)
 	local menuOpen = false -- (the PREPARATION menu; set further down)
 	local allReady = false -- (the whole team is ready: nothing can change any more)
-	local refreshStations -- (the street's kit, defined further down)
+	local refreshStations -- (the stations' signs, defined further down)
+	local dirty = true -- (redraw soon)
+	local function mark()
+		dirty = true
+	end
 	local street = workspace:FindFirstChild("IntroStreet")
 	local holePart = street and street:FindFirstChild("HoleMouth")
 	if holePart then
 		loop(SOUNDS.hole, holePart, { 6, 60 })
 	end
-	local stepPart = make("Part", { Name = "StagingSteps", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, Transparency = 1, Size = Vector3.one }, workspace)
-	local steps = make("Sound", { SoundId = SOUNDS.steps.id, Looped = true, Volume = 0, RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = 10, RollOffMaxDistance = 120 }, stepPart)
-	make("ReverbSoundEffect", { DecayTime = 2.2, WetLevel = -4 }, steps)
-	local siren = make("Sound", { SoundId = SOUNDS.siren.id, Looped = true, Volume = 0 }, soundFolder)
-	make("EqualizerSoundEffect", { HighGain = -18, MidGain = -8 }, siren)
-	local alive = true
-	task.spawn(function()
-		local rng = Random.new()
-		local holePos = holePart and holePart.Position or (hole or Vector3.zero)
-		while alive do
-			task.wait(rng:NextNumber(14, 30))
-			if not alive then
-				break
-			end
-			if rng:NextNumber() < 0.7 then
-				-- someone walking, somewhere just out of sight (behind the hoarding, past the fence)
-				local z = rng:NextNumber() < 0.5 and 70 or -75
-				stepPart.Position = holePos + Vector3.new(rng:NextNumber(-12, 12), 2, z)
-				steps.TimePosition = rng:NextNumber(0, 3)
-				steps:Play()
-				tween(steps, 0.8, { Volume = SOUNDS.steps.volume })
-				task.wait(rng:NextNumber(3, 6))
-				tween(steps, 1.2, { Volume = 0 })
-				task.wait(1.3)
-				steps:Stop()
-			else
-				siren:Play()
-				tween(siren, 4, { Volume = SOUNDS.siren.volume })
-				task.wait(rng:NextNumber(8, 14))
-				tween(siren, 5, { Volume = 0 })
-				task.wait(5)
-				siren:Stop()
-			end
-		end
-	end)
 	table.insert(cleanup, function()
-		alive = false
 		for _, s in ipairs(soundFolder:GetDescendants()) do
 			if s:IsA("Sound") then
 				tween(s, 0.6, { Volume = 0 })
@@ -321,23 +278,22 @@ local function run()
 		end
 		task.delay(0.7, function()
 			soundFolder:Destroy()
-			stepPart:Destroy()
 		end)
 	end)
 
-	--// the tower's searchlight
-	local beaconAngle = 0
-	conn(RunService.RenderStepped:Connect(function(dt)
-		beaconAngle += dt * 0.35
-		for _, beacon in ipairs(CollectionService:GetTagged("ParisBeacon")) do
-			if beacon:IsA("BasePart") and beacon.Parent then
-				local base = CFrame.new(beacon.Position) * CFrame.Angles(0, beaconAngle, 0) * CFrame.Angles(math.rad(-3), 0, 0)
-				for _, ray in ipairs(beacon.Parent:GetChildren()) do
-					local dir = ray:GetAttribute("Dir")
-					if ray:IsA("BasePart") and dir then
-						ray.CFrame = base * CFrame.new(0, 0, -dir * 212)
-					end
-				end
+	--// one tired lamp stutters, the warning lights breathe
+	conn(RunService.Heartbeat:Connect(function()
+		local t = os.clock()
+		for i, holder in ipairs(CollectionService:GetTagged("HeadquartersFlicker")) do
+			local l = holder:FindFirstChildWhichIsA("Light")
+			if l then
+				l.Enabled = math.noise(t * 5, i * 7.3) > -0.38
+			end
+		end
+		for i, holder in ipairs(CollectionService:GetTagged("HeadquartersWarning")) do
+			local l = holder:FindFirstChildWhichIsA("Light")
+			if l then
+				l.Brightness = 0.7 + 0.5 * math.sin(t * 1.6 + i)
 			end
 		end
 	end))
@@ -400,12 +356,13 @@ local function run()
 		Name = "Menu",
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -30, 0.46, 0),
-		Size = UDim2.fromOffset(450, 640),
+		Size = UDim2.fromOffset(700, 640),
 		ZIndex = 10,
 	})
 	HorrorUI.autoScale(menu, 1080, 0.6, 1.3)
 	HorrorUI.tag(menu, "// PREPARATION", { Position = UDim2.fromOffset(16, 10), Size = UDim2.new(1, -32, 0, 14), TextColor3 = C.bloodBright, ZIndex = 11 })
-	HorrorUI.tag(menu, "[TAB] CLOSE", { Position = UDim2.fromOffset(16, 10), Size = UDim2.new(1, -32, 0, 14), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 11 })
+	local closeBtn = make("TextButton", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 2), Size = UDim2.fromOffset(120, 28), BackgroundTransparency = 1, FontFace = F.tech, TextSize = 12, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 12,
+		Text = UserInputService.PreferredInput == Enum.PreferredInput.Touch and "CLOSE  X" or UserInputService.PreferredInput == Enum.PreferredInput.Gamepad and "[B] CLOSE" or "[TAB] CLOSE" }, menu)
 	local tabBar = make("Frame", { Position = UDim2.fromOffset(16, 30), Size = UDim2.new(1, -32, 0, 34), BackgroundTransparency = 1, ZIndex = 11 }, menu)
 	make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, tabBar)
 	local pages = make("Frame", { Position = UDim2.fromOffset(16, 74), Size = UDim2.new(1, -32, 1, -90), BackgroundTransparency = 1, ZIndex = 11, ClipsDescendants = true }, menu)
@@ -420,7 +377,9 @@ local function run()
 			b.BackgroundColor3 = on and C.crimson or C.black
 			tabPages[tid].Visible = on
 		end
-		tabPages[id].CanvasPosition = Vector2.zero -- (each tab opens at the top)
+		if tabPages[id]:IsA("ScrollingFrame") then
+			tabPages[id].CanvasPosition = Vector2.zero -- (each tab opens at the top)
+		end
 	end
 
 	-- a clickable card (sharp, thin border). Returns the button and its stroke.
@@ -537,124 +496,250 @@ local function run()
 		end
 	end
 
-	--// GEAR tab
+	--// EQUIPMENT tab: what comes with you, and what you own for good
+	local function money(n)
+		local str = tostring(math.floor(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse()
+		return "£" .. (str:sub(1, 1) == "," and str:sub(2) or str)
+	end
+	local function tierOf(def)
+		return def.attr and player:GetAttribute(def.attr) or def.from or 0
+	end
+	local function onLoan(id)
+		return id == "camera" and tierOf(EquipmentConfig.byId.camera) < 1 and ReplicatedStorage:GetAttribute("CameraLoan") == true
+	end
+	local function itemIcon(parent, props)
+		local img = make("ImageLabel", { BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit, ZIndex = 13 }, parent)
+		for k, v in pairs(props) do
+			img[k] = v
+		end
+		return img
+	end
+	-- the item's picture at `tier` (some of the older things have none: their first letter instead)
+	local function drawIcon(img, letter, def, tier)
+		local cell, sheet = EquipmentConfig.icon(def, tier), EquipmentConfig.ICONS
+		local loot = QuotaConfig.lootById[def.id]
+		cell = cell or (loot and loot.icon)
+		img.Image = cell and sheet.image or ""
+		if cell then
+			img.ImageRectSize = Vector2.one * sheet.cell
+			img.ImageRectOffset = Vector2.new(cell[1], cell[2]) * sheet.cell
+		end
+		letter.Text = cell and "" or def.name:sub(1, 1)
+	end
+	local function toolCount()
+		local n = 0
+		for _, c in ipairs({ player:FindFirstChildOfClass("Backpack") or false, player.Character or false }) do
+			for _, t in ipairs(c and c:GetChildren() or {}) do
+				n += t:IsA("Tool") and 1 or 0
+			end
+		end
+		return n
+	end
+	local openItem -- (set by the shop tab: shows one item)
+
 	builders.gear = function(page)
 		local head = label(page, "", F.heading, 18, C.text, { Size = UDim2.new(1, -8, 0, 24), LayoutOrder = 0, ZIndex = 12 })
-		local kit = label(page, "", F.tech, 11, C.muted, { Size = UDim2.new(1, -8, 0, 30), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, LayoutOrder = 1, ZIndex = 12 })
-		HorrorUI.tag(page, "// MODIFICATIONS  (BOUGHT IN THE LOBBY TERMINAL)", { Size = UDim2.new(1, -8, 0, 14), LayoutOrder = 2, TextColor3 = C.bloodBright, ZIndex = 12 })
+		local kit = label(page, "", F.tech, 12, C.muted, { Size = UDim2.new(1, -8, 0, 32), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, LayoutOrder = 1, ZIndex = 12 })
 		local cards = {}
-		for i, path in ipairs(ModificationConfig.PATHS) do
-			local b, stroke = card(page, 78, 10 + i)
-			label(b, path.section, F.tech, 10, C.bloodBright, { Position = UDim2.fromOffset(14, 8), Size = UDim2.fromOffset(200, 12), ZIndex = 13 })
-			label(b, path.name, F.title, 20, C.text, { Position = UDim2.fromOffset(14, 20), Size = UDim2.new(1, -150, 0, 24), ZIndex = 13 })
-			local detail = label(b, "", F.tech, 11, C.muted, { Position = UDim2.fromOffset(14, 46), Size = UDim2.new(1, -28, 0, 26), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 13 })
-			local status = label(b, "", F.techBold, 11, C.muted, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 10), Size = UDim2.fromOffset(140, 14), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
-			b.Activated:Connect(function()
-				if not b.Active then
-					return
-				end
-				local list = parseList(player:GetAttribute("ModLoadout"))
-				local at = table.find(list, path.id)
-				if at then
-					table.remove(list, at)
-				elseif #list >= ModificationConfig.MAX_EQUIPPED then
-					notify("BOTH SLOTS ARE FULL: TAKE ONE OFF FIRST")
-					return
-				else
-					table.insert(list, path.id)
-				end
-				send("gear", list)
-			end)
-			cards[path.id] = { b = b, stroke = stroke, status = status, detail = detail, path = path }
+		local function row(def, order, height)
+			local b, stroke = card(page, height, order)
+			local img = itemIcon(b, { Position = UDim2.fromOffset(10, (height - 56) / 2), Size = UDim2.fromOffset(56, 56) })
+			local letter = label(b, "", F.title, 30, C.dim, { Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0, 56, 1, 0), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 13 })
+			label(b, def.name, F.title, 20, C.text, { Position = UDim2.fromOffset(80, 8), Size = UDim2.new(1, -250, 0, 24), ZIndex = 13 })
+			local detail = label(b, "", F.body, 13, C.muted, { Position = UDim2.fromOffset(80, 32), Size = UDim2.new(1, -94, 0, height - 38), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 13 })
+			local status = label(b, "", F.techBold, 12, C.muted, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 12), Size = UDim2.fromOffset(160, 14), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
+			cards[def.id] = { b = b, stroke = stroke, status = status, detail = detail, def = def, img = img, letter = letter }
+			return b
+		end
+		HorrorUI.tag(page, "// BRING WITH YOU", { Size = UDim2.new(1, -8, 0, 14), LayoutOrder = 2, TextColor3 = C.bloodBright, ZIndex = 12 })
+		HorrorUI.tag(page, "// PERMANENT UPGRADES", { Size = UDim2.new(1, -8, 0, 14), LayoutOrder = 20, TextColor3 = C.bloodBright, ZIndex = 12 })
+		for i, def in ipairs(EquipmentConfig.SHOP) do
+			if def.carry or def.kind == "gear" then
+				local b = row(def, (def.carry and 2 or 20) + i, def.carry and 78 or 66)
+				b.Activated:Connect(function()
+					if def.carry and (tierOf(def) > 0 or onLoan(def.id)) then
+						if not myReady() then
+							send("toggleGear", def.id)
+						else
+							notify("CANCEL READY TO CHANGE EQUIPMENT")
+						end
+					else
+						openItem(def.id) -- (not owned, or an upgrade: the quartermaster has it)
+					end
+				end)
+			end
 		end
 		return function()
-			local owned = parseOwned(player:GetAttribute("ModOwned"))
-			local loadout = parseList(player:GetAttribute("ModLoadout"))
-			local keys = { player:GetAttribute("ModKey1") or "Q", player:GetAttribute("ModKey2") or "R" }
-			head.Text = ("LOADOUT:  %d / %d SLOTS"):format(#loadout, ModificationConfig.MAX_EQUIPPED)
-			kit.Text = ("STANDARD ISSUE (EVERYONE): SALVAGED AXE  -  FLASHLIGHT  -  MEDKITS x%d"):format(player:GetAttribute("Medkits") or ClassConfig.medkits(player:GetAttribute("Class")))
-			local ready = myReady()
+			local bring = parseList(player:GetAttribute("Bring"))
+			head.Text = ("CARRYING:  %d / %d SLOTS"):format(toolCount(), EquipmentConfig.slots(player))
+			kit.Text = ("EVERYONE HAS AN AXE AND A FLASHLIGHT. MEDKITS: %d (THEY TAKE NO SLOT). FLASK, CAMERA AND BEAR TAKE ONE EACH."):format(player:GetAttribute("Medkits") or ClassConfig.medkits(player:GetAttribute("Class")))
 			for id, c in pairs(cards) do
-				local tier = owned[id] or 0
-				local slot = table.find(loadout, id)
-				if tier < 1 then
-					c.status.Text = "NOT OWNED"
-					c.status.TextColor3 = C.dim
-					c.detail.Text = "Buy tier 1 at the modification terminal in the lobby."
-					c.stroke.Color = C.charcoal
-					c.b.Active = false
+				local tier, def = tierOf(c.def), c.def
+				drawIcon(c.img, c.letter, def, tier)
+				if def.carry then
+					local loan = onLoan(id)
+					local owned, taken = tier > 0 or loan, table.find(bring, id) ~= nil
+					c.detail.Text = loan and ("On loan for this expedition's objective: %d photographs. Buy your own for %d."):format(EquipmentConfig.CAMERA.loan, EquipmentConfig.CAMERA.film) or def.blurb
+					c.status.Text = not owned and "NOT OWNED: SHOP" or taken and "■ BRINGING IT" or loan and "BORROW IT" or "LEFT HERE"
+					c.status.TextColor3 = taken and C.bloodBright or C.muted
+					c.stroke.Color = taken and C.bloodBright or C.charcoal
 				else
-					local t = c.path.tiers[tier]
-					c.detail.Text = ("TIER %d / %d OWNED: %s"):format(tier, #c.path.tiers, t and t.name or "")
-					if slot then
-						c.status.Text = ("■ SLOT %d  [%s]"):format(slot, tostring(keys[slot]))
-						c.status.TextColor3 = C.bloodBright
-						c.stroke.Color = C.bloodBright
-					else
-						c.status.Text = ready and "LOCKED (READY)" or "EQUIP"
-						c.status.TextColor3 = C.muted
-						c.stroke.Color = C.charcoal
-					end
-					c.b.Active = not ready
-				end
-				for _, d in ipairs(c.b:GetDescendants()) do
-					if d:IsA("TextLabel") and d ~= c.status then
-						d.TextTransparency = tier < 1 and 0.55 or 0
-					end
+					local next = EquipmentConfig.nextPrice(id, tier)
+					c.detail.Text = def.stats[tier] or ""
+					c.status.Text = (tier > def.from and ("TIER %d"):format(tier - def.from) or "STANDARD") .. (next and "   " .. money(next) or "   MAX")
 				end
 			end
 		end
 	end
 
-	--// SHOP tab (the gear bench: QuotaConfig.SHOP, bought with FUNDS through ShopService)
-	local function money(n)
-		local str = tostring(math.floor(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse()
-		return "£" .. (str:sub(1, 1) == "," and str:sub(2) or str)
-	end
-	local SHOP_HEADS = { supply = "// SUPPLIES  (FOR THIS DIVE)", gear = "// GEAR  (YOURS FOR GOOD)", fun = "// FUN STUFF  (FOR THIS DIVE)" }
+	--// SHOP tab: the quartermaster (EquipmentConfig.SHOP, bought with FUNDS through ShopService)
 	builders.shop = function(page)
-		local head = label(page, "", F.heading, 18, C.text, { Size = UDim2.new(1, -8, 0, 24), LayoutOrder = 0, ZIndex = 12 })
-		local cards, order, lastKind = {}, 1, nil
-		for _, def in ipairs(QuotaConfig.SHOP) do
-			if def.kind ~= lastKind then
-				lastKind = def.kind
-				order += 1
-				HorrorUI.tag(page, SHOP_HEADS[def.kind], { Size = UDim2.new(1, -8, 0, 14), LayoutOrder = order, TextColor3 = C.bloodBright, ZIndex = 12 })
-			end
-			order += 1
-			local b, stroke = card(page, 56, order)
-			label(b, def.name, F.title, 20, C.text, { Position = UDim2.fromOffset(14, 6), Size = UDim2.new(1, -150, 0, 24), ZIndex = 13 })
-			label(b, def.blurb, F.body, 12, C.muted, { Position = UDim2.fromOffset(14, 32), Size = UDim2.new(1, -150, 0, 16), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 13 })
-			local price = label(b, "", F.title, 20, C.text, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 6), Size = UDim2.fromOffset(130, 24), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
-			local status = label(b, "", F.techBold, 10, C.muted, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 34), Size = UDim2.fromOffset(130, 14), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
+		local head = label(page, "", F.title, 26, C.text, { Size = UDim2.new(1, 0, 0, 28), ZIndex = 12 })
+		local bar = make("Frame", { Position = UDim2.fromOffset(0, 34), Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, ZIndex = 12 }, page)
+		make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, bar)
+		local list = make("ScrollingFrame", { Position = UDim2.fromOffset(0, 74), Size = UDim2.new(0, 330, 1, -74), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = C.blood, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ZIndex = 11 }, page)
+		make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+		local side = make("Frame", { Position = UDim2.fromOffset(344, 74), Size = UDim2.new(1, -344, 1, -74), BackgroundColor3 = C.black, BackgroundTransparency = 0.25, BorderSizePixel = 0, ZIndex = 11 }, page)
+		HorrorUI.stroke(side, C.charcoal, 1)
+
+		local shown, category = EquipmentConfig.SHOP[1].id, EquipmentConfig.CATEGORIES[1]
+		local rows, catButtons = {}, {}
+		for i, cat in ipairs(EquipmentConfig.CATEGORIES) do
+			local b = make("TextButton", { Size = UDim2.fromOffset(150, 28), BackgroundColor3 = C.black, AutoButtonColor = false, FontFace = F.button, TextSize = 15, TextColor3 = C.muted, Text = cat, LayoutOrder = i, ZIndex = 12 }, bar)
+			HorrorUI.stroke(b, C.charcoal, 1)
 			b.Activated:Connect(function()
-				if b.Active then
-					send("buy", def.id)
+				HorrorUI.playSound("click")
+				category = cat
+				for _, def in ipairs(EquipmentConfig.SHOP) do
+					if def.cat == cat then
+						shown = def.id
+						break
+					end
 				end
+				list.CanvasPosition = Vector2.zero
+				tabRefresh.shop()
 			end)
-			cards[def.id] = { b = b, stroke = stroke, price = price, status = status, def = def }
+			catButtons[cat] = b
+		end
+		for i, def in ipairs(EquipmentConfig.SHOP) do
+			local b, stroke = card(list, 60, i)
+			local img = itemIcon(b, { Position = UDim2.fromOffset(6, 6), Size = UDim2.fromOffset(48, 48) })
+			local letter = label(b, "", F.title, 26, C.dim, { Position = UDim2.fromOffset(6, 0), Size = UDim2.new(0, 48, 1, 0), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 13 })
+			label(b, def.name, F.title, 19, C.text, { Position = UDim2.fromOffset(64, 7), Size = UDim2.new(1, -70, 0, 24), ZIndex = 13 })
+			local note = label(b, "", F.tech, 12, C.muted, { Position = UDim2.fromOffset(64, 33), Size = UDim2.new(1, -150, 0, 14), ZIndex = 13 })
+			local price = label(b, "", F.techBold, 14, C.text, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 32), Size = UDim2.fromOffset(90, 16), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13 })
+			b.Activated:Connect(function()
+				HorrorUI.playSound("click")
+				shown = def.id
+				tabRefresh.shop()
+			end)
+			rows[def.id] = { b = b, stroke = stroke, img = img, letter = letter, note = note, price = price, def = def }
+		end
+
+		-- the one you're looking at
+		local dImg = itemIcon(side, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.fromOffset(128, 128) })
+		local dLetter = label(side, "", F.title, 80, C.dim, { Position = UDim2.fromOffset(0, 12), Size = UDim2.new(1, 0, 0, 128), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 13 })
+		local dName = label(side, "", F.title, 28, C.text, { Position = UDim2.fromOffset(16, 146), Size = UDim2.new(1, -32, 0, 32), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 13 })
+		local dBlurb = label(side, "", F.body, 15, C.muted, { Position = UDim2.fromOffset(16, 180), Size = UDim2.new(1, -32, 0, 62), TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 13 })
+		local dNow = label(side, "", F.tech, 13, C.muted, { Position = UDim2.fromOffset(16, 250), Size = UDim2.new(1, -32, 0, 50), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 13 })
+		local dNext = label(side, "", F.techBold, 13, C.text, { Position = UDim2.fromOffset(16, 304), Size = UDim2.new(1, -32, 0, 54), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 13 })
+		local buy = make("TextButton", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 16, 1, -16), Size = UDim2.new(1, -32, 0, 50), BackgroundColor3 = C.crimson, AutoButtonColor = false, FontFace = F.title, TextSize = 24, TextColor3 = C.text, Text = "", ZIndex = 13 }, side)
+		local buyStroke = HorrorUI.stroke(buy, C.bloodBright, 1)
+		buy.Activated:Connect(function()
+			if buy.Active then
+				send("buy", shown)
+			end
+		end)
+
+		function openItem(id)
+			if EquipmentConfig.byId[id] then
+				shown, category = id, EquipmentConfig.byId[id].cat
+			end
+			showTab("shop")
+			tabRefresh.shop()
 		end
 		return function()
 			local funds = player:GetAttribute("Money") or 0
-			head.Text = "FUNDS:  " .. money(funds)
-			for id, c in pairs(cards) do
-				local def = c.def
-				local cost, note
+			head.Text = "FUNDS   " .. money(funds)
+			for cat, b in pairs(catButtons) do
+				b.TextColor3 = cat == category and C.text or C.muted
+				b.BackgroundColor3 = cat == category and C.crimson or C.black
+			end
+			local function owned(def, tier)
 				if def.kind == "gear" then
-					local tier = id == "satchel" and (player:GetAttribute("GearSatchel") or 0) + 1 or (player:GetAttribute(id == "axe" and "GearAxe" or "GearFlash") or 1)
-					cost = QuotaConfig.gearPrice(id, tier)
-					note = cost and ("TIER " .. (tier + 1)) or "MAXED"
-				else
-					cost = def.price
-					note = id == "medkit" and ("YOU HAVE " .. (player:GetAttribute("Medkits") or 0)) or "BUY"
+					return def.carry and (tier > 0 and "OWNED" or "NOT OWNED") or (tier > def.from and "TIER " .. (tier - def.from) or "STANDARD")
+				elseif def.kind == "stock" then
+					return "YOU HAVE " .. tier
+				elseif def.id == "medkit" then
+					return "YOU HAVE " .. (player:GetAttribute("Medkits") or 0)
 				end
-				c.price.Text = cost and money(cost) or "-"
-				local can = cost ~= nil and funds >= cost
-				c.status.Text = note
-				c.status.TextColor3 = can and C.bloodBright or C.dim
-				c.stroke.Color = can and C.charcoalLight or C.charcoal
-				c.b.Active = can
-				c.price.TextTransparency = can and 0 or 0.55
+				return "THIS EXPEDITION ONLY"
+			end
+			for id, r in pairs(rows) do
+				local def, tier = r.def, tierOf(r.def)
+				local cost = EquipmentConfig.nextPrice(id, tier)
+				r.b.Visible = def.cat == category
+				drawIcon(r.img, r.letter, def, tier + 1)
+				r.note.Text = owned(def, tier)
+				r.price.Text = cost and money(cost) or def.kind == "stock" and "FULL" or def.carry and "" or "MAX"
+				r.price.TextColor3 = cost and funds >= cost and C.text or C.dim
+				r.stroke.Color = id == shown and C.bloodBright or C.charcoal
+			end
+			local def = EquipmentConfig.byId[shown]
+			local tier = tierOf(def)
+			local cost = EquipmentConfig.nextPrice(shown, tier)
+			drawIcon(dImg, dLetter, def, cost and tier + 1 or tier)
+			dName.Text, dBlurb.Text = def.name, def.blurb
+			local loot = QuotaConfig.lootById[shown]
+			if def.stats then
+				dNow.Text = "NOW:  " .. (def.stats[tier] or "-")
+				dNext.Text = cost and "NEXT:  " .. (def.stats[tier + 1] or "-") or "NOTHING BETTER EXISTS."
+			else
+				dNow.Text = owned(def, tier)
+				dNext.Text = loot and "Worth " .. money(def.price * EquipmentConfig.CURIO_WORTH) .. " if you carry it out." or def.kind == "stock" and "Pays only the one who brought it." or "Takes a slot. Gone when the expedition ends."
+				if shown == "medkit" then
+					dNext.Text = "Takes no slot. A revive uses one."
+				end
+			end
+			local can = cost ~= nil and funds >= cost
+			buy.Text = not cost and (def.kind == "stock" and "ENOUGH OF THOSE" or "OWNED") or can and ((def.kind == "gear" and not def.carry) and "UPGRADE  " or "BUY  ") .. money(cost) or money(cost - funds) .. " SHORT"
+			buy.Active = can
+			buy.BackgroundColor3 = can and C.crimson or C.black
+			buy.TextColor3 = can and C.text or C.dim
+			buyStroke.Color = can and C.bloodBright or C.charcoal
+		end
+	end
+
+	--// OBJECTIVES tab: this expedition's three (the same as on the big board)
+	builders.objectives = function(page)
+		label(page, "THIS EXPEDITION", F.heading, 18, C.text, { Size = UDim2.new(1, -8, 0, 24), LayoutOrder = 0, ZIndex = 12 })
+		label(page, "They're the whole team's. You can leave without them: everyone who gets out is paid for the ones that got done.", F.body, 14, C.muted, { Size = UDim2.new(1, -8, 0, 40), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, LayoutOrder = 1, ZIndex = 12 })
+		local made
+		return function()
+			local text = ReplicatedStorage:GetAttribute("Objectives") or ""
+			if made == text then
+				return
+			end
+			made = text
+			for _, c in ipairs(page:GetChildren()) do
+				if c:IsA("TextButton") then
+					c:Destroy()
+				end
+			end
+			local i = 0
+			for id in text:gmatch("([%w_]+):%d+:%d+") do
+				local def = ObjectiveConfig.byId[id]
+				if def then
+					i += 1
+					local b = card(page, 126, 1 + i)
+					b.Active = false
+					local sheet = EquipmentConfig.ICONS
+					itemIcon(b, { Position = UDim2.fromOffset(12, 18), Size = UDim2.fromOffset(88, 88), Image = sheet.image, ImageRectSize = Vector2.one * sheet.cell, ImageRectOffset = Vector2.new(def.icon[1], def.icon[2]) * sheet.cell })
+					label(b, def.name, F.title, 23, C.text, { Position = UDim2.fromOffset(114, 10), Size = UDim2.new(1, -126, 0, 28), ZIndex = 13 })
+					label(b, def.desc, F.body, 14, C.muted, { Position = UDim2.fromOffset(114, 38), Size = UDim2.new(1, -126, 0, 36), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 13 })
+					label(b, def.goal, F.techBold, 13, C.text, { Position = UDim2.fromOffset(114, 78), Size = UDim2.new(1, -126, 0, 16), ZIndex = 13 })
+					label(b, ("%s    %s EACH"):format(ObjectiveConfig.LEVELS[def.level], money(ObjectiveConfig.REWARD[def.level])), F.techBold, 12, C.bloodBright, { Position = UDim2.fromOffset(114, 100), Size = UDim2.new(1, -126, 0, 14), ZIndex = 13 })
+				end
 			end
 		end
 	end
@@ -734,7 +819,7 @@ local function run()
 
 	for i, tab in ipairs(TABS) do
 		local b = make("TextButton", {
-			Size = UDim2.fromOffset(120, 34),
+			Size = UDim2.fromOffset(129, 34),
 			BackgroundColor3 = C.black,
 			BorderSizePixel = 0,
 			AutoButtonColor = false,
@@ -751,7 +836,7 @@ local function run()
 			showTab(tab.id)
 		end)
 		tabButtons[tab.id] = b
-		local page = scrollPage(tab.id)
+		local page = tab.plain and make("Frame", { Name = tab.id, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, ZIndex = 11 }, pages) or scrollPage(tab.id)
 		tabPages[tab.id] = page
 		tabRefresh[tab.id] = builders[tab.id] and builders[tab.id](page) or function() end
 	end
@@ -763,6 +848,11 @@ local function run()
 	local function setMenu(open, fromPad)
 		menuOpen = open
 		menu.Visible = open
+		-- (on a phone the menu reaches down over the team bar and its READY button: one or the other)
+		local team = root:FindFirstChild("Team")
+		if team then
+			team.Visible = not (open and cam.ViewportSize.Y < 700)
+		end
 		local ctl = getControls()
 		if open then
 			cam.CameraType = Enum.CameraType.Scriptable -- (stays exactly where it is)
@@ -793,6 +883,47 @@ local function run()
 		end
 	end
 	setMenu(false)
+	-- the stations' own prompts (cabinets, counter) open the menu on the right page
+	local function openPrompt(pp)
+		conn(pp.Triggered:Connect(function(who)
+			if who ~= player or allReady then
+				return
+			end
+			local tab, item = pp:GetAttribute("OpenTab"), pp:GetAttribute("OpenItem")
+			setMenu(true)
+			if tab == "shop" and item then
+				openItem(item)
+			elseif tabPages[tab] then
+				showTab(tab)
+			end
+			mark()
+		end))
+	end
+	for _, pp in ipairs(CollectionService:GetTagged("HeadquartersOpen")) do
+		openPrompt(pp)
+	end
+	conn(CollectionService:GetInstanceAddedSignal("HeadquartersOpen"):Connect(openPrompt))
+	-- back to the lobby (twice: the first press only asks)
+	local leave = make("TextButton", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 1, 8), Size = UDim2.fromOffset(200, 28), BackgroundColor3 = C.black, BackgroundTransparency = 0.2, AutoButtonColor = false, FontFace = F.button, TextSize = 15, TextColor3 = C.muted, Text = "LEAVE FOR THE LOBBY", ZIndex = 12 }, menu)
+	HorrorUI.stroke(leave, C.charcoal, 1)
+	local sure = false
+	leave.Activated:Connect(function()
+		HorrorUI.playSound("click")
+		local menuRemote = ReplicatedStorage:FindFirstChild("ReturnToMenu")
+		if sure and menuRemote then
+			menuRemote:FireServer()
+			leave.Text = "LEAVING..."
+			return
+		end
+		sure = true
+		leave.Text = "PRESS AGAIN TO LEAVE"
+		task.delay(3, function()
+			sure = false
+			if leave.Parent then
+				leave.Text = "LEAVE FOR THE LOBBY"
+			end
+		end)
+	end)
 	RunService:BindToRenderStep("SpinetinglerStagingMouse", Enum.RenderPriority.Camera.Value + 7, function()
 		if menuOpen then
 			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
@@ -837,6 +968,10 @@ local function run()
 	}, bar)
 	local readyStroke = HorrorUI.stroke(readyBtn, C.bloodBright, 1)
 	local readyHint = HorrorUI.tag(bar, "", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 1, 2), Size = UDim2.fromOffset(300, 12), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 11 })
+	closeBtn.Activated:Connect(function()
+		HorrorUI.playSound("click")
+		setMenu(false)
+	end)
 	local menuBtn = make("TextButton", {
 		AnchorPoint = Vector2.new(0, 1),
 		Position = UDim2.new(0, 0, 0, -8),
@@ -882,8 +1017,6 @@ local function run()
 	end
 
 	--// THE EXPEDITION KIT on the street: labels and lights for this player -------------
-	local LED_TAKEN = Color3.fromRGB(210, 34, 26)
-	local LED_OWNED = Color3.fromRGB(170, 190, 200)
 	local function promptIn(model)
 		return model:FindFirstChildWhichIsA("ProximityPrompt", true)
 	end
@@ -919,10 +1052,9 @@ local function run()
 				holders[c] = p
 			end
 		end
-		local owned = parseOwned(player:GetAttribute("ModOwned"))
-		local loadout = parseList(player:GetAttribute("ModLoadout"))
+		local bring = parseList(player:GetAttribute("Bring"))
 		for _, model in ipairs(st:GetChildren()) do
-			local classId, pathId = model:GetAttribute("ClassId"), model:GetAttribute("PathId")
+			local classId, itemId = model:GetAttribute("ClassId"), model:GetAttribute("ItemId")
 			if classId then
 				local pp, other = promptIn(model), holders[classId]
 				if allReady then
@@ -935,36 +1067,32 @@ local function run()
 					setStatus(model, "TAKEN: " .. string.upper(other.DisplayName), C.dim)
 				else
 					setPrompt(pp, not ready, "Take this class")
-					setStatus(model, "", C.text) -- (a free locker just shows its class)
+					setStatus(model, "AVAILABLE", C.muted)
 				end
-			elseif pathId then
-				local pp, led = promptIn(model), model:FindFirstChild("Led")
-				local tier, slot = owned[pathId] or 0, table.find(loadout, pathId)
-				local path = ModificationConfig.byId[pathId]
-				if pp and path then
-					local objectText = tier > 0 and ("%s  T%d"):format(path.name, tier) or path.name
-					if pp.ObjectText ~= objectText then
-						pp.ObjectText = objectText
-					end
-				end
-				if tier < 1 then
-					setPrompt(pp, false, "Not owned")
+			elseif itemId then
+				local def = EquipmentConfig.byId[itemId]
+				local tier, cost = tierOf(def), EquipmentConfig.nextPrice(itemId, tierOf(def))
+				local price = cost and money(cost) or ""
+				if table.find(bring, itemId) then
+					setStatus(model, "BRINGING IT", C.bloodBright)
+				elseif def.carry then
+					setStatus(model, tier > 0 and "YOURS: LEFT HERE" or onLoan(itemId) and "ON LOAN TODAY" or price, C.muted)
 				else
-					setPrompt(pp, not ready and not allReady, slot and "Put back" or "Take")
+					setStatus(model, (tier > def.from and "TIER " .. (tier - def.from) or "STANDARD") .. (cost and "   NEXT " .. price or "   MAX"), C.muted)
 				end
-				if led then
-					led.Color = slot and LED_TAKEN or LED_OWNED
-					led.Transparency = slot and 0 or (tier > 0 and 0.55 or 1)
+				setPrompt(promptIn(model), not allReady, "Look at it")
+			elseif model.Name == "ShopCounter" then
+				local till = model:FindFirstChild("Till")
+				if till then
+					till.Sign.Money.Text = money(player:GetAttribute("Money") or 0)
 				end
+				setPrompt(promptIn(model), not allReady, "Buy and upgrade")
 			elseif model.Name == "FieldRadio" then
 				setPrompt(promptIn(model), not allReady, ready and "Cancel ready" or "Report ready")
-				local led = model:FindFirstChild("Led")
-				if led then
-					led.Transparency = ready and 0 or 0.6
-					local l = led:FindFirstChild("LedLight")
-					if l then
-						l.Brightness = ready and 1.2 or 0.3
-					end
+				local panel = model:FindFirstChild("Screen")
+				if panel then
+					panel.Sign.Count.Text = ("%d / %d READY"):format(ReplicatedStorage:GetAttribute("StagingReadyCount") or 0, ReplicatedStorage:GetAttribute("StagingTotal") or #team)
+					panel.Sign.Head.Text = ready and "YOU ARE READY" or "EXPEDITION"
 				end
 				local board = model:FindFirstChild("Board")
 				local sg = board and board:FindFirstChild("Sign")
@@ -976,7 +1104,11 @@ local function run()
 							if p then
 								local def = ClassConfig.get(p:GetAttribute("Class"))
 								local r = p:GetAttribute("StagingReady") == true
-								row.Text = ("%s  %s  -  %s"):format(r and "[X]" or "[  ]", string.upper(p.DisplayName), def and def.name or "?")
+								local kit = {}
+								for _, id in ipairs(parseList(p:GetAttribute("Bring"))) do
+									table.insert(kit, EquipmentConfig.byId[id].name)
+								end
+								row.Text = ("%s  %s  -  %s%s"):format(r and "[X]" or "[  ]", string.upper(p.DisplayName), def and def.name or "?", #kit > 0 and "  -  " .. table.concat(kit, ", ") or "")
 								row.TextColor3 = r and Color3.fromRGB(226, 222, 210) or Color3.fromRGB(150, 148, 140)
 							else
 								row.Text = ""
@@ -1080,8 +1212,8 @@ local function run()
 			readyBtn.Text = "READY"
 			readyBtn.BackgroundColor3 = C.crimson
 			readyStroke.Color = C.bloodBright
-			readyHint.Text = not player:GetAttribute("StagingPicked") and "PICK A CLASS AT THE LOCKERS FIRST"
-				or (UserInputService.GamepadEnabled and "[Y] READY, OR USE THE RADIO" or "READY HERE OR AT THE RADIO")
+			readyHint.Text = not player:GetAttribute("StagingPicked") and "PICK A CLASS FIRST"
+				or (UserInputService.GamepadEnabled and "[Y] READY, OR USE THE TERMINAL" or "READY HERE OR AT THE TERMINAL")
 		end
 		for _, fn in pairs(tabRefresh) do
 			fn()
@@ -1090,10 +1222,6 @@ local function run()
 	end
 
 	-- redraw on anything that matters (and a slow tick for the clock)
-	local dirty = true
-	local function mark()
-		dirty = true
-	end
 	local function watch(p)
 		conn(p.AttributeChanged:Connect(mark))
 	end
@@ -1140,7 +1268,7 @@ local function run()
 	local banner = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.4), Size = UDim2.fromOffset(700, 120), BackgroundTransparency = 1, Visible = false, ZIndex = 50 }, root)
 	HorrorUI.autoScale(banner, 1080, 0.6, 1.3)
 	local bTitle = label(banner, "THE TEAM IS READY", F.title, 64, C.text, { Size = UDim2.new(1, 0, 0, 72), TextXAlignment = Enum.TextXAlignment.Center, TextTransparency = 1, ZIndex = 51 })
-	local bSub = label(banner, "THE WAY DOWN IS OPEN", F.techBold, 16, C.bloodBright, { Position = UDim2.fromOffset(0, 78), Size = UDim2.new(1, 0, 0, 20), TextXAlignment = Enum.TextXAlignment.Center, TextTransparency = 1, ZIndex = 51 })
+	local bSub = label(banner, "THE SHAFT IS OPEN", F.techBold, 16, C.bloodBright, { Position = UDim2.fromOffset(0, 78), Size = UDim2.new(1, 0, 0, 20), TextXAlignment = Enum.TextXAlignment.Center, TextTransparency = 1, ZIndex = 51 })
 	local function onAllReady()
 		if allReady then
 			return

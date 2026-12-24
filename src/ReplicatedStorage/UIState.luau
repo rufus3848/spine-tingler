@@ -11,7 +11,7 @@
 	THE STATES (kept in the LocalPlayer's "UIState" attribute, on this player's computer only):
 	  Loading     joined or spawning: black / loading screen, the world is not ready yet
 	              (set by ReplicatedFirst > SpinetinglerJoinCover and the loading screen)
-  Staging     on the Paris street before the descent: class / gear / READY (StagingClient)
+  Staging     in the headquarters before the descent: class / gear / READY (StagingClient)
   Cutscene    the intro cutscene is playing (IntroCutsceneClient)
 	  Transition  the screen is fading from black into the game; controls are coming back
 	  InGame      playing: the gameplay HUD shows

@@ -60,19 +60,18 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local ClassService = require(ServerScriptService:WaitForChild("ClassService"))
 local QuotaService = require(ServerScriptService:WaitForChild("QuotaService")) -- (counts revives for the end-of-dive awards)
 local AxeBlock = require(ServerScriptService:WaitForChild("AxeBlock"))
-local ModService = require(ServerScriptService:WaitForChild("ModService")) -- (modifications: Defensive Blocks, and it runs the abilities)
--- DIFFICULTY (healing): a revive gives back REVIVE_HEALTH x the tier's healing (DifficultyConfig, capped).
+local EquipmentConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("EquipmentConfig")) -- (KIT: what each medkit upgrade does)
+-- DIFFICULTY (healing): a revive gives back the medkit's health (KIT) x the tier's healing (DifficultyConfig, capped).
 -- (Monster DAMAGE is scaled by each monster where it hits, not here, so it's applied exactly once.)
 local Difficulty = require(game:GetService("ReplicatedStorage"):WaitForChild("DifficultyConfig"))
 
 --// CONFIG ------------------------------------------------------
 local BLEED_OUT = 60 -- seconds you have, once down
-local REVIVE_TIME = 1.5 -- seconds a teammate holds the key
+local REVIVE_TIME = EquipmentConfig.KIT[0].hold -- seconds a teammate holds the key (their medkit upgrade makes it shorter: EquipmentConfig.KIT)
 local REVIVE_KEY = Enum.KeyCode.R
 local REACH = 9 -- studs
-local REVIVE_HEALTH = 0.5 -- fraction of max health you come back with
 local CRAWL_SPEED = 4 -- studs per second (walking is 12)
-local HOLD_SLACK = 0.3 -- seconds: a revive finishing this much sooner than REVIVE_TIME still counts (lag)
+local HOLD_SLACK = 0.3 -- seconds: a revive finishing this much sooner than it should still counts (lag)
 local HURT_MIN = 4 -- damage (added up) before a hit shows blood
 local HURT_COOLDOWN = 0.45 -- seconds between two blood bursts on the same body
 local BLOOD_PER_SECOND = 25 -- most blood events sent to the clients per second (all bodies together)
@@ -80,6 +79,7 @@ local BLOOD_PER_SECOND = 25 -- most blood events sent to the clients per second 
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local kitsSaved = {} -- [player] = medkits that weren't used up this run (KIT.saved)
 local downed = {} -- [player] = { char, hum, hrp, prompt, walk, jumpPower, jumpHeight, reviver, holdAt }
 
 -- BloodFx: server -> clients only (no client ever sends anything on it; anything they send is ignored)
@@ -204,7 +204,8 @@ local function revive(plr, reviver)
 	d.hum.WalkSpeed = d.walk
 	d.hum.JumpPower = d.jumpPower
 	d.hum.JumpHeight = d.jumpHeight
-	local share = math.min(Difficulty.heal(REVIVE_HEALTH), math.max(REVIVE_HEALTH, Difficulty.MAX_REVIVE_HEALTH))
+	local health = EquipmentConfig.kit(reviver).health
+	local share = math.min(Difficulty.heal(health), math.max(health, Difficulty.MAX_REVIVE_HEALTH))
 	d.hum.Health = math.max(1, d.hum.MaxHealth * share)
 end
 
@@ -282,14 +283,21 @@ local function goDown(plr, char, hum, hrp)
 			return
 		end
 		-- only the one reviver, and only after a real hold timed here on the server
-		if d.reviver ~= reviver or not d.holdAt or os.clock() - d.holdAt < REVIVE_TIME - HOLD_SLACK then
+		if d.reviver ~= reviver or not d.holdAt or os.clock() - d.holdAt < EquipmentConfig.kit(reviver).hold - HOLD_SLACK then
 			return
 		end
 		-- (checked, paid and revived in one step with no yield in between: a second reviver
 		-- finishing in the same moment finds downed[plr] already cleared above and pays nothing)
-		if not ClassService.takeMedkit(reviver) then
+		if ClassService.medkits(reviver) < 1 then
 			ClassService.notify(reviver, "medkit_required")
 			return
+		end
+		-- (the best medkit upgrade: the first one or so each run isn't used up, but it has to be in hand)
+		local saved = kitsSaved[reviver] or 0
+		if saved < EquipmentConfig.kit(reviver).saved then
+			kitsSaved[reviver] = saved + 1
+		else
+			ClassService.takeMedkit(reviver)
 		end
 		revive(plr, reviver)
 		ClassService.notify(reviver, "medkit_used", ClassService.medkits(reviver))
@@ -325,11 +333,9 @@ local function onCharacter(plr, char)
 		if plr.Character ~= char then
 			return
 		end
-		-- (a raised axe guard, then a Defensive Block (Left Arm modification), then the Brawler's guard,
-		-- see every hit first: any one of them may take this one)
+		-- (a raised axe guard, then the Brawler's guard, see every hit first: either may take this one)
 		if health < before and not downed[plr]
-			and (AxeBlock.absorb(plr, char, hum, before, health) or ModService.absorb(plr, char, hum, before, health)
-				or ClassService.guard(plr, char, hum, before, health)) then
+			and (AxeBlock.absorb(plr, char, hum, before, health) or ClassService.guard(plr, char, hum, before, health)) then
 			lastHealth = hum.Health
 			return
 		end
@@ -381,6 +387,7 @@ for _, plr in ipairs(Players:GetPlayers()) do
 end
 Players.PlayerRemoving:Connect(function(plr)
 	leaving[plr] = true
+	kitsSaved[plr] = nil
 	clearDowned(plr)
 	for _, d in pairs(downed) do
 		if d.reviver == plr then

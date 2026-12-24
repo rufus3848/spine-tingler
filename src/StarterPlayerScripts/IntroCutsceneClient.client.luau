@@ -65,15 +65,15 @@ local FIELD_OF_VIEW = 70
 local MAX_TIME = 100 -- the screen gives up and hands control back after this long, no matter what
 
 -- The street's night air (the tomb's thick dust comes back once the screen is black)
-local STREET_AMBIENT = Color3.fromRGB(30, 34, 46) -- moonlight on everything
-local STREET_FOG = { Density = 0.26, Offset = 0.1, Haze = 1.6, Glare = 0, Color = Color3.fromRGB(44, 54, 80), Decay = Color3.fromRGB(18, 22, 36) } -- (the same air as the staging area: StagingClient's FOG)
+local STREET_AMBIENT = Color3.fromRGB(52, 48, 46) -- the headquarters' lamps on everything
+local STREET_FOG = { Density = 0.22, Offset = 0, Haze = 1, Glare = 0, Color = Color3.fromRGB(58, 50, 44), Decay = Color3.fromRGB(26, 20, 18) } -- (the same air as the staging area: StagingClient's FOG)
 
 local TITLE = "THE CATACOMBS OF PARIS"
 local SUBTITLE = "20 metres under the streets"
 
 -- Sounds (all free, from the Creator Store, by ProSoundEffects)
 local SOUNDS = {
-	rain = { id = "rbxassetid://9112852465", volume = 0.35, looped = true }, -- drizzle on the street
+	rain = { id = "rbxassetid://9125742262", volume = 0.14, looped = true }, -- air moving through the headquarters (StagingClient's hall)
 	drone = { id = "rbxassetid://9119409849", volume = 0.45, looped = true }, -- low uneasy hum
 	hole = { id = "rbxassetid://9125742111", volume = 0.7, looped = true }, -- cold air breathing out of the hole
 	fall = { id = "rbxassetid://9119462099", volume = 0.9, looped = false }, -- wind rushing past as you fall

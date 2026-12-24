@@ -192,7 +192,7 @@ local function silence(inst)
 	if not inst:IsA("Sound") then
 		return
 	end
-	local isOurs = inst.Name == "Footstep"
+	local isOurs = inst.Name == "Footstep" or inst:FindFirstAncestorOfClass("Tool") -- (a held item being used: violin, air horn...)
 	if isOurs then
 		return
 	end

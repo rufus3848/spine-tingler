@@ -2,7 +2,8 @@
 	SPINETINGLER - The storage screen's BACKPACK page (and the quota bar both pages share)
 	------------------------------------------------------------
 	ModuleScript in ReplicatedStorage (client), used by OreStorage (the B screen) and the hotbar (icons, slots). The satchel page is ore; this one is
-	everything else you carry: 8 slots, the very same 8 as the hotbar (InventoryService keeps them on the server).
+	everything else you carry: slots 1-8 are the hotbar, a backpack adds more (EquipmentConfig.SLOTS; InventoryService
+	keeps them on the server).
 	Click a slot to see what's in it; drag it, or MOVE then pick a slot, to rearrange; EQUIP / PUT AWAY; DROP.
 
 	BackpackPage.new(body, opts) -> { frame, draw(), close(), count() }
@@ -16,14 +17,19 @@ local GuiService = game:GetService("GuiService")
 
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
 local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig"))
+local EquipmentConfig = require(ReplicatedStorage:WaitForChild("EquipmentConfig"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 local make, tween, label = HorrorUI.make, HorrorUI.tween, HorrorUI.label
 
 local player = Players.LocalPlayer
 
 --// CONFIG ------------------------------------------------------
-local COLS, SLOT, GAP = 4, 92, 8
-local SLOTS = QuotaConfig.BASE_SLOTS
+local COLS, SLOT, GAP = 5, 66, 7
+local SLOTS = 0 -- the most anyone can have
+for _, n in pairs(EquipmentConfig.SLOTS) do
+	SLOTS = math.max(SLOTS, n)
+end
+local ROWS = math.ceil(SLOTS / COLS)
 --// END CONFIG --------------------------------------------------
 
 local BackpackPage = {}
@@ -33,14 +39,27 @@ local function money(n)
 end
 BackpackPage.money = money
 
--- puts a piece of loot's icon into an ImageLabel (a cell of the icon sheet, or an image of its own)
-function BackpackPage.setIcon(img, lootId)
-	local def = lootId and QuotaConfig.lootById[lootId]
+-- what a tool is, for its icon: a piece of loot, or equipment
+function BackpackPage.idOf(tool)
+	return tool:GetAttribute("LootId") or tool:GetAttribute("GearId")
+end
+
+-- puts the icon of a piece of loot or equipment into an ImageLabel (a cell of an icon sheet, or an image of its own)
+function BackpackPage.setIcon(img, id)
+	local def = id and QuotaConfig.lootById[id]
+	local gear = not def and id and EquipmentConfig.byId[id]
+	if gear and gear.icon then
+		local cell, sheet = EquipmentConfig.icon(gear, 1), EquipmentConfig.ICONS
+		img.Image = sheet.image
+		img.ImageRectSize = Vector2.one * sheet.cell
+		img.ImageRectOffset = Vector2.new(cell[1], cell[2]) * sheet.cell
+		return true
+	end
 	if not def then
 		img.Image = ""
 		return false
 	end
-	local sheet = QuotaConfig.ICONS
+	local sheet = type(def.icon) == "table" and QuotaConfig.SHEETS[def.icon[3] or 1]
 	if type(def.icon) == "table" then
 		img.Image = sheet.image
 		img.ImageRectSize = Vector2.new(sheet.cell, sheet.cell)
@@ -105,7 +124,7 @@ function BackpackPage.new(body, opts)
 	local moveRemote = ReplicatedStorage:WaitForChild("MoveItem", 30)
 	local selected, moving, press, dragging
 
-	local grid = make("Frame", { Size = UDim2.fromOffset(COLS * SLOT + (COLS - 1) * GAP, 2 * SLOT + GAP), BackgroundTransparency = 1 }, page)
+	local grid = make("Frame", { Size = UDim2.fromOffset(COLS * SLOT + (COLS - 1) * GAP, ROWS * SLOT + (ROWS - 1) * GAP), BackgroundTransparency = 1 }, page)
 	local cells = {}
 	for i = 1, SLOTS do
 		local b = make("TextButton", {
@@ -123,8 +142,8 @@ function BackpackPage.new(body, opts)
 		cell.held = make("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 3), BackgroundColor3 = C.bloodBright, BorderSizePixel = 0, Visible = false }, b)
 		cells[i] = cell
 	end
-	label(page, "THESE ARE YOUR HOTBAR SLOTS. ORE GOES IN THE SATCHEL, NEVER IN HERE.", F.tech, 10, C.dim, { Position = UDim2.fromOffset(0, 2 * SLOT + GAP + 12), Size = UDim2.fromOffset(COLS * (SLOT + GAP), 12) })
-	local worth = label(page, "", F.title, 18, Color3.fromRGB(150, 220, 160), { Position = UDim2.fromOffset(0, 2 * SLOT + GAP + 28), Size = UDim2.fromOffset(300, 22) })
+	label(page, "1-8 ARE YOUR HOTBAR. ORE GOES IN THE SATCHEL.", F.tech, 10, C.dim, { Position = UDim2.fromOffset(0, ROWS * (SLOT + GAP) + 6), Size = UDim2.fromOffset(COLS * (SLOT + GAP), 12) })
+	local worth = label(page, "", F.title, 18, Color3.fromRGB(150, 220, 160), { Position = UDim2.fromOffset(0, ROWS * (SLOT + GAP) + 22), Size = UDim2.fromOffset(300, 22) })
 
 	-- what's in the slot you picked
 	local infoX = COLS * (SLOT + GAP) + 14
@@ -132,11 +151,12 @@ function BackpackPage.new(body, opts)
 	HorrorUI.stroke(info, C.charcoal, 1)
 	local none = label(info, "SELECT A SLOT\nTO INSPECT IT", F.tech, 11, C.dim, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
 	local details = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false }, info)
-	local dIcon = make("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 6), Size = UDim2.fromOffset(84, 84), BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit }, details)
-	local dName = label(details, "", F.heading, 17, C.text, { Position = UDim2.fromOffset(8, 92), Size = UDim2.new(1, -16, 0, 40), TextXAlignment = Enum.TextXAlignment.Center, TextWrapped = true })
-	local dRare = label(details, "", F.techBold, 11, C.muted, { Position = UDim2.fromOffset(8, 133), Size = UDim2.new(1, -16, 0, 13), TextXAlignment = Enum.TextXAlignment.Center })
-	local dKind = label(details, "", F.tech, 10, C.muted, { Position = UDim2.fromOffset(8, 148), Size = UDim2.new(1, -16, 0, 12), TextXAlignment = Enum.TextXAlignment.Center })
-	local dValue = label(details, "", F.title, 22, Color3.fromRGB(150, 220, 160), { Position = UDim2.fromOffset(8, 162), Size = UDim2.new(1, -16, 0, 26), TextXAlignment = Enum.TextXAlignment.Center })
+	local dIcon = make("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 4), Size = UDim2.fromOffset(56, 56), BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit }, details)
+	local dName = label(details, "", F.heading, 17, C.text, { Position = UDim2.fromOffset(8, 60), Size = UDim2.new(1, -16, 0, 20), TextXAlignment = Enum.TextXAlignment.Center, TextWrapped = true })
+	local dRare = label(details, "", F.techBold, 11, C.muted, { Position = UDim2.fromOffset(8, 80), Size = UDim2.new(1, -16, 0, 13), TextXAlignment = Enum.TextXAlignment.Center })
+	local dKind = label(details, "", F.tech, 10, C.muted, { Position = UDim2.fromOffset(8, 93), Size = UDim2.new(1, -16, 0, 12), TextXAlignment = Enum.TextXAlignment.Center })
+	local dValue = label(details, "", F.title, 22, Color3.fromRGB(150, 220, 160), { Position = UDim2.fromOffset(8, 140), Size = UDim2.new(1, -16, 0, 26), TextXAlignment = Enum.TextXAlignment.Center })
+	local dBlurb = label(details, "", F.body, 12, C.muted, { Position = UDim2.fromOffset(8, 107), Size = UDim2.new(1, -16, 0, 34), TextXAlignment = Enum.TextXAlignment.Center, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
 	local function action(text, fromBottom, danger)
 		local b = make("TextButton", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 10, 1, -fromBottom), Size = UDim2.new(1, -20, 0, 26), BackgroundColor3 = danger and C.crimson or C.panel, BackgroundTransparency = danger and 0.25 or 0.1, AutoButtonColor = false, Text = text, FontFace = F.button, TextSize = 14, TextColor3 = C.text, BorderSizePixel = 0 }, details)
 		local s = HorrorUI.stroke(b, danger and C.blood or C.charcoalLight, 1)
@@ -166,17 +186,19 @@ function BackpackPage.new(body, opts)
 	function api.draw()
 		local by = BackpackPage.slots()
 		local total = 0
+		local usable = EquipmentConfig.slots(player)
 		for i, cell in ipairs(cells) do
+			cell.button.Visible = i <= usable or by[i] ~= nil
 			local t = by[i]
 			local def = t and QuotaConfig.lootById[t:GetAttribute("LootId") or ""]
 			local color = def and QuotaConfig.RARITIES[def.rarity].color
-			cell.icon.Visible = def ~= nil
-			if def then
-				BackpackPage.setIcon(cell.icon, def.id)
+			local pictured = t ~= nil and BackpackPage.setIcon(cell.icon, BackpackPage.idOf(t))
+			cell.icon.Visible = pictured
+			if pictured then
 				cell.icon.ImageTransparency = (moving == i or dragging == i) and 0.65 or 0
 				total += t:GetAttribute("Value") or 0
 			end
-			cell.name.Text = (t and not def) and string.upper(t.Name) or ""
+			cell.name.Text = (t and not pictured) and string.upper(t.Name) or ""
 			cell.value.Text = def and money(t:GetAttribute("Value")) or ""
 			cell.glow.BackgroundTransparency = def and 0.5 or 1
 			cell.glow.BackgroundColor3 = color or C.charcoal
@@ -190,11 +212,13 @@ function BackpackPage.new(body, opts)
 		none.Visible = t == nil
 		if t then
 			local def = QuotaConfig.lootById[t:GetAttribute("LootId") or ""]
-			dIcon.Visible = BackpackPage.setIcon(dIcon, def and def.id)
+			dIcon.Visible = BackpackPage.setIcon(dIcon, BackpackPage.idOf(t))
 			dName.Text = string.upper(def and def.name or (t.ToolTip ~= "" and t.ToolTip or t.Name))
 			dRare.Text = def and string.upper(def.rarity) or ""
 			dRare.TextColor3 = def and QuotaConfig.RARITIES[def.rarity].color or C.muted
 			dKind.Text = def and string.upper(def.kind) or "EQUIPMENT"
+			local about = def or EquipmentConfig.byId[t:GetAttribute("GearId") or t:GetAttribute("ShopId") or ""]
+			dBlurb.Text = about and about.blurb or ""
 			dValue.Text = def and money(t:GetAttribute("Value")) or ""
 			equip.Text = t.Parent == player.Character and "PUT AWAY" or "EQUIP"
 			move.Text = moving and "CANCEL MOVE" or "MOVE"
@@ -247,7 +271,7 @@ function BackpackPage.new(body, opts)
 				return
 			end
 			dragging = press.slot
-			ghost.Visible = BackpackPage.setIcon(ghost, t:GetAttribute("LootId"))
+			ghost.Visible = BackpackPage.setIcon(ghost, BackpackPage.idOf(t))
 			ghost.Size = UDim2.fromOffset(cells[dragging].button.AbsoluteSize.X, cells[dragging].button.AbsoluteSize.Y)
 			api.draw()
 		end
@@ -323,6 +347,7 @@ function BackpackPage.new(body, opts)
 			opts.onChange()
 		end
 	end
+	player:GetAttributeChangedSignal("GearBackpack"):Connect(changed)
 	local watched = setmetatable({}, { __mode = "k" })
 	local function watch(container)
 		local function tool(t)

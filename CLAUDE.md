@@ -9,13 +9,12 @@ catacomb, chopping through plank barricades while a monster hunts them. Owner: R
 
 ## Places
 - Lobby / menu place: 133133689833350 (separate place, same universe). Holds the title screen
-  (PLAY / MODIFICATIONS / ENTITY INDEX / SETTINGS / CREDITS; classes are picked inside a lobby), the lobbies and the modification terminal. Its
+  (PLAY / ENTITY INDEX / SETTINGS / CREDITS), the lobbies and the player card. Nothing is sold there. Its
   scripts live in the place file; `lobby/` in this repo holds reference copies of some of them
-  (`StarterPlayerScripts.LobbyMenuClient`, `ModTerminalClient`, `ClassMenuClient`, `ModRoomClient`;
-  `ServerScriptService.LobbyServer`, `ClassLobbyServer`, `ModificationServer`, `ModRoomServer`, `ModRoomBuilder`;
-  `ReplicatedStorage.ModRoomConfig`, `RadioConfig`). Rojo does NOT sync `lobby/`: mirror
-  it by hand into the lobby place. `PlayerProfile`, `Progression` are
-  only in the place. The old `MusicClient` sits disabled in its `ServerStorage.RemovedScripts`.
+  (`StarterPlayerScripts.LobbyMenuClient`, `PlayerCardClient`, `ClassMenuClient`;
+  `ServerScriptService.LobbyServer`, `ClassLobbyServer`). Rojo does NOT sync `lobby/`: mirror
+  it by hand into the lobby place. The old modification room and terminal (and `MusicClient`) sit disabled in its
+  `ServerStorage.RemovedScripts`. The lobby and the game must be PUBLISHED TOGETHER when PlayerProfile/Progression change.
 - Main game place: 117985618608273 (this repo). No title screen here any more:
   `SpinetinglerMainMenu` is only the loading screen, which marks the player ready (GameStarted)
   by itself and hands over to the intro.
@@ -240,18 +239,17 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   (e.g. the intro handing it back): Studio's Assistant then forces the camera back to Scriptable,
   which looks like a locked camera and an invisible player. Wait with key/mouse input tools instead.
 
-## The Paris staging area (pre-game, 16 Dec 2026)
+## The headquarters (pre-game; replaced the Paris street, 23 Dec 2026)
 - Flow: loading screen -> GameStarted -> BruteAI startGame -> `ServerStorage.PlayIntro` (IntroCutscene) builds
-  the street above Room 1 (`ServerScriptService.ParisStreetBuilder`: night alley, Haussmann facades, lamps, cars,
-  rubbish, fog, neon Eiffel Tower down the street, the taped-off hole) -> `StagingService.run(area, players)`
+  the investigation headquarters above Room 1 (`HeadquartersBuilder` clones `ServerStorage.StationKit.Headquarters`, a Blender
+  kit; `HeadquartersLayout` is generated: where every sign, prompt and light goes) -> `StagingService.run(area, players)`
   blocks until EVERY player is READY -> the hole opens (tape down, red glow) -> the short cutscene (about 6 s,
   everyone auto-jumps: IntroCutscene `AUTO_JUMP`) -> Room 1.
-- `StagingService` (ModuleScript): remote `ReplicatedStorage.StagingAction` (client asks: "class" id, "gear"
-  {pathIds}, "ready" bool, "toggleGear" pathId, "toggleReady", "difficulty" tierId; server answers "notice" text). The street's
-  ProximityPrompts (ParisStreetBuilder returns them as `area.prompts`, each with `StagingAction`/`StagingValue`
-  attributes) go through the same handlers: 5 CLASS LOCKERS (left pavement, `Stations.Locker_<id>`), the GEAR
-  BENCH (right pavement, `Rig_<pathId>` trays with an `Led`), the FIELD RADIO (ready) + chalk board (team list).
-  Everyone must pick a class on the street (player `StagingPicked`; pressing your own assigned locker
+- `StagingService` (ModuleScript): remote `ReplicatedStorage.StagingAction` (client asks: "class" id, "buy" id, "toggleGear" id,
+  "ready" bool, "toggleReady", "difficulty" tierId; server answers "notice" text). ProximityPrompts (the builder returns them
+  as `area.prompts`, each with `StagingAction`/`StagingValue`) go through the same handlers. Five stations: A class bays, B
+  equipment cabinets, C quartermaster (shop), D shaft / ready-up, E objective board. "Street" in older comments = this room.
+  Everyone must pick a class here (player `StagingPicked`; pressing your own assigned locker
   counts) before READY. StagingClient relabels the prompts/plates/lights per player; SpinetinglerPrompts
   enables prompts in UIState Staging too. Type-checked, rate-limited (ACTION_GAP), class/gear
   locked while ready, ready needs a class. Phase Idle -> Open -> AllReady -> Closed (closes once).
@@ -264,18 +262,37 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Difficulty (no vote, since 17 Dec 2026): HANDLERS.difficulty -> `DifficultyService.pick`, HOST ONLY (others get the
   notice "ONLY THE HOST ... PICKS THE DIFFICULTY"; allowed while you're READY, until AllReady). `DifficultyService.lock()`
   runs on AllReady next to `ClassService.lock()` (IntroCutscene calls it again, a no-op, in case the street broke).
-  The chalk board (`FieldRadio > Board > Sign`) has Row1-6 (team), `Difficulty` (tier name in its colour) and `Host`
-  lines, filled by StagingClient. See "Difficulty" below.
-- Class = `ClassService.choose` (one player per class; `ClassService.lock()` on AllReady). Gear = the
-  modification loadout (owned paths only, MAX_EQUIPPED), saved with `PlayerProfile` and applied by
-  `ModService.reload`.
+- Class = `ClassService.choose` (one player per class; `ClassService.lock()` on AllReady). Equipment: see the next section.
 - `StagingClient` (LocalScript): UIState Staging, night air (lifts the tomb's FogEnd 90 and TombGrade/TombFocus,
   puts them back the moment the street closes; IntroCutsceneClient waits for `StagingAir` to clear before saving
-  the lighting), sounds, PREPARATION menu (TAB / Select: CLASS, GEAR, DIFFICULTY tabs; starts CLOSED; while open the
+  the lighting), sounds, PREPARATION menu (TAB / Select: CLASS, EQUIPMENT, SHOP, OBJECTIVES, DIFFICULTY tabs; starts CLOSED; while open the
   camera is Scriptable and controls disabled, because a free cursor in LockFirstPerson dragged the view
   around), TEAM bar with READY (Y on a pad; its status line shows the host's pick / the locked difficulty).
   The flashlight is off while UIState is Staging (SpinetinglerFlashlight).
+- On a phone the open menu hides the TEAM bar (they overlapped).
 - Roblox class name gotcha: it's `EqualizerSoundEffect` (not EqualizerEffect); a wrong class name kills the screen.
+
+## Expeditions: objectives, equipment, extraction (23 Dec 2026)
+- `ObjectiveConfig` (pool of 13) + `ObjectiveService`: exactly 3 per run, drawn once per server, shared, never drawn again (death,
+  rejoin). State = ReplicatedStorage attribute `Objectives` ("id:done:need,..."). `ExpeditionProps` puts out what they need
+  (crates, documents, generator...). A new objective = a pool entry + where it is reported (`ObjectiveService`).
+- `EquipmentConfig` (prices, tiers, slots, medkit/flask/teddy numbers) + `EquipmentService`: Flask, Camera, Teddy Bear (brought
+  along), Backpack / Flashlight / Field Surgery / axe / satchel tiers. Saved in profile `gear` {id = tier or count} and `bring`.
+  The bear leaves storage at departure and only comes back if its OWNER carries it out: `GearTeddy` is 0 during a run on purpose.
+- `NoveltyConfig` (16 curios) + `NoveltyService` + `ItemFxClient`: loot you can play with. Only some are heard by creatures.
+- In a cave, place things only from the tunnel's middle line (`caveSpot` in `ExpeditionProps`, on `CatacombKit.tunnelRoute`):
+  there are hidden gaps behind the rock. A cave hoist only fits a chamber, and a room gets at most one objective prop.
+- `ExtractionService`: hoists. Call (25 s, noisy) -> open -> leaves with whoever stands on it. Downed / dead players
+  are not extracted and get nothing. Pay = objectives share + bonus for all three + valuables + bear, through Economy only.
+  Ore that wasn't sold is NOT paid. Then the player goes back to a new headquarters.
+- `ExpeditionHUD`: the objective list, the hoist's sign, the pay screen (6 s, `PAID_TIME`; the dive report waits for it).
+- Modifications are gone. PlayerProfile pays back what they cost, once (`modsRefunded`, old ones kept in `modsBefore`), and sets the
+  player attribute `ModsRefund` that one time (not to the two owners: theirs were free, `MODS_WERE_FREE`), for the lobby's PlayerCardClient. Old scripts: `ServerStorage.RemovedScripts`.
+- Blender: `assets/Headquarters` (source scripts, GLBs, icons). Imported kits must stay rotated as they are in the place.
+- `SpingtinglerFootsteps` deletes every sound in a character that isn't its own or inside a Tool: a new sound on a held item goes in the Tool.
+- Testing: ServerStorage attribute `TestFunds` (number, Studio only) = everyone gets a fresh UNSAVED profile with that much.
+  CLEAR IT before saving the place. `ServerStorage.AdminObjectives` picks the objectives. Real saving: a
+  one-player StudioTestService multiplayer test uses a stand-in with id -1, not your profile.
 
 ## Difficulty (17 Dec 2026)
 - Five tiers, picked by the HOST (whoever started the lobby) on the Paris street: Story, Normal, Hard, Nightmare, Hell.
@@ -304,7 +321,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   MAX_REVEALS); MansionAI spawn delay + stalk cooldown.
   damage: scaled ONCE, by each monster where it hits (not in SpinetinglerRevive, so the KilledBy marking stays right):
   Brute, Fright, Mimic limbs, WallCrawler grab, Sakasama catch, Cultist scare (never downs). Kills meant to kill (Demon,
-  Host, found in a mansion hide) still kill. AxeBlock / ModService absorb / Brawler guard see the scaled drop.
+  Host, found in a mansion hide) still kill. AxeBlock / Brawler guard see the scaled drop.
   speed: every chase/hunt speed (Brute incl. cultist pace, Cultist, Demon, WallCrawler lurk, Mimic chase, Sakasama
   roam/search/chase/crawl); never sped up past 38. detection: Brute hearing + direct range, Fright look range, Cultist
   direct, WallCrawler detect, Mimic reveal/direct, Sakasama vision/hear/close.
@@ -336,7 +353,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   Only starts when EVERY living player (downed too) is in the cab for 5 s. Vote (remote LiftVote) 30 s; tie / nobody = lobby.
   The cab never moves: LiftClient rolls `StationKit.Tile` walls past. `Passed` (room attribute) = where strays are put after it.
   No monster may enter (Biomes.ONLY.Extraction).
-- `InventoryService`: the 8 slots (`Slot` attribute on each Tool; remote MoveItem). Hotbar (Health+InvUI) and BackpackPage (the B
+- `InventoryService`: the 8 slots, more with a backpack tier (`EquipmentConfig.slots`) (`Slot` attribute on each Tool; remote MoveItem). Hotbar (Health+InvUI) and BackpackPage (the B
   screen's second tab; quota bar on both) are views of the same slots. Ore stays in the satchel (24, +6 per GearSatchel tier).
 - Back to the lobby (SpinetinglerSession `sendToMenu`): TeleportAsync returning only means it STARTED. It counts as done when the
   player is gone; TeleportInitFailed or TELEPORT_WAIT (20 s) = retry, after TELEPORT_RETRIES a kick with a rejoin message.
@@ -348,7 +365,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Testing solo: `AdminTeleportToCave:Invoke(p, 27 / 99 / 200 / 203)` (or admin menu, key P). Two E prompts near each other: aim the
   camera at the one you want before InputHoldBegin. `LootTools.loot(id, value, cf).Parent = Backpack` makes loot.
   Playtests in Studio use and SAVE the tester's real profile (money, XP).
-- Shop (gear bench on the street, StagingService HANDLERS.buy -> `ShopService.buy`, SHOP tab in StagingClient): spends
+- Shop (the quartermaster, StagingService HANDLERS.buy -> `ShopService.buy`, SHOP tab in StagingClient): spends
   via Economy only. Gear tiers saved in profile `gear` and published as GearAxe/GearFlash/GearSatchel (satchel: +6 ore; axe: chop
   power in TombGenerator, fewer ore hits in OreSystem; flash: BruteAI + SpinetinglerFlashlight cooldown). Bought medkits
   also count in `BoughtMedkits`, which ClassService adds back if you change class. Flare/camera call
@@ -372,7 +389,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `brackets`, `texture`, `autoScale`, `glitch`). Every UI script takes its look from it: change the
   look there. Sharp corners only (no UICorner), thin red borders, no neon.
 - Settings (lobby title screen > SETTINGS) are player attributes: `HUI_Overlay` (1/0.5/0),
-  `HUI_Grain`, `HUI_Music` (1/0.5/0); read them with `HorrorUI.getSetting`. `setSetting` also
+  `HUI_Grain`, `HUI_Music` (the lobby's menu music); read them with `HorrorUI.getSetting`. `setSetting` also
   stores them as teleport settings, so they carry from the lobby into the game.
 - `ReplicatedStorage.UIState` (client): which screen the player is on, in the LocalPlayer's `UIState`
   attribute: Loading, Staging, Cutscene, Transition, InGame, Dead, Reviving. Gameplay HUD (hotbar/health,
@@ -401,10 +418,10 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Phones and controllers (16 Dec 2026): every action has all three. Phone buttons come from
   `ReplicatedStorage.TouchControls` (a 3x3 grid at the top right, above the HUD; `SLOTS` there; shown only
   while `UserInputService.PreferredInput` is Touch and UIState is InGame): FLASH, SPRINT (toggle), CROUCH
-  (hold), MOD 1/2, BLOCK (axe out), DROP (holding something). New phone actions: `TouchControls.add(...)`
+  (hold), BLOCK (axe out), DROP (holding something). New phone actions: `TouchControls.add(...)`
   from the feature's own script. Controller map: A jump, B crouch / back, X prompts, Y flash (READY on the
   street), L1/R1 cycle, L2 block, R2 swing, L3 sprint, R3 drop, D-pad up Entity Index, down satchel,
-  left/right modification abilities (ignored while a menu has GuiService.SelectedObject), Select the street's
+  Select the headquarters'
   PREPARATION menu (selection goes onto its tabs; B closes and clears it). Labels follow PreferredInput.
   Hiding (mansion) and spectating also look around with the right stick / a finger drag.
   Studio testing: the Device Simulator sets PreferredInput to Touch on a phone; its mouse clicks land at
@@ -561,7 +578,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   positions go by `AsperAt` only to players who can perceive him. Keep it that way: anything put in Workspace is seen by all.
 - `AsperAI` (progression, calm phase, sightings checked) > `AsperHunt` (enraged state machine, grabs) > `AsperBody` (floor, walls, roof) > `DeepPath` (routes on
   DeepLayout). `AsperClient` draws, `AsperVisions` is one function per vision, `AsperSound` plays stretches of packed files.
-- Kill = `KilledBy = "Asper"` + Health 0 at the clip's hit; in BLOCK_IGNORES (AxeConfig, ModService) and guardIgnores (ClassConfig): no guard stops it.
+- Kill = `KilledBy = "Asper"` + Health 0 at the clip's hit; in BLOCK_IGNORES (AxeConfig) and guardIgnores (ClassConfig): no guard stops it.
   Down, dead or gone clears `AsperMad`; a revived player stays counted as insane but isn't slowed.
 - Variety (23 Dec 2026): `AsperTricks` (small things done to you with nobody there: TRICK), arrivals before a vision (VISION.ARRIVALS, `COMES` in AsperClient),
   calm WAYS in AsperAI (Stand, Edge, Roof, Wall, Back = follows 7 studs behind till you turn round). `E.startle(0-1)` = camera kick + heartbeat. Anger = AsperConfig.ANGER.
@@ -670,45 +687,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - New class: an entry in ClassConfig (and ORDER), a look in ClassAvatar.LOOKS, an icon in ClassUI.ICONS, its
   effect where it acts; then copy the three modules into the lobby place too.
 
-## Modifications (replaced perks, 14 Dec 2026)
-- `ReplicatedStorage.ModificationConfig` (BOTH places, plus `Progression` and `PlayerProfile` identical in both): 5 paths
-  (chest, head, armR, armL, legs) x 3 tiers, T1 £1,000/Lv10, T2 £10,000/Lv20, T3 £50,000/Lv30; tiers are cumulative.
-  Two equipped per run (`MAX_EQUIPPED`), slot 1/2 abilities on the profile's keys (default Q/R, set in lobby SETTINGS).
-- Profile fields `mods` {id=tier}, `loadout` {id,id}, `keys`. Old perks were refunded once as 500 FUNDS per perk point
-  (`modsMigrated`, `perkRefund`); the old `owned`/`equipped`/`perkPoints` fields are left untouched in the save.
-- Lobby: `ModificationServer` (remotes `ReplicatedStorage.ModRemotes`: GetState/Buy/SetLoadout/SetKeys, validated +
-  rate-limited, saves at once) and `ModTerminalClient` (`ModTerminalGui`, M key). PerkServer/PerkMenuClient sit disabled
-  in `ServerStorage.RemovedScripts`.
-- Game: `ModService` (ModuleScript; remote `ModAbility` client -> server (slot, look), `ModEvent` server -> clients as
-  (kind, player, ...)); player attributes `Mod_<id>`, `ModSlot1/2`, `ModReady1/2`, `ModBlocks`, `ModCharges`/`ModChargeAt`,
-  `OxygenUsed`/`BoostAt` (stamina is client-side: SpinetinglerSprint acts on those). `ModClient` = keys, HUD, tracker strip,
-  ore glow, effects. Defensive Blocks: `ModService.absorb` in SpinetinglerRevive between AxeBlock and the Brawler guard.
-  Sliding needs legs T1 (SpinetinglerSession). Max stamina 100, Scout x1.2, chest T1 +20 (Scout + T1 = 140).
-  Fire = `FireBlock`-tagged zones in `workspace.ModFires` with a "ModFire" PathfindingModifier; noise =
-  `ServerStorage.CreatureNoise` (player, pos, radius). Only BruteAI reacts to both so far.
-- Studio test: `ServerStorage.AdminMods:Invoke(player, { legs = 3, armR = 2 })` (not saved). Studio play uses your REAL
-  profile: buying in a lobby playtest spends real funds, and execute_luau's `require` is a separate module copy, so
-  stubbing Profile.save from there does nothing.
-- Modification room (lobby, 14 Dec 2026): `ModRoomBuilder` (ModuleScript, SSS) builds `workspace.ModRoom` in code at
-  `ModRoomConfig.ORIGIN` (all room-space points/timings in `ReplicatedStorage.ModRoomConfig`); the model is
-  `Persistent` (the lobby has StreamingEnabled: without it the far-away room arrived after ModRoomClient started).
-  `ModRoomServer`: door (Door attributes State/T0, `Door.Block` collision), station (ScanUserId/ScanAt, started by
-  the server's ScanPrompt), Leave prompt (player attribute ModRoom: Entering/Inside/Leaving), radio (On/Track/
-  StartedAt), remote `ModRoom` ("enter", "door", "inside", "leave"). `ModRoomClient`: walk-in/out (first-person
-  sequence camera, arm reach on the hand scanner, movement keys sunk: the lobby has NO PlayerModule, never
-  WaitForChild it; leaving resets the camera zoom out of first person and frees the mouse), door/ring animation from attributes, room lighting, screens, radio playback. Menu MODIFICATIONS
-  fires `ModRoomGui.Enter`; the terminal (no M key any more) opens after a station scan.
-  Radio tracks: `ReplicatedStorage.RadioConfig` only (APM library ids). The menu music is gone; the MUSIC setting
-  is the radio's volume. Automated tests can't press prompts (client Triggered doesn't fire): set the server
-  attributes instead. Furniture is a kit: `assets/ModRoom/source/build_room_kit.py` (headless bpy 5.x, pip `bpy`)
-  exports `assets/ModRoom/kit/*.glb` (Radio, SurgicalChair, Workstation, Locker, MedCabinet, OxygenRack, Workbench,
-  StationFrame, DoorFrame). Import each GLB in the lobby place as a Model under `ReplicatedStorage.ModRoomKit`, named
-  after the kit (the builder clones it, pivots it to its placement, and strips the "__<Material>" name tokens). Until a
-  kit is imported the builder falls back to the parts build, so the room always works. Door leaf, scan ring, screens,
-  pads and the shell stay parts (animated or lit by the scripts). Kits imported 14 Dec 2026. Import 3D wraps each mesh
-  in a "<name>_Node" Model and drops colours: finishKit lifts parts to the kit root and paints them from KIT_COLOURS
-  (copy kit/report.json "colours" into it after a re-export). The kit radio gets an invisible `Body` (prompts hang off it):
-  without it ModRoomServer crashed before connecting its remote, so leave never cleared `ModRoom` and the room locked.
+## XP
 - XP: `Progression.XP_SCALE` 125 (level 30 ~ 236k XP, ~50 runs to room 90); `XP_CURVE` 2: saves are re-levelled
   once from totalXP (never lowered). Bump XP_CURVE if the curve changes again.
 

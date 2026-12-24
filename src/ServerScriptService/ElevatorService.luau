@@ -34,6 +34,7 @@ local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local QuotaService = require(ServerScriptService:WaitForChild("QuotaService"))
 local ChuteService = require(ServerScriptService:WaitForChild("ChuteService"))
 local LootTools = require(ServerScriptService:WaitForChild("LootTools"))
+local ExtractionService = require(ServerScriptService:WaitForChild("ExtractionService"))
 local Profile = require(ServerScriptService:WaitForChild("PlayerProfile"))
 
 local TIME = QuotaConfig.LIFT
@@ -360,8 +361,12 @@ local function run(model, lift, front, rear, cab, idx)
 
 	if not goOn then
 		setState(lift, "Home")
+		local out = survivors()
+		for _, s in ipairs(out) do
+			pcall(ExtractionService.payOut, s.plr) -- (objectives, valuables, photographs: the same as by a hoist)
+		end
 		task.spawn(QuotaService.finish, "home") -- (first, so the last player out doesn't end the run a second time)
-		for _, s in ipairs(survivors()) do
+		for _, s in ipairs(out) do
 			s.plr:SetAttribute("Extracted", true) -- (SpinetinglerProgress pays the run's XP)
 		end
 		return

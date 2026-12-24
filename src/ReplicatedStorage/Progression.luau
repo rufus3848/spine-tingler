@@ -46,7 +46,7 @@ function Progression.levelFromTotal(total)
 end
 assert(Progression.levelFromTotal(0) == 1 and Progression.levelFromTotal(Progression.xpToNext(1)) == 2, "levelFromTotal")
 
--- (Perks were replaced by modifications: see ReplicatedStorage.ModificationConfig.
+-- (Perks were replaced by modifications, and those by equipment: see ReplicatedStorage.EquipmentConfig.
 -- Old saves keep their perkPoints/owned/equipped fields untouched; nothing reads them now.)
 
 -- a brand new player's saved data
@@ -58,9 +58,9 @@ function Progression.defaultData()
 		totalXP = 0,
 		best = 0, -- deepest room ever reached
 		runs = 0,
-		mods = {}, -- [pathId] = highest tier owned (ModificationConfig)
-		loadout = {}, -- { pathId, pathId }: what you take into a run (ability slot 1, slot 2)
-		keys = { "Q", "R" }, -- ability slot keys (KeyCode names)
+		gear = {}, -- [id] = tier, or how many (EquipmentConfig)
+		bring = {}, -- [id] = true: what comes along from the cabinets
+		modsRefunded = 0, -- (new players have no modifications to pay back)
 		modsMigrated = true, -- (new players have no perks to refund)
 		xpCurve = Progression.XP_CURVE, -- (which XP curve `level` was worked out on)
 	}

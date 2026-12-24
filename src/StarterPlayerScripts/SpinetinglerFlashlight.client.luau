@@ -23,9 +23,7 @@ local START_ON = true -- the light is always on while alive
 local FLASH_CHARGE_TIME = 0.32 -- seconds of charge-up in your flash sound before the bang (measured: it hits at ~0.32 s, peaks at ~0.4 s).
 -- The light goes off exactly this long after pressing F. If the flash looks early,
 -- raise it; if it looks late, lower it.
-local FLASH_COOLDOWN = 10 -- seconds to recharge after a flash (one flash blinds the brute)
-local FLASH_TIER_SPEEDUP = 2 -- seconds off that for each flashlight tier bought at the street shop (BruteAI checks the same)
-local TIER_BRIGHTER = 0.25 -- each flashlight tier makes the beam this much brighter
+-- (how much brighter, wider and quicker to recharge a better flashlight is: ReplicatedStorage.EquipmentConfig.FLASH)
 local BEAM_RECOVER = 1.2 -- seconds for the normal beam to come back to full after a flash
 local FLASH_BRIGHTNESS = 60 -- beam brightness at the peak of the flash
 local FLASH_ANGLE = 95 -- the beam widens this much during the flash
@@ -276,11 +274,9 @@ end
 local flashAmt, recharge, lastFlash = 0, 1, -99
 local lastPress = -99
 -- the street shop's flashlight tier (player attribute GearFlash, 1 = the starting torch)
-local function tierExtra()
-	return math.max(0, (player:GetAttribute("GearFlash") or 1) - 1)
-end
-local function cooldown()
-	return FLASH_COOLDOWN - FLASH_TIER_SPEEDUP * tierExtra()
+local EquipmentConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("EquipmentConfig"))
+local function cooldown() -- (BruteAI checks the same)
+	return EquipmentConfig.flash(player).recharge
 end
 -- a battery (LootTools) recharges the flash at once
 player:GetAttributeChangedSignal("FlashRefillAt"):Connect(function()
@@ -320,21 +316,22 @@ RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 	recharge *= player:GetAttribute("TorchShare") or 1 -- (AsperClient: what he leaves you of it)
-	local tierLight = 1 + TIER_BRIGHTER * tierExtra()
+	local tier = EquipmentConfig.flash(player)
+	local tierLight, angle = tier.light, ANGLE + tier.wider
 	deep += ((player:GetAttribute("Biome") == "Catacombs" and 1 or 0) - deep) * (1 - math.exp(-0.7 * dt))
 	spot.Range, core.Range, spill.Range = RANGE * share("reach"), RANGE * share("reach"), 30 * share("reach")
 	spot.Brightness = BRIGHTNESS * share("beam") * tierLight * recharge * near + (FLASH_BRIGHTNESS - BRIGHTNESS) * k
 	core.Brightness = CORE_BRIGHTNESS * share("core") * tierLight * recharge * near + (FLASH_BRIGHTNESS - CORE_BRIGHTNESS) * k
 	spill.Brightness = SPILL_BRIGHTNESS * share("spill") * recharge + 4 * k
 	bounce.Brightness = BOUNCE_BRIGHTNESS * share("bounce") * bounceAmt * (recharge + 6 * k)
-	spot.Angle = ANGLE + (FLASH_ANGLE - ANGLE) * k
+	spot.Angle = angle + (FLASH_ANGLE - angle) * k
 	burst.Brightness = FLASH_ROOM_LIGHT * k
 	whiteout.BackgroundTransparency = 1 - FLASH_SCREEN * k
 end)
 
 --// FLASH CHARGE METER ------------------------------------------
 -- A small bar in the bottom-left corner: empties when you flash, refills over
--- FLASH_COOLDOWN with a moving shine, and pops with a glow when it is ready again.
+-- cooldown() with a moving shine, and pops with a glow when it is ready again.
 local TweenService = game:GetService("TweenService")
 local meterGui = playerGui:FindFirstChild("FlashMeterGui") or Instance.new("ScreenGui")
 meterGui.Name = "FlashMeterGui"

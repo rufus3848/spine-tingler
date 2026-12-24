@@ -294,8 +294,10 @@ local refreshSlots
 refreshSlots = function()
 	local by = BackpackPage.slots()
 	local changed = false -- true when an item was received, lost or moved
-	for i = 1, SLOT_COUNT do
-		changed = changed or by[i] ~= order[i]
+	for _, pair in ipairs({ { by, order }, { order, by } }) do
+		for i, t in pairs(pair[1]) do
+			changed = changed or pair[2][i] ~= t
+		end
 	end
 	order = by
 	for _, container in ipairs({ player:FindFirstChildOfClass("Backpack") or false, currentCharacter or false }) do
@@ -315,7 +317,7 @@ refreshSlots = function()
 		local equipped = tool ~= nil and tool.Parent == currentCharacter
 
 		if tool then
-			if BackpackPage.setIcon(slot.icon, tool:GetAttribute("LootId")) then
+			if BackpackPage.setIcon(slot.icon, BackpackPage.idOf(tool)) then
 				slot.icon.Visible = true
 				slot.nameLabel.Text = ""
 			elseif tool.TextureId ~= "" then
@@ -346,6 +348,11 @@ refreshSlots = function()
 		slot.numberLabel.TextColor3 = equipped and C.bloodBright or (tool and C.muted or C.dim)
 		if equipped then
 			held = string.upper(tool.Name)
+		end
+	end
+	for i, tool in pairs(order) do
+		if i > SLOT_COUNT and tool.Parent == currentCharacter then
+			held = string.upper(tool.Name) -- (from the backpack's extra slots: no box down here)
 		end
 	end
 	heldLabel.Text = held

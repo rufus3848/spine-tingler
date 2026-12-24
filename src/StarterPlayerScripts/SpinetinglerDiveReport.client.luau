@@ -22,11 +22,13 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 --// CONFIG ------------------------------------------------------
+local PAID_FIRST = 6 -- seconds you have to read your own pay before this covers it (PAID_TIME in ExpeditionHUD)
 local HEADLINES = {
 	lift = { "QUOTA MET", "THE LIFT HOLDS FOR %d" },
-	home = { "EXTRACTED", "BACK TO THE SURFACE IN %d" },
-	fell = { "QUOTA MISSED", "THE LIFT TOOK EVERYONE DOWN. BACK TO THE SURFACE IN %d" },
-	wipe = { "TEAM LOST", "NOBODY CAME BACK UP. BACK TO THE SURFACE IN %d" },
+	home = { "EXTRACTED", "BACK TO HEADQUARTERS IN %d" },
+	out = { "EXPEDITION OVER", "BACK TO HEADQUARTERS IN %d" },
+	fell = { "QUOTA MISSED", "THE LIFT TOOK EVERYONE DOWN. BACK TO HEADQUARTERS IN %d" },
+	wipe = { "TEAM LOST", "NOBODY CAME BACK UP. BACK TO HEADQUARTERS IN %d" },
 }
 local AWARD_NOTES = {
 	["MOST GREEDY"] = "lost the most loot",
@@ -60,7 +62,7 @@ local function show(report)
 	HorrorUI.autoScale(box, 1080, 0.55, 1.3)
 
 	local head = HEADLINES[report.result] or HEADLINES.wipe
-	local good = report.met == true and report.result ~= "wipe"
+	local good = report.result == "out" or report.met == true and report.result ~= "wipe"
 	local choosing = report.result == "lift"
 	local title = label(box, head[1], F.title, 64, good and C.text or C.bloodBright, { Size = UDim2.new(1, 0, 0, 70), TextXAlignment = Enum.TextXAlignment.Center })
 	HorrorUI.glitch(title, 0.25)
@@ -95,8 +97,11 @@ local function show(report)
 		label(row, string.upper(tostring(r.name or "?")), F.heading, 18, C.text, { Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.4, 0, 1, 0) })
 		local fate
 		local alive = r.diedRoom == nil and r.diedBy == nil and report.result ~= "fell" and report.result ~= "wipe"
-		if alive then
-			fate = choosing and "ABOARD" or "EXTRACTED"
+		if type(r.paid) == "table" then
+			alive = true
+			fate = ("GOT OUT OF ROOM %d  (OBJECTIVES %s, VALUABLES %s)"):format(r.paid.room or 1, money(r.paid.objectives), money(r.paid.valuables))
+		elseif alive then
+			fate = choosing and "ABOARD" or report.result == "out" and "LEFT BEHIND" or "EXTRACTED"
 		elseif r.diedBy then
 			fate = ("KILLED BY %s IN ROOM %s"):format(string.upper(tostring(r.diedBy)), tostring(r.diedRoom or "?"))
 		else
@@ -106,7 +111,7 @@ local function show(report)
 			fate ..= "  (LOST " .. money(r.lost) .. ")"
 		end
 		label(row, fate, F.tech, 11, alive and C.muted or C.bloodBright, { Position = UDim2.new(0.4, 0, 0, 0), Size = UDim2.new(0.42, 0, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd })
-		label(row, money(r.brought), F.title, 20, C.text, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 0), Size = UDim2.new(0.18, 0, 1, 0), TextXAlignment = Enum.TextXAlignment.Right })
+		label(row, money(type(r.paid) == "table" and r.paid.total or r.brought), F.title, 20, C.text, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 0), Size = UDim2.new(0.18, 0, 1, 0), TextXAlignment = Enum.TextXAlignment.Right })
 		y += 46
 	end
 
@@ -172,7 +177,7 @@ local function show(report)
 			end)
 			buttons[id] = { button = b, stroke = stroke, count = count, pad = pad }
 		end
-		option("return", 0, "RETURN TO LOBBY", "END THE RUN HERE. EVERYTHING YOU SOLD IS YOURS AND SAVED.  [X]", Enum.KeyCode.ButtonX)
+		option("return", 0, "RETURN HOME", "LEAVE NOW: PAID FOR OBJECTIVES, VALUABLES AND PHOTOGRAPHS.  [X]", Enum.KeyCode.ButtonX)
 		option("continue", 0.5, "CONTINUE RUN", ("NEXT QUOTA: %s.  ALREADY IN: %s.  UNSOLD ON THE TEAM: %s.  YOU KEEP WHAT YOU CARRY.  [Y]"):format(money(report.next), money(report.over), money(report.carried)), Enum.KeyCode.ButtonY)
 		table.insert(conns, UserInputService.InputBegan:Connect(function(input)
 			for id, b in pairs(buttons) do
@@ -210,8 +215,8 @@ local function show(report)
 	-- the countdown to the surface
 	local function tick()
 		local t = ReplicatedStorage:GetAttribute("AllDeadCountdown")
-		sub.Text = player:GetAttribute("RunOver") and "NO LOBBY TO RETURN TO IN STUDIO. STOP THE TEST TO PLAY AGAIN"
-			or (t == 0 and "RETURNING TO THE LOBBY...")
+		sub.Text = player:GetAttribute("RunOver") and "NOWHERE TO RETURN TO IN STUDIO. STOP THE TEST TO PLAY AGAIN"
+			or (t == 0 and "RETURNING TO HEADQUARTERS...")
 			or head[2]:format(type(t) == "number" and t or 0)
 	end
 	tick()
@@ -219,7 +224,17 @@ local function show(report)
 	table.insert(conns, ReplicatedStorage:GetAttributeChangedSignal("AllDeadCountdown"):Connect(tick))
 end
 
+-- (whoever just got out reads what they were paid first: ExpeditionHUD's YOU GOT OUT screen)
+local paidAt = -math.huge
+ReplicatedStorage:WaitForChild("ExpeditionPaid").OnClientEvent:Connect(function()
+	paidAt = os.clock()
+	if gui then
+		gui:Destroy() -- (the lift's vote: it would cover it)
+	end
+end)
 local remote = ReplicatedStorage:WaitForChild("DiveReport", 60)
 if remote then
-	remote.OnClientEvent:Connect(show)
+	remote.OnClientEvent:Connect(function(report)
+		task.delay(math.max(0, PAID_FIRST - (os.clock() - paidAt)), show, report)
+	end)
 end

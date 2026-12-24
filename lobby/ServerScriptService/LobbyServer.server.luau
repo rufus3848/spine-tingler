@@ -7,6 +7,9 @@ local TeleportService = game:GetService("TeleportService")
 local ServerStorage = game:GetService("ServerStorage")
 local MemoryStoreService = game:GetService("MemoryStoreService")
 
+-- loads (and saves) everyone's level and FUNDS, for the player card: nothing else here needs it, so it is started here
+require(game:GetService("ServerScriptService"):WaitForChild("PlayerProfile"))
+
 -- Place ID of "The watched": https://www.roblox.com/games/133133689833350/The-watched
 local TARGET_PLACE_ID = 117985618608273
 
@@ -302,8 +305,12 @@ startGameRemote.OnServerEvent:Connect(function(player)
 	-- the game reads who the host is from this (DifficultyService)
 	writeHost(members, lobby.hostUserId)
 
+	-- Each lobby gets its own fresh reserved server. A plain TeleportAsync lets Roblox drop the
+	-- group into any public game server with room, including one where a run is already going.
+	local options = Instance.new("TeleportOptions")
+	options.ShouldReserveServer = true
 	local ok, err = pcall(function()
-		TeleportService:TeleportAsync(TARGET_PLACE_ID, members)
+		TeleportService:TeleportAsync(TARGET_PLACE_ID, members, options)
 	end)
 	if not ok then
 		warn("Lobby teleport failed: " .. tostring(err))

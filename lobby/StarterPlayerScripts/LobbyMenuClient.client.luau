@@ -3,7 +3,7 @@
 	------------------------------------------------------------
 	SETUP: LocalScript in StarterPlayer > StarterPlayerScripts of the LOBBY place.
 	Needs ReplicatedStorage > HorrorUI (the same module as the game place), the LobbyRemotes
-	folder and the LobbyServer script. ModTerminalClient draws the modification terminal and the player card.
+	folder and the LobbyServer script. PlayerCardClient draws the player card.
 	The ENTITY INDEX entry needs ReplicatedStorage > EntityIndexUI, EntityRegistry and EntityModels,
 	and ServerScriptService > EntityIndex + EntityIndexServer (all the same as the game place).
 
@@ -13,11 +13,9 @@
 	            In a lobby, CLASS opens the class screen (ClassMenuClient): Medic, Scout, Brawler,
 	            Miner, Carpenter, one of each per lobby (ClassLobbyServer decides). The host can only
 	            START once everyone in the lobby has a class; then everyone is teleported into the game.
-	- MODIFICATIONS  walks you down into the modification room (ModRoomClient: the corridor, the vault
-	            door, the station and the radio). There is no menu music: the room's radio plays instead.
 	- ENTITY INDEX  the creature archive (EntityIndexUI): every creature you've met in the game.
-	- SETTINGS  warning overlay, film grain, music volume (these follow the player into the game), and
-	            the two ability keys for modifications (saved in the profile by ModificationServer).
+	- SETTINGS  warning overlay, film grain and music volume (these follow the player into the game).
+	Equipment is bought in the headquarters, inside the game: nothing is sold here.
 	- CREDITS
 	PC, mobile and controller (stick / d-pad moves between entries, B or Backspace goes back).
 	The M key opens the lobbies.
@@ -26,14 +24,15 @@
 --// CONFIG ------------------------------------------------------
 local GAME_TITLE = "SO FAR BELOW"
 local TAGLINE = "You're being watched."
+local MENU_MUSIC = { id = "rbxassetid://80046337515044", volume = 0.5 } -- volume: with the MUSIC setting on FULL
 local LOCATION_TAG = "CATACOMBES DE PARIS  /  SURFACE" -- the small red line above the title
-local FOOTER = "A GAME BY RUFUS" -- bottom right
+local FOOTER = "A GAME BY -(group name)-" -- bottom right
 
 local CREDITS = {
-	{ role = "Created By", name = "culturedRufus + Kivo" },
-	{ role = "Scripting", name = "culturedRufus + Kivo" },
-	{ role = "Building", name = "culturedRufus + Kivo" },
-	{ role = "Sound & Music", name = "culturedRufus + Kivo" },
+	{ role = "Created By", name = "CulturedRufus + Kivo" },
+	{ role = "Scripting", name = "CulturedRufus + Kivo" },
+	{ role = "Building", name = "CulturedRufus + Kivo" },
+	{ role = "Sound & Music", name = "CulturedRufus + Kivo" },
 }
 
 --// END CONFIG --------------------------------------------------
@@ -358,11 +357,10 @@ local buttonsBox = make("Frame", {
 	BackgroundTransparency = 1,
 }, column)
 local playBtn, playEntry = makeEntry(buttonsBox, "PLAY", 1, 0)
-local perksBtn, perksEntry = makeEntry(buttonsBox, "MODIFICATIONS", 2, 66)
-local indexBtn, indexEntry = makeEntry(buttonsBox, "ENTITY INDEX", 3, 132)
-local settingsBtn, settingsEntry = makeEntry(buttonsBox, "SETTINGS", 4, 198)
-local creditsBtn, creditsEntry = makeEntry(buttonsBox, "CREDITS", 5, 264)
-local menuEntries = { playEntry, perksEntry, indexEntry, settingsEntry, creditsEntry }
+local indexBtn, indexEntry = makeEntry(buttonsBox, "ENTITY INDEX", 2, 66)
+local settingsBtn, settingsEntry = makeEntry(buttonsBox, "SETTINGS", 3, 132)
+local creditsBtn, creditsEntry = makeEntry(buttonsBox, "CREDITS", 4, 198)
+local menuEntries = { playEntry, indexEntry, settingsEntry, creditsEntry }
 for _, e in ipairs(menuEntries) do
 	e.btn.Visible = false
 end
@@ -582,7 +580,7 @@ local leaveButton = smallButton(mine, "LEAVE", {
 }, "plain")
 
 -- ---------------------------------------------- credits
-local creditsFrame, creditsPanel, creditsBack = makePanel("Credits", "CREDITS", "// FILE 05  -  PERSONNEL", 600, 540)
+local creditsFrame, creditsPanel, creditsBack = makePanel("Credits", "CREDITS", "// FILE 04  -  PERSONNEL", 600, 540)
 for i, entry in ipairs(CREDITS) do
 	local y = 118 + (i - 1) * 58
 	HorrorUI.label(creditsPanel, string.upper(entry.role), F.tech, 12, C.muted, { Position = UDim2.fromOffset(34, y), Size = UDim2.fromOffset(500, 16), ZIndex = 21 })
@@ -590,7 +588,7 @@ for i, entry in ipairs(CREDITS) do
 end
 
 -- ---------------------------------------------- settings (they follow the player into the game)
-local settingsFrame, settingsPanel, settingsBack = makePanel("Settings", "SETTINGS", "// FILE 04  -  CONFIGURATION", 600, 660)
+local settingsFrame, settingsPanel, settingsBack = makePanel("Settings", "SETTINGS", "// FILE 03  -  CONFIGURATION", 600, 500)
 local SETTINGS = {
 	{
 		key = "Overlay",
@@ -607,7 +605,7 @@ local SETTINGS = {
 	{
 		key = "Music",
 		name = "MUSIC",
-		info = "How loud the radio in the modification room is.",
+		info = "How loud the menu music is.",
 		options = { { "FULL", 1 }, { "LOW", 0.5 }, { "OFF", 0 } },
 	},
 }
@@ -663,120 +661,6 @@ for i, s in ipairs(SETTINGS) do
 		HorrorUI.glitch(opt, 0.08)
 	end)
 	table.insert(settingButtons, opt)
-end
-
--- ability keys (modifications): click a slot, press a key. Checked and saved by the server
--- (ModificationServer: not a key the game uses, and not the same key for both).
-do
-	local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
-	local y0 = 122 + #SETTINGS * 84
-	HorrorUI.label(settingsPanel, "ABILITY KEYS", F.heading, 24, C.text, { Position = UDim2.fromOffset(34, y0), Size = UDim2.fromOffset(300, 30), ZIndex = 21 })
-	local keyInfo = HorrorUI.label(settingsPanel, "Modification ability slots 1 and 2.", F.body, 15, C.muted, { Position = UDim2.fromOffset(34, y0 + 32), Size = UDim2.fromOffset(330, 20), ZIndex = 21 })
-	local keyButtons = {}
-	local capturing = nil -- which slot is waiting for a key
-	local function keyOf(i)
-		local k = player:GetAttribute("ModKey" .. i)
-		return ModificationConfig.validKey(k) and k or ModificationConfig.DEFAULT_KEYS[i]
-	end
-	local function drawKeys()
-		for i, b in ipairs(keyButtons) do
-			b.Text = capturing == i and "PRESS A KEY..." or ("SLOT %d   [ %s ]"):format(i, keyOf(i))
-		end
-	end
-	local function send(k1, k2)
-		local folder = ReplicatedStorage:FindFirstChild("ModRemotes")
-		local setKeys = folder and folder:FindFirstChild("SetKeys")
-		if not setKeys then
-			keyInfo.Text = "Couldn't reach the server, try again"
-			return
-		end
-		local ok, success, message = pcall(setKeys.InvokeServer, setKeys, k1, k2)
-		keyInfo.Text = ok and (message or "") or "Couldn't reach the server, try again"
-		keyInfo.TextColor3 = (ok and success) and C.muted or C.bloodBright
-		drawKeys()
-	end
-	for i = 1, 2 do
-		local b = make("TextButton", {
-			Name = "AbilityKey" .. i,
-			Position = UDim2.fromOffset(34 + (i - 1) * 182, y0 + 62),
-			Size = UDim2.fromOffset(170, 40),
-			BackgroundColor3 = C.panel,
-			BackgroundTransparency = 0.2,
-			AutoButtonColor = false,
-			FontFace = F.techBold,
-			TextSize = 15,
-			TextColor3 = C.text,
-			Selectable = true,
-			SelectionImageObject = selectionBox,
-			ZIndex = 21,
-		}, settingsPanel)
-		local st = HorrorUI.stroke(b, C.charcoalLight, 1)
-		b.MouseEnter:Connect(function()
-			HorrorUI.playSound("hover")
-			tween(st, 0.15, { Color = C.bloodBright })
-		end)
-		b.MouseLeave:Connect(function()
-			tween(st, 0.2, { Color = C.charcoalLight })
-		end)
-		b.Activated:Connect(function()
-			HorrorUI.playSound("click")
-			capturing = capturing ~= i and i or nil
-			drawKeys()
-		end)
-		keyButtons[i] = b
-		table.insert(settingButtons, b)
-	end
-	local reset = make("TextButton", {
-		Name = "AbilityKeysDefault",
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.fromOffset(566, y0 + 62),
-		Size = UDim2.fromOffset(170, 40),
-		BackgroundColor3 = C.panel,
-		BackgroundTransparency = 0.2,
-		AutoButtonColor = false,
-		FontFace = F.techBold,
-		TextSize = 14,
-		TextColor3 = C.muted,
-		Text = "RESTORE  Q / R",
-		Selectable = true,
-		SelectionImageObject = selectionBox,
-		ZIndex = 21,
-	}, settingsPanel)
-	HorrorUI.stroke(reset, C.charcoalLight, 1)
-	reset.Activated:Connect(function()
-		HorrorUI.playSound("click")
-		capturing = nil
-		send(ModificationConfig.DEFAULT_KEYS[1], ModificationConfig.DEFAULT_KEYS[2])
-	end)
-	table.insert(settingButtons, reset)
-	UserInputService.InputBegan:Connect(function(input)
-		if not capturing or input.UserInputType ~= Enum.UserInputType.Keyboard then
-			return
-		end
-		local name = input.KeyCode.Name
-		local slot = capturing
-		capturing = nil
-		if name == "Escape" or name == "Backspace" then
-			drawKeys() -- (cancelled)
-			return
-		end
-		if not ModificationConfig.validKey(name) then
-			keyInfo.Text = name .. " is used by the game: pick another key"
-			keyInfo.TextColor3 = C.bloodBright
-			drawKeys()
-			return
-		end
-		local k = { keyOf(1), keyOf(2) }
-		if k[3 - slot] == name then
-			k[3 - slot] = k[slot] -- (taking the other slot's key swaps the two)
-		end
-		k[slot] = name
-		HorrorUI.playSound("click")
-		send(k[1], k[2])
-	end)
-	player:GetAttributeChangedSignal("ModKey1"):Connect(drawKeys)
-	player:GetAttributeChangedSignal("ModKey2"):Connect(drawKeys)
-	drawKeys()
 end
 
 -- ------------------------------------------------------------ descent (shown while teleporting)
@@ -849,7 +733,6 @@ end)
 -- ------------------------------------------------------------ state
 local myLobby = nil -- the lobby we're in (from the server), or nil
 local openFrame = nil -- the panel showing, or nil for the title
-local perksOpen = false
 local classOpen = false
 local indexOpen = false
 local descending = false
@@ -864,19 +747,9 @@ local function selectFirst(btn)
 end
 
 local function refreshMenu()
-	menu.Visible = openFrame == nil and not perksOpen and not classOpen and not indexOpen and not descending
+	menu.Visible = openFrame == nil and not classOpen and not indexOpen and not descending
 end
 
-local function perkGui()
-	return playerGui:FindFirstChild("ModTerminalGui") -- (the modification terminal: ModTerminalClient)
-end
-local function setPerks(on)
-	local pg = perkGui()
-	local ev = pg and pg:FindFirstChild("SetOpen")
-	if ev then
-		ev:Fire(on)
-	end
-end
 local function setClasses(on)
 	local cg = playerGui:FindFirstChild("ClassMenuGui")
 	local ev = cg and cg:FindFirstChild("SetOpen")
@@ -895,7 +768,6 @@ local function showPanel(frame, firstButton)
 		openFrame.Visible = false
 	end
 	if frame then
-		setPerks(false)
 		setClasses(false)
 		entityIndex:close()
 	end
@@ -1021,7 +893,7 @@ local function drawClasses()
 	mineInfo.Text = myLobby.isHost and names or (names .. "   ·   waiting for the host")
 	-- (classes are picked on the street before the descent, in the game)
 	local _ = missing
-	mineClasses.Text = myLobby.isHost and "> CLASSES AND GEAR ARE PICKED ON THE STREET. START WHEN READY" or "> CLASSES AND GEAR ARE PICKED ON THE STREET"
+	mineClasses.Text = myLobby.isHost and "> CLASSES AND GEAR ARE PICKED AT THE HEADQUARTERS. START WHEN READY" or "> CLASSES AND GEAR ARE PICKED AT THE HEADQUARTERS"
 	mineClasses.TextColor3 = C.muted
 	startButton.TextColor3 = C.text
 	startButton.BackgroundColor3 = C.crimson
@@ -1133,22 +1005,6 @@ playBtn.Activated:Connect(function()
 	showPanel(lobbiesFrame, createButton)
 	fetchList()
 end)
-perksBtn.Activated:Connect(function()
-	HorrorUI.playSound("click")
-	screenGlitch()
-	for _, e in ipairs(entries) do
-		e.reset()
-	end
-	setClasses(false)
-	-- into the modification room (ModRoomClient plays the walk-in, then hides this menu)
-	local roomGui = playerGui:FindFirstChild("ModRoomGui")
-	local enter = roomGui and roomGui:FindFirstChild("Enter")
-	if enter then
-		enter:Fire()
-	else
-		setPerks(true) -- (no room in this place: the terminal on its own)
-	end
-end)
 indexBtn.Activated:Connect(function()
 	for _, e in ipairs(entries) do
 		e.reset()
@@ -1157,7 +1013,6 @@ indexBtn.Activated:Connect(function()
 		openFrame.Visible = false
 		openFrame = nil
 	end
-	setPerks(false)
 	setClasses(false)
 	screenGlitch()
 	entityIndex:open()
@@ -1179,33 +1034,7 @@ for _, b in ipairs({ lobbiesBack, settingsBack, creditsBack }) do
 	b.Activated:Connect(backToTitle)
 end
 
--- the modification terminal hides the title while it's open (ModTerminalClient sets its gui's Open attribute)
-task.spawn(function()
-	local pg = playerGui:WaitForChild("ModTerminalGui", 30)
-	if not pg then
-		return
-	end
-	local function onPerks()
-		local was = perksOpen
-		perksOpen = pg:GetAttribute("Open") == true
-		if perksOpen and openFrame then
-			openFrame.Visible = false
-			openFrame = nil
-		end
-		if perksOpen then
-			entityIndex:close()
-			setClasses(false)
-		end
-		refreshMenu()
-		if was and not perksOpen and not player:GetAttribute("ModRoom") then
-			selectFirst(perksBtn)
-		end
-	end
-	pg:GetAttributeChangedSignal("Open"):Connect(onPerks)
-	onPerks()
-end)
-
--- the class screen hides the title the same way (ClassMenuClient sets its gui's Open attribute)
+-- the class screen hides the title while it's open (ClassMenuClient sets its gui's Open attribute)
 task.spawn(function()
 	local cg = playerGui:WaitForChild("ClassMenuGui", 30)
 	if not cg then
@@ -1231,8 +1060,6 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	if input.KeyCode == Enum.KeyCode.ButtonB or input.KeyCode == Enum.KeyCode.Backspace then
 		if openFrame then
 			backToTitle()
-		elseif perksOpen then
-			setPerks(false)
 		end
 		-- (the class screen closes itself on B / Backspace)
 	elseif input.KeyCode == Enum.KeyCode.M then
@@ -1256,7 +1083,6 @@ local function showDescent(on)
 			openFrame.Visible = false
 			openFrame = nil
 		end
-		setPerks(false)
 		setClasses(false)
 		entityIndex:close()
 		descent.Visible = true
@@ -1286,6 +1112,17 @@ TeleportService.TeleportInitFailed:Connect(function(plr)
 	end
 end)
 
+-- ------------------------------------------------------------ menu music
+do
+	local music = make("Sound", { Name = "MenuMusic", SoundId = MENU_MUSIC.id, Looped = true, Volume = 0 }, gui)
+	local function fade()
+		tween(music, 1.5, { Volume = MENU_MUSIC.volume * HorrorUI.getSetting("Music") })
+	end
+	HorrorUI.settingChanged("Music", fade)
+	music:Play()
+	fade()
+end
+
 -- ------------------------------------------------------------ intro animation + ambient life
 task.spawn(function()
 	task.wait(0.6)
@@ -1307,7 +1144,7 @@ task.spawn(function()
 		HorrorUI.glitch(e.label, 0.12)
 		task.wait(0.12)
 	end
-	if not openFrame and not perksOpen and not classOpen and not indexOpen then
+	if not openFrame and not classOpen and not indexOpen then
 		selectFirst(playBtn)
 	end
 end)

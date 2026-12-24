@@ -1,19 +1,20 @@
 --[[
-	SPINETINGLER - The Paris staging area (server)
+	SPINETINGLER - The headquarters: getting ready (server)
 	------------------------------------------------------------
 	ModuleScript in ServerScriptService (the game). Required by IntroCutscene, which calls
-	StagingService.run(area, players) once the street is built and everyone has loaded in, and plays
-	the (short) intro cutscene when it returns. Needs ClassService, ModService, PlayerProfile.
+	StagingService.run(area, players) once the headquarters is built and everyone has loaded in, and plays
+	the (short) intro cutscene when it returns. Needs ClassService, EquipmentService, PlayerProfile.
 
 	WHAT HAPPENS
-	1. Everyone who has loaded is put on the Paris street (the alley above Room 1, built by
-	   ParisStreetBuilder), free to walk around. The hole is fenced off: nobody can fall in early.
-	2. Each player walks up to the EXPEDITION KIT on the street (ParisStreetBuilder builds it) or uses
-	   the PREPARATION menu: a CLASS locker (one player per class, ClassService.choose; everyone has to
-	   pick one here, even to keep the class they were given), the GEAR bench (which two owned
-	   modifications they take down, saved to their profile), then the FIELD RADIO to report READY.
+	1. Everyone who has loaded is put in the headquarters (the hall above Room 1, built by
+	   HeadquartersBuilder; "the street" in the code: it used to be one), free to walk around. The shaft is
+	   fenced off: nobody can fall in early.
+	2. Each player walks up to the stations or uses the PREPARATION menu: a CLASS bay (one player per class,
+	   ClassService.choose; everyone has to pick one here, even to keep the class they were given), the
+	   equipment cabinets (what to bring), the quartermaster (ShopService), the objective board, then the
+	   field terminal to report READY.
 	3. Once EVERY player in the server is ready, the staging area closes ("AllReady"): classes and gear
-	   lock, the hole opens (red glow, the tape comes down), and after ALL_READY_PAUSE the cutscene.
+	   lock, the shaft opens (red glow, the railing goes down), and after ALL_READY_PAUSE the cutscene.
 	   It can only close once (phase goes Open -> AllReady -> Closed, never back).
 	Players who leave are dropped from the count. Players still loading hold the start for up to
 	LATE_JOIN_GRACE seconds, then join the staging area as soon as they arrive. Anyone who walks out
@@ -21,11 +22,10 @@
 
 	THE CLIENT NEVER DECIDES ANYTHING. It can only ask (remote StagingAction, client -> server):
 	  ("class", classId)            take a free class
-	  ("gear", { pathId, pathId })  the modifications to take (owned ones only, MAX_EQUIPPED at most)
 	  ("ready", true | false)       ready / not ready (class and gear can't change while ready)
-	  ("toggleGear", pathId)        take that modification, or put it back
+	  ("toggleGear", itemId)        bring that piece of equipment, or put it back (EquipmentService)
 	  ("toggleReady")               ready <-> not ready
-	  ("buy", shopId)               the gear bench's SHOP (ShopService: QuotaConfig.SHOP, paid in FUNDS)
+	  ("buy", shopId)               the quartermaster (ShopService: EquipmentConfig.SHOP, paid in FUNDS)
 	  ("difficulty", tierId)        the HOST picks the difficulty (DifficultyService; anyone else is told
 	                                only the host can; changeable until the team is ready, even while ready)
 	The street's prompts (area.prompts) ask the same things: each carries StagingAction / StagingValue.
@@ -36,7 +36,7 @@
 	WHAT THE SCREENS READ
 	  Player attributes: InStaging (on the street), StagingReady (pressed READY), StagingPicked (picked a
 	                     class on the street), Class (ClassService),
-	                     ModLoadout / ModOwned (PlayerProfile)
+	                     Gear... / Bring (EquipmentService)
 	  ReplicatedStorage: StagingState ("Open" / "AllReady" / nil), StagingEndsAt (server time the
 	                     time limit runs out, or nil), StagingReadyCount, StagingTotal
 	  Also InIntro is set while on the street, so TombGenerator and the monsters leave them alone.
@@ -47,9 +47,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local ClassService = require(ServerScriptService:WaitForChild("ClassService"))
-local ModService = require(ServerScriptService:WaitForChild("ModService"))
 local Profile = require(ServerScriptService:WaitForChild("PlayerProfile"))
-local ModificationConfig = require(ReplicatedStorage:WaitForChild("ModificationConfig"))
+local EquipmentService = require(ServerScriptService:WaitForChild("EquipmentService"))
 local DifficultyService = require(ServerScriptService:WaitForChild("DifficultyService"))
 local ShopService = require(ServerScriptService:WaitForChild("ShopService"))
 local QuotaService = require(ServerScriptService:WaitForChild("QuotaService"))
@@ -81,10 +80,10 @@ remote.Name = "StagingAction"
 remote.Parent = ReplicatedStorage
 
 local phase = "Idle" -- Idle -> Open -> AllReady -> Closed
-local area = nil -- { spawns = { Vector3 }, centre = CFrame, half = Vector3, face = Vector3 } from ParisStreetBuilder
+local area = nil -- { spawns = { Vector3 }, centre = CFrame, half = Vector3, face = Vector3 } from HeadquartersBuilder
 local members = {} -- [player] = { char = Model?, ready = bool, picked = bool }
 local lastAction = {} -- [player] = os.clock()
-local dirtyGear = {} -- [player] = true: their loadout changed, save it when the area closes
+local dirtyGear = {} -- [player] = true: what they bring changed, save it when the area closes
 local spawnIndex = 0
 local joinedAt = {} -- [player] = os.clock() they joined the server
 
@@ -159,6 +158,7 @@ local function add(plr)
 	plr:SetAttribute("InIntro", true) -- (TombGenerator and the monsters leave InIntro players alone)
 	placeOnStreet(plr)
 	publishCounts()
+	task.spawn(EquipmentService.issue, plr) -- (what they brought last time is in their backpack already)
 	-- their own coffin, hauled up onto the street (CoffinService: always exactly two pieces in it)
 	local used = {}
 	for _, other in pairs(members) do
@@ -217,72 +217,18 @@ HANDLERS.class = function(plr, m, id)
 	end
 end
 
--- the profile, once it's safe to change it (nil: not loaded, or things changed while it loaded)
-local function gearProfile(plr, m)
-	if m.ready then
-		notice(plr, "CANCEL READY TO CHANGE GEAR")
-		return nil
-	end
-	local d = Profile.get(plr) -- (normally loaded long ago; may yield)
-	if not d or members[plr] ~= m or m.ready or phase ~= "Open" then
-		return nil
-	end
-	return d
-end
-
-local function setGear(plr, d, list)
-	local clean, seen = {}, {}
-	for i = 1, #list do
-		local id = list[i]
-		if type(id) ~= "string" or not ModificationConfig.byId[id] or seen[id] then
-			return
-		end
-		if (d.mods[id] or 0) < 1 then
-			notice(plr, "YOU DON'T OWN THAT MODIFICATION")
-			return
-		end
-		seen[id] = true
-		table.insert(clean, id)
-	end
-	d.loadout = clean
-	dirtyGear[plr] = true
-	Profile.publish(plr)
-	ModService.reload(plr)
-end
-
-HANDLERS.gear = function(plr, m, list)
-	if type(list) ~= "table" or #list > ModificationConfig.MAX_EQUIPPED then
-		return
-	end
-	local d = gearProfile(plr, m)
-	if d then
-		setGear(plr, d, list)
-	end
-end
-
--- the gear bench: take one rig, or put it back
+-- the equipment cabinets: take it along, or put it back (EquipmentService checks that it's theirs)
 HANDLERS.toggleGear = function(plr, m, id)
-	if type(id) ~= "string" or not ModificationConfig.byId[id] then
+	if m.ready then
+		notice(plr, "CANCEL READY TO CHANGE EQUIPMENT")
 		return
 	end
-	local d = gearProfile(plr, m)
-	if not d then
-		return
+	local ok, why = EquipmentService.toggle(plr, id)
+	if ok then
+		dirtyGear[plr] = true
+	elseif why then
+		notice(plr, why)
 	end
-	local list = table.clone(d.loadout or {})
-	local at = table.find(list, id)
-	if at then
-		table.remove(list, at)
-	elseif (d.mods[id] or 0) < 1 then
-		notice(plr, "YOU DON'T OWN THAT ONE: BUY IT AT THE LOBBY TERMINAL")
-		return
-	elseif #list >= ModificationConfig.MAX_EQUIPPED then
-		notice(plr, "YOU CAN ONLY CARRY TWO: PUT ONE BACK FIRST")
-		return
-	else
-		table.insert(list, id)
-	end
-	setGear(plr, d, list)
 end
 
 HANDLERS.ready = function(plr, m, on)
@@ -290,7 +236,7 @@ HANDLERS.ready = function(plr, m, on)
 		return
 	end
 	if on and not (m.picked and ClassService.get(plr)) then
-		notice(plr, "PICK A CLASS AT THE LOCKERS FIRST")
+		notice(plr, "PICK A CLASS FIRST")
 		return
 	end
 	if on and m.coffin and m.coffin:GetAttribute("State") == "Locked" and not m.coffinWarned then
@@ -316,7 +262,7 @@ HANDLERS.difficulty = function(plr, m, id)
 	end
 end
 
--- the gear bench's SHOP: supplies and toys for this dive, gear for good (ShopService checks the money)
+-- the quartermaster: supplies and curios for this expedition, equipment for good (ShopService checks the money)
 HANDLERS.buy = function(plr, m, id)
 	if type(id) ~= "string" then
 		return
@@ -397,7 +343,7 @@ function StagingService.run(stagingArea, list)
 			add(plr)
 		end
 	end
-	-- the expedition kit on the street (class lockers, gear bench, field radio)
+	-- the expedition kit on the street (class bays, field terminal)
 	local promptConns = {}
 	for _, pp in ipairs(area.prompts or {}) do
 		local action, value = pp:GetAttribute("StagingAction"), pp:GetAttribute("StagingValue")
@@ -423,6 +369,7 @@ function StagingService.run(stagingArea, list)
 				if char and (char ~= m.char or not inside(hrp.Position)) then
 					m.char = char
 					plr:SetAttribute("InIntro", true)
+					task.spawn(EquipmentService.issue, plr)
 					placeOnStreet(plr) -- (new body, fell, walked off, or the tomb grabbed them)
 				end
 			end
@@ -457,6 +404,9 @@ function StagingService.run(stagingArea, list)
 	ClassService.lock()
 	DifficultyService.lock() -- (the host's pick; nobody picked = Normal)
 	QuotaService.diveStarted() -- (this quota's target is fixed now: players and difficulty are known)
+	for plr in pairs(members) do
+		task.spawn(EquipmentService.depart, plr) -- (what's in their backpack is what they're taking)
+	end
 	for _, c in ipairs(promptConns) do
 		c:Disconnect()
 	end
