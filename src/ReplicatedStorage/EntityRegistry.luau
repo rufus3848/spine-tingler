@@ -47,7 +47,7 @@ EntityRegistry.ENTRIES = {
 		behaviour = "Nothing hunts you for the first ten rooms. After that it comes up through the floor, or pushes "
 			.. "out of a wall, in a room one of you is standing in. It stares for a few seconds, then runs you down, "
 			.. "tearing planks off barricades one at a time to get through. It ducks and crawls through low passages.\n\n"
-			.. "One flash of your flashlight (F) straight into its face, in range and in plain sight, blinds it for two "
+			.. "One flash from the Priest's flashlight (F) straight into its face, in range and in plain sight, blinds it for two "
 			.. "seconds.\n\nEach hunt lasts six to ten rooms. Then it stops dead and sinks into the floor. It stays down "
 			.. "for at least four rooms and doesn't always come back when they're up. It never follows you into the Stone Maze.",
 		lore = "Expedition logs call it the thing under the floor. Every team that went down heard it before they saw it. "

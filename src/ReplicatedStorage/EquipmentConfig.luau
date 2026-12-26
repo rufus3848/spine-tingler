@@ -23,7 +23,7 @@ EquipmentConfig.SHOP = {
 	{ id = "backpack", kind = "gear", cat = "UPGRADES", from = 0, attr = "GearBackpack", name = "BACKPACK", prices = { 1500, 5000, 12000 }, models = { "GearBackpack1", "GearBackpack2", "GearBackpack3" }, icon = { { 0, 0 }, { 1, 0 }, { 2, 0 } },
 		blurb = "Permanent. More slots to carry things out in.", stats = { [0] = "8 slots", "10 slots", "12 slots", "14 slots" } },
 	{ id = "flash", kind = "gear", cat = "UPGRADES", from = 1, attr = "GearFlash", name = "FLASHLIGHT", prices = { 2000, 6000, 14000 }, models = { "GearFlashlight1", "GearFlashlight2", "GearFlashlight3" }, icon = { { 4, 0 }, { 5, 0 }, { 6, 0 } },
-		blurb = "Permanent. A brighter, wider beam and a flash that recharges sooner.", stats = { "Standard beam, flash every 10 s", "+20% light, wider, flash every 8.5 s", "+40% light, wider, flash every 7 s", "+65% light, widest, flash every 6 s" } },
+		blurb = "Permanent. A brighter, wider beam. The Priest's flash recharges sooner.", stats = { "Standard beam (Priest: flash every 10 s)", "+20% light, wider (Priest: 8.5 s)", "+40% light, wider (Priest: 7 s)", "+65% light, widest (Priest: 6 s)" } },
 	{ id = "kit", kind = "gear", cat = "UPGRADES", from = 0, attr = "GearKit", name = "FIELD SURGERY", prices = { 2500, 7000, 15000 }, models = { "GearMedkit1", "GearMedkit2", "GearMedkit3" }, icon = { { 0, 1 }, { 1, 1 }, { 2, 1 } },
 		blurb = "Permanent. Better medkits. You still need one to revive anybody.", stats = { [0] = "1.5 s revive, back at 50% health", "1.2 s revive, 60% health", "0.9 s revive, 70% health", "0.65 s, 85% health, first medkit each run is kept" } },
 	{ id = "axe", kind = "gear", cat = "UPGRADES", from = 1, attr = "GearAxe", name = "AXE", prices = { 2500, 8000 }, blurb = "Permanent. Chops planks and mines ore faster.", stats = { "Salvaged axe", "Sharpened", "Forged" } },
@@ -38,7 +38,7 @@ EquipmentConfig.SHOP = {
 
 	{ id = "medkit", kind = "supply", cat = "SUPPLIES", name = "MEDKIT", price = 300, max = 6, models = { "GearMedkit1" }, icon = { { 0, 1 } }, blurb = "One more medkit for reviving a teammate." },
 	{ id = "flare", kind = "supply", cat = "SUPPLIES", name = "FLARE", price = 150, blurb = "Light it near the Brute to blind it on the spot." },
-	{ id = "battery", kind = "supply", cat = "SUPPLIES", name = "BATTERY", price = 100, blurb = "Recharges your flash instantly." },
+	{ id = "battery", kind = "supply", cat = "SUPPLIES", name = "BATTERY", price = 100, blurb = "Recharges the Priest's flash instantly. No use to anybody else." },
 	{ id = "glowstick", kind = "supply", cat = "SUPPLIES", name = "GLOWSTICK", price = 20, blurb = "Drop it to mark the way. Lasts the expedition." },
 
 	{ id = "duck", kind = "novelty", cat = "CURIOS", name = "SQUEAKY DUCK", price = 160, blurb = "It squeaks. That is all it does." },

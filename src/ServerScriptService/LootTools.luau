@@ -21,6 +21,7 @@ local CollectionService = game:GetService("CollectionService")
 local Debris = game:GetService("Debris")
 
 local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig"))
+local ClassConfig = require(ReplicatedStorage:WaitForChild("ClassConfig"))
 
 --// CONFIG ------------------------------------------------------
 local ITEM_TAG = "PickupItem" -- (TombGenerator's pickup tag)
@@ -267,10 +268,10 @@ end
 
 SUPPLIES.battery = function()
 	local tool = baseTool("Battery", Vector3.new(0.4, 0.8, 0.4), Color3.fromRGB(40, 120, 60), Enum.Material.SmoothPlastic, false, Color3.fromRGB(120, 255, 140))
-	tool.ToolTip = "Recharges your flash"
+	tool.ToolTip = "Recharges the Priest's flash"
 	tool.Activated:Connect(function()
 		local plr = standingHolder(tool)
-		if not plr then
+		if not plr or not ClassConfig.canFlash(plr) then -- (no use to anybody else: they keep it)
 			return
 		end
 		consume(tool)

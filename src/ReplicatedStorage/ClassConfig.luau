@@ -6,6 +6,7 @@
 	  lobby  ClassLobbyServer (who may pick what), LobbyMenuClient's CLASS screen (ClassUI)
 	  game   ClassService (the server: medkits, Brawler's guard, Miner, Carpenter, avatars),
 	         SpinetinglerSprint (Scout stamina), SpinetinglerExitMarker (Scout marker),
+	         SpinetinglerFlashlight and BruteAI (the Priest's flash),
 	         ClassHUD (the small indicator), ClassAvatar (the look of each class)
 
 	The SERVER decides every player's class (the player's "Class" attribute, set only by the
@@ -14,7 +15,7 @@
 	RULES
 	- One player per class in a run (a lobby group). Changing class frees the old one; so does leaving.
 	- Picks lock when the round starts. Anyone without one gets the first free class in ORDER;
-	  if all five are taken (more than five players) they play as the SURVIVOR (no ability).
+	  if all six are taken (more than six players) they play as the SURVIVOR (no ability).
 	- Everyone spawns with DEFAULT_MEDKITS medkits (the Medic with more). A revive needs one and
 	  uses exactly one, only when it completes.
 
@@ -26,7 +27,7 @@ local ClassConfig = {}
 
 --// CONFIG ------------------------------------------------------
 ClassConfig.DEFAULT_MEDKITS = 1 -- every class (and the Survivor) spawns with this many
-ClassConfig.ORDER = { "Medic", "Scout", "Brawler", "Miner", "Carpenter" } -- menu order, and who gets a free class first
+ClassConfig.ORDER = { "Medic", "Scout", "Brawler", "Miner", "Carpenter", "Priest" } -- menu order, and who gets a free class first
 ClassConfig.FALLBACK = "Survivor" -- (not pickable: only when every class is already taken)
 
 ClassConfig.CLASSES = {
@@ -78,6 +79,14 @@ ClassConfig.CLASSES = {
 		abilities = { "Chops plank barricades in 2 blows instead of 3", "The axe still swings at the normal speed" },
 		chopPower = 1.5, -- barricade hits each blow counts as (planks take 3: 1.5 clears them in 2)
 	},
+	Priest = {
+		name = "PRIEST",
+		role = "LIGHT BEARER",
+		blurb = "Came down to bless the dead. Stayed for the living.",
+		color = Color3.fromRGB(206, 190, 142),
+		abilities = { "The only one who can FLASH the flashlight", "A flash in the Brute's face blinds it" },
+		canFlash = true, -- (nobody else can: ClassConfig.canFlash. How often: EquipmentConfig.FLASH)
+	},
 	Survivor = {
 		name = "SURVIVOR",
 		role = "NO SPECIALITY",
@@ -102,6 +111,12 @@ end
 function ClassConfig.medkits(id)
 	local c = ClassConfig.get(id)
 	return c and c.medkits or ClassConfig.DEFAULT_MEDKITS
+end
+
+-- may this player flash their flashlight? (SpinetinglerFlashlight shows it, BruteAI on the server decides)
+function ClassConfig.canFlash(plr)
+	local c = ClassConfig.get(plr:GetAttribute("Class"))
+	return c ~= nil and c.canFlash == true
 end
 
 -- (maximum stamina, recovery per second) for this class, from StaminaConfig's base values

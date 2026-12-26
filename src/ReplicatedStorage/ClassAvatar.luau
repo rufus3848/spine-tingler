@@ -156,6 +156,36 @@ ClassAvatar.LOOKS = {
 			{ "RightUpperLeg", "Block", V3(0.7, 0.5, 0.05), V3(0, -0.4, -0.5), nil, rgb(70, 60, 48), F },
 		},
 	},
+	Priest = {
+		colors = { torso = rgb(30, 28, 30), arms = rgb(30, 28, 30), legs = rgb(26, 24, 26) }, -- a black cassock
+		gear = {
+			-- the white collar
+			{ "UpperTorso", "Block", V3(1.2, 0.2, 1.06), V3(0, 0.82, 0), nil, rgb(26, 24, 26), F },
+			{ "UpperTorso", "Block", V3(0.36, 0.2, 0.06), V3(0, 0.82, -0.53), nil, rgb(214, 208, 194), F },
+			-- a worn purple stole: over the shoulders, down the front, a cross at each end
+			{ "UpperTorso", "Block", V3(0.34, 1.74, 1.1), V3(-0.55, 0, 0), nil, rgb(70, 34, 78), F },
+			{ "UpperTorso", "Block", V3(0.34, 1.74, 1.1), V3(0.55, 0, 0), nil, rgb(70, 34, 78), F },
+			{ "UpperTorso", "Block", V3(0.07, 0.32, 0.04), V3(-0.55, -0.5, -0.57), nil, rgb(168, 138, 70), F },
+			{ "UpperTorso", "Block", V3(0.22, 0.07, 0.04), V3(-0.55, -0.44, -0.57), nil, rgb(168, 138, 70), F },
+			{ "UpperTorso", "Block", V3(0.07, 0.32, 0.04), V3(0.55, -0.5, -0.57), nil, rgb(168, 138, 70), F },
+			{ "UpperTorso", "Block", V3(0.22, 0.07, 0.04), V3(0.55, -0.44, -0.57), nil, rgb(168, 138, 70), F },
+			-- a brass cross on the chest, hung on a cord
+			{ "UpperTorso", "Block", V3(0.04, 0.5, 0.04), V3(-0.13, 0.42, -0.53), V3(0, 0, 28), rgb(58, 46, 34), L },
+			{ "UpperTorso", "Block", V3(0.04, 0.5, 0.04), V3(0.13, 0.42, -0.53), V3(0, 0, -28), rgb(58, 46, 34), L },
+			{ "UpperTorso", "Block", V3(0.1, 0.56, 0.08), V3(0, -0.06, -0.56), nil, rgb(150, 122, 62), M },
+			{ "UpperTorso", "Block", V3(0.34, 0.1, 0.08), V3(0, 0.04, -0.56), nil, rgb(150, 122, 62), M },
+			-- the cassock's skirt (a piece on each leg, so it moves with them), a sash, a prayer book on the hip
+			{ "LeftUpperLeg", "Block", V3(1.08, 1.4, 1.1), V3(0, -0.02, 0), nil, rgb(28, 26, 28), F },
+			{ "RightUpperLeg", "Block", V3(1.08, 1.4, 1.1), V3(0, -0.02, 0), nil, rgb(28, 26, 28), F },
+			{ "LowerTorso", "Block", V3(2.06, 0.34, 1.1), V3(0, 0.05, 0), nil, rgb(70, 34, 78), F },
+			{ "LowerTorso", "Block", V3(0.26, 0.6, 0.5), V3(1.14, -0.2, -0.1), nil, rgb(74, 26, 22), L },
+			{ "LowerTorso", "Block", V3(0.2, 0.52, 0.5), V3(1.14, -0.2, -0.13), nil, rgb(190, 178, 150), F },
+			-- the broad black hat
+			{ "Head", "Cylinder", V3(0.08, 2, 2), V3(0, 0.4, 0), V3(0, 0, 90), rgb(24, 22, 24), F },
+			{ "Head", "Sphere", V3(1.26, 0.9, 1.26), V3(0, 0.46, 0), nil, rgb(24, 22, 24), F },
+			{ "Head", "Cylinder", V3(0.12, 1.28, 1.28), V3(0, 0.49, 0), V3(0, 0, 90), rgb(70, 34, 78), F },
+		},
+	},
 	Survivor = {
 		colors = { torso = rgb(84, 80, 76), arms = rgb(84, 80, 76), legs = rgb(52, 50, 50) },
 		gear = {},

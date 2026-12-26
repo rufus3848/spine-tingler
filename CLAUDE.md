@@ -632,8 +632,8 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   the registry and EntityModels into the lobby too.
 
 ## Classes (both places)
-- Five classes, one player per class in a run: Medic, Scout, Brawler, Miner, Carpenter (`Survivor`, no
-  ability, only when all five are taken). Every number is in `ReplicatedStorage.ClassConfig` (both places);
+- Six classes, one player per class in a run: Medic, Scout, Brawler, Miner, Carpenter, Priest (`Survivor`, no
+  ability, only when all six are taken). Every number is in `ReplicatedStorage.ClassConfig` (both places);
   each class's body is `ClassAvatar` (plain R15 description in the class colours + part-built gear welded
   into a `ClassGear` folder: massless, no collide/query/touch; every class also gets `ROBOT_ARM`, the robotic
   right arm matching the Salvaged Axe's glove, with cyan `ArmLED`/`CuffLED`); emblems are `ClassUI`.
@@ -666,6 +666,10 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   `guardIgnores` kills (Demon, Host). Once per run.
 - Scout: SpinetinglerSprint (ClassConfig.stamina) and SpinetinglerExitMarker (exitLinger, exitRange).
   Carpenter: TombGenerator chopBarrier takes `ClassService.chopPower` off HitsLeft (3 -> 2 blows).
+  Priest (26 Dec 2026, owner's request): the ONLY one who can flash the flashlight (F / Y / FLASH button). `ClassConfig.canFlash(plr)`
+  is the one rule: BruteAI refuses anybody else's flash, SpinetinglerFlashlight hides the meter and button, a battery isn't used up.
+  Flares and the camera still blind the Brute for everybody. Their locker is a copy of the hall's bays moved along the wall
+  (HeadquartersBuilder BAY_STEP: the hall mesh only has five), where Coffin1 stood. A seventh class has no room for a locker (menu only).
   Miner: Studio-only `OreSystem` (axeHit: `ClassService.oreBonus` credit, extra piece when it reaches 1,
   passes `bonus` in the "mined" OreFx) and `OreHUD` ("MINER +1" in the flash).
 - Admin: `ServerStorage.AdminSetClass:Invoke(player, classId)` (made by ClassService) swaps class + body live.

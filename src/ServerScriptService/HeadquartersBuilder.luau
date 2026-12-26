@@ -49,11 +49,24 @@ local LIGHTS = {
 local GUARD_HALF = 8.8 -- the invisible fence round the shaft (half its width)
 local SPAWNS = { { -4.5, 46 }, { 4.5, 46 }, { 0, 49 }, { -9, 48 }, { 9, 48 }, { 0, 43 } }
 local GLOW_READY = 3 -- how bright the shaft glows red once the team is ready
+-- The hall was modelled with five class bays. The sixth (the Priest's) is the same bay again, BAY_STEP further
+-- along the wall: a copy of all five moved five places on, so its first is the new one and the rest are
+-- behind the end wall. A pillar covers the bit of the next one that would stick out into the room.
+local BAY_STEP = 8
+local BAY_PILLAR = { size = Vector3.new(6.4, 13, 3), at = Vector3.new(-31.05, 6.5, 61.1) }
+local BAY_PILLAR_HEAD = { size = Vector3.new(6.8, 2.7, 3.3), at = Vector3.new(-30.9, 11.75, 60.95) } -- (over the next bay's sign)
+local NO_COFFIN = 1 -- (the coffin spot the sixth bay took; five are left, one for everybody in a full team)
 --// END CONFIG --------------------------------------------------
 
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 
 local HeadquartersBuilder = {}
+
+-- the sixth bay's places, worked out from the fifth's (HeadquartersLayout is generated, so not in there)
+for _, name in ipairs({ "Class", "ClassPlate", "ClassScreen" }) do
+	local a = Layout.anchors[name .. 5]
+	Layout.anchors[name .. 6] = Layout.anchors[name .. 6] or { a[1], a[2], a[3] + BAY_STEP, a[4] }
+end
 
 function HeadquartersBuilder.build(m, hole, _holeHalf, helpers)
 	local part = helpers.part
@@ -68,17 +81,33 @@ function HeadquartersBuilder.build(m, hole, _holeHalf, helpers)
 	--// 1. THE HALL -------------------------------------------------
 	local kit = ServerStorage:WaitForChild("StationKit"):WaitForChild("Headquarters"):Clone()
 	kit:PivotTo(base)
+	for _, p in ipairs(kit:GetChildren()) do
+		if p:IsA("BasePart") and p.Name:match("^ClassBays__") then
+			local copy = p:Clone()
+			copy.CFrame += Vector3.new(0, 0, BAY_STEP * 5)
+			copy.Parent = kit
+		end
+	end
 	kit.Parent = m
+	for _, p in ipairs({ BAY_PILLAR, BAY_PILLAR_HEAD }) do
+		part(m, "BayPillar", p.size, base * CFrame.new(p.at), Color3.fromRGB(70, 66, 60), Enum.Material.Concrete)
+	end
 	local walls = Instance.new("Folder")
 	walls.Name = "Collision"
 	walls.Parent = m
 	for _, c in ipairs(Layout.colliders) do
 		part(walls, "Solid", Vector3.new(c[1], c[2], c[3]), base * CFrame.new(c[4], c[5], c[6]) * CFrame.Angles(0, -math.rad(c[7]), 0), Color3.new(), Enum.Material.Concrete, { Transparency = 1, CastShadow = false })
 	end
+	local z5 = Layout.anchors.Class5[3]
+	for _, c in ipairs({ { 6, 0.7, 7.4, -31, 0.35, z5 }, { 5.8, 11, 0.5, -31.1, 5.5, z5 + 3.6 } }) do -- (the sixth bay's floor and side)
+		part(walls, "Solid", Vector3.new(c[1], c[2], c[3]), base * CFrame.new(c[4], c[5], c[6] + BAY_STEP), Color3.new(), Enum.Material.Concrete, { Transparency = 1, CastShadow = false })
+	end
 	local lamps = Instance.new("Folder")
 	lamps.Name = "Lights"
 	lamps.Parent = m
-	for i, l in ipairs(Layout.lights) do
+	local lights = table.clone(Layout.lights)
+	table.insert(lights, { "bay", -29.4, 10.2, z5 + BAY_STEP })
+	for i, l in ipairs(lights) do
 		local def = LIGHTS[l[1]]
 		local holder = part(lamps, "Light_" .. l[1], Vector3.one * 0.2, base * CFrame.new(l[2], l[3], l[4]), def[3], Enum.Material.SmoothPlastic, ghost)
 		local light = Instance.new(def[4] and "SpotLight" or "PointLight")
@@ -312,7 +341,9 @@ function HeadquartersBuilder.build(m, hole, _holeHalf, helpers)
 		table.insert(area.spawns, hole + Vector3.new(s[1], 0, s[2]))
 	end
 	for i = 1, 6 do
-		table.insert(area.coffins, at("Coffin" .. i))
+		if i ~= NO_COFFIN then
+			table.insert(area.coffins, at("Coffin" .. i))
+		end
 	end
 
 	-- the team is ready: the railing sinks into the floor and the shaft glows

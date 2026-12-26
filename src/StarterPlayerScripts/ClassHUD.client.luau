@@ -93,6 +93,8 @@ local function statusText(id)
 		return ("ORE FROM MINING +%d%%"):format(math.floor(def.oreBonus * 100 + 0.5))
 	elseif id == "Carpenter" then
 		return ("BARRICADES IN %d BLOWS"):format(math.ceil(3 / def.chopPower - 0.001))
+	elseif id == "Priest" then
+		return "YOUR FLASH BLINDS THE BRUTE"
 	end
 	return "NO SPECIALITY"
 end

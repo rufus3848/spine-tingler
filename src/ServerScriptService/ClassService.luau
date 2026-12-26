@@ -12,7 +12,7 @@
 	so it's never used for this). This server reads it when the player joins:
 	- the class is theirs if nobody here already holds it;
 	- otherwise (taken, no entry, a late joiner, a Studio test) they get the first free class in
-	  ClassConfig.ORDER, or the Survivor if all five are taken.
+	  ClassConfig.ORDER, or the Survivor if all six are taken.
 	A player who leaves frees their class for whoever joins next.
 
 	ON THE PLAYER (set here only):
@@ -64,7 +64,7 @@ notice.Name = "ClassNotice"
 notice.Parent = ReplicatedStorage
 
 local classOf = {} -- [player] = class id
-local holder = {} -- [class id] = player (the five unique classes)
+local holder = {} -- [class id] = player (the six unique classes)
 local guardState = {} -- [character] = { lastHitAt, graceUntil, savedHealth }
 
 function ClassService.notify(plr, kind, ...)

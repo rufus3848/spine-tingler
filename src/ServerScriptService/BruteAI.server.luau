@@ -145,6 +145,7 @@ local FLASH_WINDOW = 10 -- seconds; the flash counter resets if you wait longer
 local BLIND_TIME = 2
 local FLASH_RANGE = 60 -- studs (the flashlight beam reaches 60)
 local EquipmentConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("EquipmentConfig")) -- (FLASH: how fast each flashlight recharges)
+local canFlash = require(game:GetService("ReplicatedStorage"):WaitForChild("ClassConfig")).canFlash -- (only the Priest)
 local FLASH_CONE = 35 -- degrees either side of where you are looking
 
 local ATTACK_DAMAGE = 34
@@ -1885,6 +1886,9 @@ flashRemote.Parent = ReplicatedStorage
 
 local lastFlash = {}
 flashRemote.OnServerEvent:Connect(function(plr, look, chargeTime)
+	if not canFlash(plr) then
+		return
+	end
 	if typeof(look) ~= "Vector3" or look.Magnitude ~= look.Magnitude or look.Magnitude < 0.1 then
 		return
 	end

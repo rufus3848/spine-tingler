@@ -6,8 +6,8 @@
 	   (Preferably NOT StarterGui, which can restart the script on respawn.)
 	2. Paste this entire file into it.
 	3. Press Play. The flashlight is always on while you're alive.
-	   Press F to FLASH it: a blinding burst (with a sound) that recharges.
-	   3 flashes into the brute's face within 5 seconds blind it.
+	   The PRIEST (and nobody else: ClassConfig.canFlash) can press F to FLASH it: a blinding burst
+	   (with a sound) that recharges. A flash into the brute's face blinds it.
 	   The flash sound comes from SpinetinglerSFX (put your flash id there).
 
 	The beam follows exactly where the player is looking.
@@ -275,6 +275,7 @@ local flashAmt, recharge, lastFlash = 0, 1, -99
 local lastPress = -99
 -- the street shop's flashlight tier (player attribute GearFlash, 1 = the starting torch)
 local EquipmentConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("EquipmentConfig"))
+local ClassConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("ClassConfig"))
 local function cooldown() -- (BruteAI checks the same)
 	return EquipmentConfig.flash(player).recharge
 end
@@ -414,7 +415,7 @@ local wasReady = true
 local meterT = 0
 updateMeter = function(dt)
 	local menuOpen = not UIState.gameplay()
-	holder.Visible = not menuOpen and isAlive()
+	holder.Visible = not menuOpen and isAlive() and ClassConfig.canFlash(player)
 	meterT += dt
 	local charge = math.clamp((os.clock() - lastPress) / cooldown(), 0, 1)
 	local ready = charge >= 1 and not charging
@@ -449,7 +450,7 @@ updateMeter = function(dt)
 end
 
 local function flash()
-	if charging or os.clock() - lastPress < cooldown() then
+	if not ClassConfig.canFlash(player) or charging or os.clock() - lastPress < cooldown() then
 		return
 	end
 	lastPress = os.clock()
@@ -488,6 +489,9 @@ end)
 require(game:GetService("ReplicatedStorage"):WaitForChild("TouchControls")).add("Flash", {
 	label = "FLASH",
 	slot = "flash",
+	visible = function()
+		return ClassConfig.canFlash(player)
+	end,
 	onDown = function()
 		if UIState.gameplay() and isAlive() then
 			flash()

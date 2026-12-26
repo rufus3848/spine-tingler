@@ -159,7 +159,7 @@ local LOADING_LINES = {
 	"Descending into the catacombs...",
 	"Six million dead lie down here.",
 	"Don't let it see you first.",
-	"Press F to flash it in the face.",
+	"Only the Priest's light can blind it.",
 	"The planks won't hold it for long.",
 	"Listen for your heartbeat.",
 	"Some passages are too tight to stand up in. Not for it.",
