@@ -5,6 +5,7 @@
 	built (never the tight passages, the lift rooms, the maze or Layer 2), and this adds:
 	  - a well every WELL.every rooms, to fill a flask at
 	  - whatever the three objectives still need finding (ObjectiveConfig: prop, from)
+	  - crew 13's pages (StoryConfig.NOTES), in order; CrewNoteClient shows them
 	  - a curio now and then (QuotaConfig.LOOT, kind "Novelty")
 	If something doesn't fit in a room, the next room gets it. If a room is deleted with an objective's thing
 	still in it, another one is put further on: an objective can always still be done.
@@ -23,6 +24,8 @@ local CatacombKit = require(ServerScriptService:WaitForChild("CatacombKit")) -- 
 local LootTools = require(ServerScriptService:WaitForChild("LootTools"))
 local ObjectiveService = require(ServerScriptService:WaitForChild("ObjectiveService"))
 local EquipmentService = require(ServerScriptService:WaitForChild("EquipmentService"))
+local CompanyMark = require(ServerScriptService:WaitForChild("CompanyMark"))
+local Story = require(ReplicatedStorage:WaitForChild("StoryConfig"))
 require(ServerScriptService:WaitForChild("NoveltyService")) -- (runs the curios)
 
 --// CONFIG ------------------------------------------------------
@@ -30,6 +33,12 @@ local HALF = 36 -- inside half-size of a room (TombGenerator's HALF)
 local WELL = { from = 4, every = 9 }
 local GENERATOR = { near = 25, seconds = 20, stall = 8, noise = 70 } -- studs, seconds near it in all, seconds alone before it dies
 local CRATE_NOISE = 45
+-- where the firm painted its name on its things: { from where (looking at it), width, height }
+local MARKS = {
+	PropCrate = { CFrame.new(0, 1.5, -5) * CFrame.Angles(0, math.pi, 0), 2.2, 0.9 },
+	PropGenerator = { CFrame.new(0, 2.4, -6) * CFrame.Angles(0, math.pi, 0), 2.4, 0.9 },
+	PropCase = { CFrame.new(0, 4, 0) * CFrame.Angles(-math.pi / 2, 0, 0), 1.3, 0.6 },
+}
 local SOUNDS = {
 	water = { "rbxassetid://9117948597", 0.6 },
 	paper = { "rbxassetid://9117233449", 0.8 },
@@ -194,6 +203,10 @@ local function put(room, name, cf, solid)
 		box.Parent = m
 	end
 	m.Parent = room.model
+	local mark = MARKS[name]
+	if mark then
+		CompanyMark.on(m, cf * mark[1], mark[2], mark[3])
+	end
 	return m
 end
 
@@ -396,6 +409,37 @@ local function well(room, _, rng)
 	return m
 end
 
+--// CREW 13'S PAGES ------------------------------------------------------
+local nextNote = 1
+local function page(room, rng)
+	local cf = floorSpot(room, 2, 5, rng, 25)
+	if not cf then
+		return false
+	end
+	local m = Instance.new("Model")
+	m.Name = "CrewNote"
+	local p = Instance.new("Part")
+	p.Name = "Paper"
+	p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch = true, false, false, false
+	p.Size, p.CFrame = Vector3.new(1.1, 0.03, 1.4), cf * CFrame.new(0, 0.05, 0)
+	p.Color, p.Material = Color3.fromRGB(176, 163, 134), Enum.Material.SmoothPlastic
+	p.Parent = m
+	m.PrimaryPart = p
+	local sg = Instance.new("SurfaceGui") -- (handwriting, too small to make out: read it)
+	sg.Face, sg.SizingMode, sg.PixelsPerStud, sg.LightInfluence, sg.MaxDistance = Enum.NormalId.Top, Enum.SurfaceGuiSizingMode.PixelsPerStud, 120, 1, 30
+	sg.Parent = p
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency, l.Position, l.Size = 1, UDim2.fromScale(0.1, 0.08), UDim2.fromScale(0.8, 0.84)
+	l.FontFace, l.TextSize, l.TextWrapped = Font.new("rbxasset://fonts/families/SpecialElite.json"), 10, true
+	l.TextXAlignment, l.TextYAlignment = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
+	l.TextColor3, l.Text = Color3.fromRGB(38, 30, 25), Story.NOTES[nextNote].text
+	l.Parent = sg
+	m.Parent = room.model
+	lamp(m, Color3.fromRGB(255, 226, 180), 6, 1)
+	prompt(m, "Read", "Torn page", 0, 0.6):SetAttribute("CrewNote", nextNote)
+	return true
+end
+
 --// EVERY ROOM -------------------------------------------------------
 local nextWell = WELL.from
 local placed = {} -- [prop] = { nextAt = room, live = { Instance } }
@@ -406,6 +450,11 @@ function ExpeditionProps.dress(room, idx, rng)
 	end
 	if idx >= nextWell and well(room, idx, rng) then
 		nextWell = idx + WELL.every
+	end
+	local note = Story.NOTES[nextNote]
+	if note and idx >= note.room and page(room, rng) then
+		print(("[Expedition] room %d: crew 13's page %d"):format(idx, nextNote))
+		nextNote += 1
 	end
 	for _, o in ipairs(ObjectiveService.list()) do
 		local prop = o.def.prop

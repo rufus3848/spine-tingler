@@ -6,7 +6,7 @@
 
 	THE LOOP: locked coffins in the tombs (CoffinService) hold jewellery and fossils; the caves have ore.
 	Sell the loot at a recovery chute and the ore at the ore machine at the end of the caves: the money is
-	yours at once, and counts towards the TEAM QUOTA. At the end of each major biome an old lift
+	yours at once, and counts towards the TEAM QUOTA. After every two biomes an old lift
 	(ElevatorService) takes everyone still alive: quota met, it goes up (results: RETURN TO LOBBY or
 	CONTINUE RUN); quota missed, it drops and everyone in it dies.
 
@@ -23,10 +23,10 @@ local QuotaConfig = {}
 
 --// CONFIG ------------------------------------------------------
 -- THE QUOTA
-QuotaConfig.SHARE = 0.34 -- the first quota: this share of what the stretch should earn
-QuotaConfig.SHARE_STEP = 0.05 -- +this for every quota already met in the run...
+QuotaConfig.SHARE = 0.3 -- the first quota: this share of what the stretch should earn
+QuotaConfig.SHARE_STEP = 0.04 -- +this for every quota already met in the run...
 QuotaConfig.SHARE_MAX = 0.6 -- ...up to this (never a perfect run)
--- a stretch with nothing new to earn in it (the maze): this share of the last quota. What you made
+-- a stretch with nothing new to earn in it (none at the moment): this share of the last quota. What you made
 -- over the last quota counts towards it, and so does loot you kept; it's never more than REACH of what the
 -- team already has in hand when it sets off, so it can't be impossible.
 QuotaConfig.DRY_SHARE = 0.15

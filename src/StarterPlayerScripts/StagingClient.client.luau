@@ -35,6 +35,7 @@ local GuiService = game:GetService("GuiService")
 local Lighting = game:GetService("Lighting")
 local SoundService = game:GetService("SoundService")
 local StarterGui = game:GetService("StarterGui")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local CollectionService = game:GetService("CollectionService")
 
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
@@ -45,11 +46,13 @@ local EquipmentConfig = require(ReplicatedStorage:WaitForChild("EquipmentConfig"
 local ObjectiveConfig = require(ReplicatedStorage:WaitForChild("ObjectiveConfig"))
 local DifficultyConfig = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig"))
+local Story = require(ReplicatedStorage:WaitForChild("StoryConfig"))
+local StoryCutscene = require(ReplicatedStorage:WaitForChild("StoryCutscene"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 local make, tween, label = HorrorUI.make, HorrorUI.tween, HorrorUI.label
 
 --// CONFIG ------------------------------------------------------
-local LOCATION = "// SO FAR BELOW  -  LEVEL 0  -  02:47"
+local LOCATION = Story.OFFICE
 local TITLE = "HEADQUARTERS"
 local SUBTITLE = "Pick a class, take your equipment, read the board, then report ready."
 local TOGGLE_KEYS = { [Enum.KeyCode.Tab] = true, [Enum.KeyCode.ButtonSelect] = true }
@@ -255,6 +258,7 @@ local function run()
 	make("EqualizerSoundEffect", { HighGain = -20, MidGain = -8, LowGain = 2 }, loop(SOUNDS.engine)) -- (through a wall)
 	local menuOpen = false -- (the PREPARATION menu; set further down)
 	local allReady = false -- (the whole team is ready: nothing can change any more)
+	local storyOn = false -- (the opening cutscene is on this screen: StoryCutscene)
 	local refreshStations -- (the stations' signs, defined further down)
 	local dirty = true -- (redraw soon)
 	local function mark()
@@ -307,7 +311,7 @@ local function run()
 	HorrorUI.tag(header, LOCATION, { Size = UDim2.new(1, 0, 0, 14), TextColor3 = C.bloodBright, TextSize = 12 })
 	local again = ReplicatedStorage:GetAttribute("StagingAgain") -- (back from Layer 2: Entrance: go on, or go home)
 	label(header, again and "YOU MADE IT BACK" or TITLE, F.title, 44, C.text, { Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, 0, 0, 50) })
-	label(header, again and "Ready up for Layer 2, or leave for the lobby with what you carry." or SUBTITLE, F.body, 16, C.muted, { Position = UDim2.fromOffset(0, 66), Size = UDim2.new(1, 0, 0, 20) })
+	label(header, again and Story.AFTER_WELL .. " Or leave for the lobby with what you carry." or SUBTITLE, F.body, 16, C.muted, { Position = UDim2.fromOffset(0, 66), Size = UDim2.new(1, 0, 0, 20) })
 	HorrorUI.rule(header, { Position = UDim2.fromOffset(0, 92), Size = UDim2.fromOffset(300, 1) })
 
 	-- the notice line (top middle)
@@ -739,7 +743,7 @@ local function run()
 					label(b, def.name, F.title, 23, C.text, { Position = UDim2.fromOffset(114, 10), Size = UDim2.new(1, -126, 0, 28), ZIndex = 13 })
 					label(b, def.desc, F.body, 14, C.muted, { Position = UDim2.fromOffset(114, 38), Size = UDim2.new(1, -126, 0, 36), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 13 })
 					label(b, def.goal, F.techBold, 13, C.text, { Position = UDim2.fromOffset(114, 78), Size = UDim2.new(1, -126, 0, 16), ZIndex = 13 })
-					label(b, ("%s    %s EACH"):format(ObjectiveConfig.LEVELS[def.level], money(ObjectiveConfig.REWARD[def.level])), F.techBold, 12, C.bloodBright, { Position = UDim2.fromOffset(114, 100), Size = UDim2.new(1, -126, 0, 14), ZIndex = 13 })
+					label(b, ("%s    %s EACH    FOR %s"):format(ObjectiveConfig.LEVELS[def.level], money(ObjectiveConfig.REWARD[def.level]), Story.client(def.id)), F.techBold, 12, C.bloodBright, { Position = UDim2.fromOffset(114, 100), Size = UDim2.new(1, -126, 0, 14), ZIndex = 13 })
 				end
 			end
 		end
@@ -1116,12 +1120,12 @@ local function run()
 							end
 						end
 					end
-					-- the quota: "QUOTA £1,840 / ROOM 200" (QuotaService)
+					-- the quota: "QUOTA £1,840 / ROOM 100" (QuotaService)
 					local tl = sg:FindFirstChild("Title")
 					local q = ReplicatedStorage:GetAttribute("QuotaIndex")
 					if tl and q then
 						tl.Text = ("QUOTA %s / ROOM %d"):format(money(ReplicatedStorage:GetAttribute("QuotaTarget") or 0),
-							ReplicatedStorage:GetAttribute("QuotaLift") or 200)
+							ReplicatedStorage:GetAttribute("QuotaLift") or 100)
 					end
 					-- the difficulty the host picked (and who that is)
 					local dl = sg:FindFirstChild("Difficulty")
@@ -1253,7 +1257,7 @@ local function run()
 	end)
 
 	conn(UserInputService.InputBegan:Connect(function(input, processed)
-		if UserInputService:GetFocusedTextBox() then
+		if storyOn or UserInputService:GetFocusedTextBox() then
 			return
 		end
 		if TOGGLE_KEYS[input.KeyCode] then
@@ -1304,6 +1308,26 @@ local function run()
 		local t0 = os.clock()
 		while playerGui:FindFirstChild("SpinetinglerMenu") and os.clock() - t0 < 4 do
 			task.wait(0.05)
+		end
+		-- the opening, under this screen's black (not a second time: back from the well)
+		if not again and not allReady then
+			storyOn = true
+			root.Visible = false
+			ProximityPromptService.Enabled = false
+			task.defer(function() -- (its own black is up by then: this one would cover the picture)
+				gui.Enabled = not storyOn
+			end)
+			StoryCutscene.play(function()
+				return allReady or not player:GetAttribute("InStaging")
+			end)
+			storyOn = false
+			gui.Enabled = true
+			root.Visible = true
+			if UIState.get() == UIState.Staging and player:GetAttribute("InStaging") then
+				ProximityPromptService.Enabled = true
+				hookCamera()
+				UserInputService.MouseIconEnabled = false
+			end
 		end
 		if not allReady then
 			tween(black, 1.2, { BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)

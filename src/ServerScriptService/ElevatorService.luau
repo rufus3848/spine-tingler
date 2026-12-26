@@ -17,7 +17,7 @@
 	  Verdict    the quota is checked (QuotaService.evaluate)
 	  Ascending -> Arrived   met: up, then the results with RETURN TO LOBBY / CONTINUE RUN (LiftVote remote)
 	  Falling -> Crashed     missed: down, and everyone in it dies
-	  Descending carrying on from the lift after the maze: down to Layer 2 first (the title: DeepClient)
+	  Descending carrying on from the lift before Layer 2: down to it first (the title: DeepClient)
 	  Open       carrying on: the rear gates are open
 	Anyone who dies, bleeds out or leaves stops counting at once, at every stage.
 ]]
@@ -43,6 +43,7 @@ local KILLED_BY = "the lift"
 local ElevatorService = {}
 local kit = ServerStorage:WaitForChild("StationKit")
 local shared = ReplicatedStorage:WaitForChild("StationKit")
+local CompanyMark = require(ServerScriptService:WaitForChild("CompanyMark"))
 local FLIP = CFrame.Angles(0, math.pi, 0)
 local CAB = CFrame.new(0, 0, -30) -- the middle of the cab's floor, in the room (entrance at +Z, exit at -Z)
 
@@ -171,6 +172,9 @@ local function buildLift(m, at)
 	lift.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	CollectionService:AddTag(lift, "ExtractionLift")
 	lift.Parent = m
+	for _, side in ipairs({ -1, 1 }) do -- (inside, on both walls)
+		CompanyMark.at(lift, cab * CFrame.new(side * 7.46, 1.8, 0) * CFrame.Angles(0, -side * math.pi / 2, 0), 4, 1.4)
+	end
 	return lift, front, rear
 end
 

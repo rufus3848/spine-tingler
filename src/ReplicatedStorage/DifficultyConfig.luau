@@ -27,6 +27,9 @@
 	  detection     how far monsters notice / see / sense you
 	  rewards       what the run pays: XP on death, and the money the ore you deposit sells for (each
 	                piece is worth more, making up for the fewer pieces: a run's ore money is x this overall)
+
+	THE RAMP: every run starts easier than its tier and gets harder each time the team rides a lift and
+	carries on (RAMP below, x the tier's own numbers; QuotaService counts the lifts: attribute "QuotaStreak").
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -70,6 +73,16 @@ DifficultyConfig.TIERS = {
 	},
 }
 
+-- THE RAMP: monsters start gentle and get a bit worse after every lift the team carries on from, on every tier.
+-- start = x the tier's number before the first lift, step = added per lift, max = it stops getting worse here.
+-- (Normal plays like its full self after the third lift, then goes past it.) Anything not listed never changes.
+DifficultyConfig.RAMP = {
+	spawn = { start = 0.7, step = 0.1, max = 1.4 },
+	damage = { start = 0.75, step = 0.08, max = 1.3 },
+	speed = { start = 0.92, step = 0.025, max = 1.1 },
+	detection = { start = 0.85, step = 0.05, max = 1.25 },
+}
+
 -- floors and caps, so no tier becomes impossible
 DifficultyConfig.MAX_CHANCE = 0.95 -- a spawn chance never goes above this (something always stays left to luck)
 DifficultyConfig.SPEED_CAP = 38 -- studs/s (= the player's sprint): a monster is never sped up past a sprinting
@@ -98,9 +111,18 @@ function DifficultyConfig.get(id)
 	return DifficultyConfig.byId[id]
 end
 
--- one multiplier of the tier now (1 if the key is unknown)
+-- how much of the ramp is on after `lifts` lifts (nil = this run, now): what the tier's number is multiplied by
+function DifficultyConfig.ramp(key, lifts)
+	local r = DifficultyConfig.RAMP[key]
+	if not r then
+		return 1
+	end
+	return math.min(r.start + r.step * (lifts or ReplicatedStorage:GetAttribute("QuotaStreak") or 0), r.max)
+end
+
+-- one multiplier of the tier now, with the ramp (1 if the key is unknown)
 function DifficultyConfig.mult(key)
-	return DifficultyConfig.current().mult[key] or 1
+	return (DifficultyConfig.current().mult[key] or 1) * DifficultyConfig.ramp(key)
 end
 
 -- "  ■■■□□" style challenge indicator

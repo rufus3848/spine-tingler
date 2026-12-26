@@ -10,12 +10,12 @@
 	Commands:
 	  "Cave"  sends you straight to the next stretch of caves (TombGenerator builds
 	          the rooms up to it first, so it can take a few seconds)
-	  "Room100" sends you to room 100 (just before the first Singing Cultist stretch;
-	          only works while room 100 hasn't been left behind and deleted)
+	  "Room100" sends you to room 101 (behind the first lift, just before the first Singing Cultist stretch;
+	          only works while room 101 hasn't been left behind and deleted)
 	  "Cave2"  sends you to room 150, the start of the second stretch of caves (where the
 	          Angered Demon lives; same rule: only while room 150 still exists)
-	  "Maze"   sends you to the Stone Maze (right after the first lift)
-	  "Deep"   sends you to Layer 2: Entrance (room 203, by the lift)
+	  "Maze"   sends you to the Stone Maze (right after the second lift)
+	  "Deep"   sends you to Layer 2: Entrance (room 251, by the lift)
 	  "DeepFace" puts you in front of the next stone face still asleep there; "DeepHurry" cuts the countdown to 10 s
 	  "Cultist" puts you in front of the Singing Cultist (walking you to the room of the next statue first
 	          if none stands yet; CultistAI). Stand still and look at it: it's only a statue while you're
@@ -62,7 +62,7 @@ local COMMANDS = {
 		teleport(plr)
 	end,
 	Room100 = function(plr)
-		teleport(plr, 100)
+		teleport(plr, 101)
 	end,
 	Cave2 = function(plr)
 		teleport(plr, 150)

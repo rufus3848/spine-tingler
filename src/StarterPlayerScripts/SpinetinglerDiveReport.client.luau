@@ -15,6 +15,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
+local Story = require(ReplicatedStorage:WaitForChild("StoryConfig"))
 local C, F = HorrorUI.Colors, HorrorUI.Fonts
 local make, label = HorrorUI.make, HorrorUI.label
 
@@ -67,6 +68,12 @@ local function show(report)
 	local title = label(box, head[1], F.title, 64, good and C.text or C.bloodBright, { Size = UDim2.new(1, 0, 0, 70), TextXAlignment = Enum.TextXAlignment.Center })
 	HorrorUI.glitch(title, 0.25)
 	local sub = label(box, "", F.techBold, 13, C.muted, { Position = UDim2.fromOffset(0, 72), Size = UDim2.new(1, 0, 0, 16), TextXAlignment = Enum.TextXAlignment.Center })
+
+	-- a word from the firm (StoryConfig)
+	local firm = Story.message(report.result, report.quota)
+	if firm then
+		label(box, Story.COMPANY .. ":  \"" .. firm .. "\"", F.body, 18, C.text, { Position = UDim2.fromOffset(-120, -34), Size = UDim2.new(1, 240, 0, 24), TextXAlignment = Enum.TextXAlignment.Center })
+	end
 
 	-- the haul against the quota
 	local y = 104
@@ -178,7 +185,7 @@ local function show(report)
 			buttons[id] = { button = b, stroke = stroke, count = count, pad = pad }
 		end
 		option("return", 0, "RETURN HOME", "LEAVE NOW: PAID FOR OBJECTIVES, VALUABLES AND PHOTOGRAPHS.  [X]", Enum.KeyCode.ButtonX)
-		option("continue", 0.5, "CONTINUE RUN", ("NEXT QUOTA: %s.  ALREADY IN: %s.  UNSOLD ON THE TEAM: %s.  YOU KEEP WHAT YOU CARRY.  [Y]"):format(money(report.next), money(report.over), money(report.carried)), Enum.KeyCode.ButtonY)
+		option("continue", 0.5, "CONTINUE RUN", ("IT GETS HARDER.  NEXT QUOTA: %s.  ALREADY IN: %s.  UNSOLD ON THE TEAM: %s.  YOU KEEP WHAT YOU CARRY.  [Y]"):format(money(report.next), money(report.over), money(report.carried)), Enum.KeyCode.ButtonY)
 		table.insert(conns, UserInputService.InputBegan:Connect(function(input)
 			for id, b in pairs(buttons) do
 				if input.KeyCode == b.pad then

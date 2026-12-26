@@ -284,7 +284,22 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   The flashlight is off while UIState is Staging (SpinetinglerFlashlight).
 - Roblox class name gotcha: it's `EqualizerSoundEffect` (not EqualizerEffect); a wrong class name kills the screen.
 
+## The story: Harrow & Vale (26 Dec 2026)
+- The players are recovery crew 14 for a London auction house that secretly sells what lies under Paris; the quota is what buyers already paid.
+  Client LOT 0 wants the five faces woken and the well opened, and is what's at the bottom of it. Crew 13 worked that out in their notes.
+- ALL WORDS are in `ReplicatedStorage.StoryConfig` (company, notices, lift/results messages, crew 13's NOTES by room), except the cutscene's lines, in SHOTS
+  at the top of `ReplicatedStorage.StoryCutscene` (camera, words, sounds per shot).
+- The cutscene plays on each client under StagingClient's black before the headquarters show; skip = button / SPACE / B, each player for themselves. Sets are built
+  at ORIGIN, far from everything, and removed after. Its tomb and cave meshes come from `ReplicatedStorage.StoryKit`, cloned at server start by `StoryKit` (Script).
+- Owner's rules: no monster is ever seen in it (the old Brute shot looked bad; now the candles go out one by one), and it must be obvious it's the Paris catacombs.
+- `ServerScriptService.CompanyMark`: `.on(model, cf, w, h)` stencils PROPERTY OF HARROW & VALE on whatever surface is in front of cf (waits until the model is in the
+  Workspace), `.at` puts it exactly at cf. Headquarters collision boxes of turned crates are turned the other way from the crates you see: use `.at` there.
+- Crew 13's pages: `ExpeditionProps` puts them down, `CrewNoteClient` shows them (prompt attribute `CrewNote`).
+- To look at a set: on the Client, `require(ReplicatedStorage.StoryCutscene).build(folder)`, then aim the camera at it. If all 3D is grey, Studio's viewport stopped drawing: restart the playtest.
+
 ## Difficulty (17 Dec 2026)
+- THE RAMP (26 Dec 2026): `DifficultyConfig.RAMP` multiplies the tier's spawn, damage, speed and detection: gentle until the first lift, worse after every lift the team
+  carries on from (`QuotaStreak`), up to a max. Already inside `DifficultyConfig.mult`: never apply it again.
 - Five tiers, picked by the HOST (whoever started the lobby) on the Paris street: Story, Normal, Hard, Nightmare, Hell.
   Every number is in `ReplicatedStorage.DifficultyConfig` (TIERS: name, blurb, colour, `pips` challenge indicator, `mult`
   table: spawn, damage, staminaMax, staminaRegen, staminaDrain, speed, healing, resources, detection, rewards; plus
@@ -324,12 +339,12 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
   Mimic chase 15.21, stamina 80 max; Hard: regen 0.9/s, revive 45 HP, Scout 108, Brawler guard intact.
 
 ## The run: coffins, chutes, lifts, quota (18 Dec 2026; replaced the boreholes and the 3-dive loop)
-- Rooms: tombs 1-49, caves 50-99, tombs 100-149, caves 150-199, **200 lift, 201 maze, 202 lift, 203 Layer 2: Entrance**, then
-  tombs/caves with a lift every 200 (400, 600...). All of it comes from `Biomes` (isCave, isCaveEnd, isExtraction, stretch).
+- Rooms (since 26 Dec 2026: a lift after every TWO biomes, owner's request): tombs 1-49, caves 50-99, **LIFT 100**, tombs 101-149, caves 150-199,
+  **LIFT 200**, maze 201, tombs 202-249, **LIFT 250**, Layer 2: Entrance 251, one tomb room 252 (the team lands there), caves 253-299, **LIFT 300**, then every 100. All of it comes from `Biomes` (isCave, isCaveEnd, isExtraction, stretch).
   A RUN = one server from the street to the end (no teleports between dives, no MemoryStore quota any more).
 - Every number is in `QuotaConfig` (quota share, LOOT, RARITIES, COFFIN, CHUTE, LIFT, SHOP). Ore is in Studio-only OreConfig.
   The quota is COMPUTED: `quotaFor` = share x `expected()` (coffins x pieces x value + ore the satchels can hold) x difficulty,
-  so changing loot or ore changes it. Solo Normal, rooms 1-200: 2280. The maze has nothing to earn: that quota is small
+  so changing loot or ore changes it. Solo Normal, rooms 1-100: 830. (Old, now unused:) a stretch with nothing to earn gets a small quota
   and what is over / carried counts towards it.
 - Sales pay FUNDS at once (Economy) and call `QuotaService.earned(plr, amount)`. Surplus carries to the next quota.
   ReplicatedStorage attributes QuotaIndex/Target/Haul/Streak/Lift, DiveResult, AllDeadCountdown, LiftFell; player RunEarned, Extracted.
@@ -351,7 +366,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Not in the repo: `ServerStorage.StationKit` {CoffinStone, CoffinWood, CoffinIron, Lift, Room, Chute, OreKit},
   `ReplicatedStorage.StationKit` {Loot* x10, Tile}. Blender sources + README in `assets/ExtractionOverhaul`. Kit fronts face -Z.
 - Uploaded sheets over 1024 px are stored smaller: the icon sheet's cell is 204.8, not 256.
-- Testing solo: `AdminTeleportToCave:Invoke(p, 27 / 99 / 200 / 202)` (or admin menu, key P). Two E prompts near each other: aim the
+- Testing solo: `AdminTeleportToCave:Invoke(p, 27 / 99 / 100 / 200 / 250)` (or admin menu, key P). Two E prompts near each other: aim the
   camera at the one you want before InputHoldBegin. `LootTools.loot(id, value, cf).Parent = Backpack` makes loot.
   Playtests in Studio use and SAVE the tester's real profile (money, XP).
 - Shop (gear bench on the street, StagingService HANDLERS.buy -> `ShopService.buy`, SHOP tab in StagingClient): spends
@@ -450,7 +465,7 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - The room carries `MazeOpen` (G*G string of "1"/"0",
   index (j-1)*G+i: walkable cell or not), `MazeCells` and `MazePitch` for monsters. Room 199 is forced to exit
   north so the block can't overlap earlier rooms (the path never heads south). The way in lines up with
-  200's doorway (the lift); the way out is a plain, unmarked gap in the far wall, and room 202 (the second lift)
+  200's doorway (the lift); the way out is a plain, unmarked gap in the far wall, and room 202 (a tomb)
   is placed on it through the room entry's `nextC`. Big rooms carry `half` (room table) and `Half`/`Center`
   attributes; `clearItemsIn`/`roomIndexAt` use them. The maze has no `ExitPos`, so
   SpinetinglerExitMarker shows nothing there (it also hides itself whenever the room's `Biome` is "Maze").
@@ -484,13 +499,13 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Model attributes: `Form`, `Action`, `T0`, `Limbs`, `WindLimb`/`WindTime`, `TargetUserId`.
 - Admin menu: "Spawn the Mimic (maze)" (`ServerStorage.AdminSpawnMimic:Invoke(player)`, made by MimicAI).
 
-## Layer 2: Entrance (the Deep Catacombs in the code; room 203, 23 Dec 2026)
+## Layer 2: Entrance (the Deep Catacombs in the code; room 251 since 26 Dec 2026)
 - **The mansion and the Sakasama were removed on 24 Dec 2026 (owner's request)** from the place and `src/`; Layer 2 took their place and everything after moved up a room.
   Last versions: commit 288d717, place version 398; Blender sources still in `assets/MansionKit`, `assets/SakasamaRedesign`. The `Hiding` checks left in other scripts are harmless: nothing sets it now.
 - Players see "LAYER 2: ENTRANCE" (the lift title, `RoomType`, the Entity Index): this is the first part of Layer 2.
-- `Biomes.DEEP_AT` = 203, right behind the second lift (202), which is right behind the maze (201); tombs go on at 204. **No entity but Asper may be in it (owner's decision)**:
+- `Biomes.DEEP_AT` = 251, right behind the third lift (250; the room before it must always be a lift); 252 is a tomb room, caves from 253. **No entity but Asper may be in it (owner's decision)**:
   `ONLY.Catacombs = { Asper = true }`. The tombs below it start 175 studs down (`DeepCatacombs.BELOW`) so not even the Brute's heartbeat (160) carries up.
-  BruteAI does nothing at rooms 203-206: overdue, it used to burst out on whoever climbed down first.
+  BruteAI does nothing at rooms 251-254: overdue, it used to burst out on whoever climbed down first.
 - One seed, no stored map. `DeepLayout` (pure maths: junctions, passages, walls, floor heights, `surface()`) and `DeepDress` (what stands where)
   give the same answer on the server and every screen. The server builds only invisible collision round players; `DeepClient` draws the meshes
   (`ReplicatedStorage.DeepKit`, place file only) and pools them. Change either module and both sides change: never fork them.
@@ -529,10 +544,10 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 
 ## Back to the headquarters after the well (24 Dec 2026, owner's request)
 - **No hoists**: the friend's extraction hoists (leave from any room) were removed; you can only leave at a lift or here. The model is in `ServerStorage.RemovedProps.PropHoist`, the code in commit dc083c3.
-- Everybody alive down the well > TombGenerator's descend puts them in 204 > `ServerStorage.PlayReturn` (IntroCutscene) > a SECOND headquarters 600 studs above Layer 2 (built when
-  the well opens, removed after) > READY = the jump into 204, or LEAVE FOR THE LOBBY = `ExtractionService.goHome` (paid like the lift's RETURN HOME, body removed, lobby after PAID_WAIT).
+- Everybody alive down the well > TombGenerator's descend puts them in 252 > `ServerStorage.PlayReturn` (IntroCutscene) > a SECOND headquarters 600 studs above Layer 2 (built when
+  the well opens, removed after) > READY = the jump into 252, or LEAVE FOR THE LOBBY = `ExtractionService.goHome` (paid like the lift's RETURN HOME, body removed, lobby after PAID_WAIT).
 - Same StagingService, phase Closed > Open once more (`again`): class, difficulty, equipment and quota stay as they are; no second coffin. ReplicatedStorage `StagingAgain` = it's this one.
-- Downed in the well: back on their feet up there (SpinetinglerRevive, on InStaging). The dead stay dead and spectate. If anything breaks they simply carry on in 204.
+- Downed in the well: back on their feet up there (SpinetinglerRevive, on InStaging). The dead stay dead and spectate. If anything breaks they simply carry on in 252.
 - Playtest it with test players (StudioTestService): leaving really pays the profile.
 
 ## Asper (Layer 2, 23 Dec 2026)

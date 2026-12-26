@@ -2431,7 +2431,7 @@ end
 -- them across some corridors, and oil lamps hang on the walls. Without ServerStorage.MazeKit the blocks
 -- themselves show (the old plain brick), so the maze still works.
 -- You come in through one doorway in the near wall. The way out is a plain, unmarked gap
--- somewhere in the far wall, well away from the way in, into room 202 (the second lift).
+-- somewhere in the far wall, well away from the way in, into room 202 (the tombs go on from there).
 -- No planks, syringes or other monsters in here.
 local MAZE_TAG = "MazeWall"
 local MAZE_OUTER = MAZE_SIZE * CELL -- outside size of the maze (studs)
@@ -3760,7 +3760,8 @@ local function generateNext()
 	local extraction = Biomes.isExtraction(lastIndex + 1)
 	local deep = isTunnel(lastIndex + 1)
 	local catacombs = Biomes.isDeep(lastIndex + 1)
-	if prev and #plan == 0 and not deep and not maze and not extraction and not catacombs then
+	-- (the room after the maze or Layer 2 is always a plain one: a tight passage is no place to come out, or land, in)
+	if prev and #plan == 0 and not deep and not maze and not extraction and not catacombs and not prev.maze and not prev.catacombs then
 		planStructure(prev)
 		-- (a passage run or hall that wouldn't finish before the caves, the maze or a lift
 		-- begin isn't started: its last rooms would be built as brick rooms inside them)

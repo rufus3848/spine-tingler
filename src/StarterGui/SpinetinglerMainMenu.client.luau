@@ -163,6 +163,9 @@ local LOADING_LINES = {
 	"The planks won't hold it for long.",
 	"Listen for your heartbeat.",
 	"Some passages are too tight to stand up in. Not for it.",
+	"Everything down there is the property of Harrow & Vale.",
+	"Crew 13's contract is closed.",
+	"Never put anything back.",
 }
 local SEGMENTS = 32
 

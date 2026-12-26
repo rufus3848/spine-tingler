@@ -32,6 +32,8 @@ local ClassAvatar = require(ReplicatedStorage:WaitForChild("ClassAvatar"))
 local EquipmentConfig = require(ReplicatedStorage:WaitForChild("EquipmentConfig"))
 local ObjectiveConfig = require(ReplicatedStorage:WaitForChild("ObjectiveConfig"))
 local HorrorUI = require(ReplicatedStorage:WaitForChild("HorrorUI"))
+local Story = require(ReplicatedStorage:WaitForChild("StoryConfig"))
+local CompanyMark = require(ServerScriptService:WaitForChild("CompanyMark"))
 
 --// CONFIG ------------------------------------------------------
 -- the lights: { range, brightness, colour, cone in degrees (nil = shines all round), shadows }
@@ -269,7 +271,31 @@ function HeadquartersBuilder.build(m, hole, _holeHalf, helpers)
 		text(card, "Name", def.name, 0.37, 0.17, 33, F.title, C.text, CENTRE)
 		text(card, "Desc", def.desc, 0.55, 0.17, 21, F.body, C.muted, { TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Top })
 		text(card, "Goal", def.goal, 0.72, 0.13, 19, F.techBold, C.text, CENTRE)
-		text(card, "Pay", ("%s   £%d EACH"):format(ObjectiveConfig.LEVELS[def.level], ObjectiveConfig.REWARD[def.level]), 0.87, 0.1, 21, F.techBold, C.bloodBright, CENTRE)
+		text(card, "Pay", ("%s   £%d EACH"):format(ObjectiveConfig.LEVELS[def.level], ObjectiveConfig.REWARD[def.level]), 0.84, 0.08, 21, F.techBold, C.bloodBright, CENTRE)
+		text(card, "Client", "CLIENT: " .. Story.client(def.id), 0.92, 0.06, 17, F.tech, C.muted, CENTRE)
+	end
+
+	-- F. whose hall it is (StoryConfig): the firm's name over the team screen, notices either side of the way in,
+	--    its stencil on the crates
+	local firm = station("Firm")
+	local over = screen(firm, "Name", at("Roster") * CFrame.new(0, 6, -0.05), 14, 2.6)
+	text(over, "Company", Story.COMPANY, 0, 0.72, 108, F.title, C.text, CENTRE)
+	text(over, "Trade", Story.TRADE, 0.74, 0.22, 24, F.techBold, C.text, CENTRE)
+	for _, n in ipairs({ { "rules", -14.5 }, { "crews", 14.5 } }) do
+		local words = Story.NOTICES[n[1]]
+		local paper = screen(firm, "Notice_" .. n[1], base * CFrame.new(n[2], 7, 61.94), 4.4, 5.4, 70)
+		paper.LightInfluence, paper.Brightness = 0.6, 1 -- (that wall is nearly black)
+		local sheet = Instance.new("Frame")
+		sheet.Name, sheet.Size, sheet.BorderSizePixel, sheet.BackgroundColor3 = "Paper", UDim2.fromScale(1, 1), 0, Color3.fromRGB(176, 163, 134)
+		sheet.Parent = paper
+		local ink = Color3.fromRGB(38, 30, 25)
+		text(sheet, "Firm", Story.COMPANY, 0.04, 0.08, 22, F.title, ink, CENTRE)
+		text(sheet, "Head", words[1], 0.13, 0.13, 38, F.title, ink, CENTRE)
+		text(sheet, "Words", words[2], 0.3, 0.66, 24, F.body, ink, { TextYAlignment = Enum.TextYAlignment.Top, Position = UDim2.fromScale(0.09, 0.3), Size = UDim2.fromScale(0.82, 0.66) })
+	end
+	for _, c in ipairs({ { 28.4, 0.84, 3.6, 22, -90, 1.05 }, { -28, 0.88, 7.4, 30, 90, 1.1 }, { 11, 1.2, -30, 12, 0, 1.5 } }) do -- (x, y, z, turn, seen from, half its width)
+		-- (the crates' collision boxes are turned the other way from the crates you see: go by the ones you see)
+		CompanyMark.at(walls, base * CFrame.new(c[1], c[2], c[3]) * CFrame.Angles(0, math.rad(c[5] + c[4]), 0) * CFrame.new(0, 0, c[6]), 1.7, 0.7)
 	end
 
 	--// THE STAGING AREA ---------------------------------------------

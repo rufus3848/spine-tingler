@@ -4,20 +4,25 @@
 
 	THE TOMBS AND CAVES: catacombs and dirt tunnels take turns, CAVE_STRETCH rooms each (isCave).
 
-	THE EXTRACTION ROOMS: after each major biome (the tombs and caves, then the maze, then
-	tombs and caves again every EXTRACT_EVERY rooms) there is one room with an old mine lift
+	THE EXTRACTION ROOMS: after every TWO biomes there is one room with an old mine lift
 	(ElevatorService). It's the only way on. No monster may enter it.
+	  1-49 tombs, 50-99 caves, LIFT 100
+	  101-149 tombs, 150-199 caves, LIFT 200
+	  201 the Stone Maze, 202-249 tombs, LIFT 250
+	  251 Layer 2: Entrance, 252-299 caves, LIFT 300
+	  then tombs and caves with a lift every EXTRACT_EVERY rooms (400, 500...)
+	Each lift the team carries on from makes everything a bit harder (DifficultyConfig.RAMP).
 
-	THE STONE MAZE: the room after the first lift is one huge stone-brick maze (TombGenerator builds it,
-	3 x 3 normal rooms in size). Its way out leads to the second lift.
+	THE STONE MAZE: the room after the second lift is one huge stone-brick maze (TombGenerator builds it,
+	3 x 3 normal rooms in size). Its way out leads into the tombs.
 	Only the Wall Crawler and the Mimic hunt in it. Every other monster script asks
 	`Biomes.allows("<Monster>", roomNumber)` (or `isMaze`) before it spawns, targets a player
 	or walks somewhere, so nothing else ever turns up in the maze, even from timers or
 	random picks. The other monsters keep working everywhere else.
 
-	LAYER 2: ENTRANCE (the Deep Catacombs in the code): the room behind the lift after the maze. Endless quarry tunnels under Paris
+	LAYER 2: ENTRANCE (the Deep Catacombs in the code): the room behind the third lift. Endless quarry tunnels under Paris
 	(DeepCatacombs builds them, DeepLayout plans them), one "room" in the room count however far anyone walks. Only
-	Asper (AsperAI) is down there; no other monster may enter it. A ladder leads on to the tombs after it.
+	Asper (AsperAI) is down there; no other monster may enter it. Its well leads on to one tomb room, then the caves.
 ]]
 
 local Biomes = {}
@@ -25,12 +30,12 @@ local Biomes = {}
 --// CONFIG ------------------------------------------------------
 Biomes.CAVE_STRETCH = 50 -- catacombs and caves take turns, this many rooms each (1-49 catacombs, 50-99 caves...)
 
-Biomes.EXTRACT_EVERY = 200 -- a lift at the end of every stretch of tombs and caves this long (rooms 200, 400, 600...)
+Biomes.EXTRACT_EVERY = 100 -- a lift after every two biomes: tombs + caves (rooms 100, 200, 300...)
 
-Biomes.MAZE_FROM = 201 -- the maze's room number (right after the first lift)
+Biomes.MAZE_FROM = 201 -- the maze's room number (right after the second lift)
 Biomes.MAZE_TO = 201 -- (the maze is one big room)
 
-Biomes.DEEP_AT = 203 -- Layer 2: Entrance (the Deep Catacombs): right behind the second lift, which is right behind the maze
+Biomes.DEEP_AT = 251 -- Layer 2: Entrance (the Deep Catacombs). The room before it is always a lift (the ride down to it)
 
 -- the only monsters allowed inside each biome (biomes not listed here allow every monster)
 Biomes.ONLY = {
@@ -46,7 +51,7 @@ end
 
 -- an extraction room (the lift)?
 function Biomes.isExtraction(idx)
-	return typeof(idx) == "number" and idx > 0 and (idx % Biomes.EXTRACT_EVERY == 0 or idx == Biomes.MAZE_TO + 1)
+	return typeof(idx) == "number" and idx > 0 and (idx % Biomes.EXTRACT_EVERY == 0 or idx == Biomes.DEEP_AT - 1)
 end
 
 -- the Deep Catacombs?
@@ -60,8 +65,9 @@ function Biomes.of(idx)
 end
 
 -- is room `idx` in a stretch of caves (dirt tunnels)? The only place ore grows.
+-- (never the room right after Layer 2: the whole team lands in it side by side, and a tunnel is too narrow for that)
 function Biomes.isCave(idx)
-	return Biomes.of(idx) == "Tomb" and math.floor(idx / Biomes.CAVE_STRETCH) % 2 == 1
+	return Biomes.of(idx) == "Tomb" and idx ~= Biomes.DEEP_AT + 1 and math.floor(idx / Biomes.CAVE_STRETCH) % 2 == 1
 end
 
 -- the last room of a stretch of caves (where the ore machine stands)
@@ -131,9 +137,9 @@ function Biomes.closedRoomAt(monster, pos)
 end
 
 -- self-check: where everything is
-assert(Biomes.isExtraction(200) and Biomes.isExtraction(202) and Biomes.isExtraction(400) and not Biomes.isExtraction(203), "lifts")
-assert(Biomes.isCaveEnd(99) and Biomes.isCaveEnd(199) and not Biomes.isCave(200) and not Biomes.isCave(204), "caves")
-assert(Biomes.of(203) == "Catacombs" and Biomes.of(204) == "Tomb" and Biomes.of(202) == "Extraction" and not Biomes.allows("Brute", 203), "deep catacombs")
-assert(select(2, Biomes.stretch(1)) == 200 and Biomes.stretch(202) == 201 and Biomes.stretch(203) == 203, "stretches")
+assert(Biomes.isExtraction(100) and Biomes.isExtraction(200) and Biomes.isExtraction(250) and Biomes.isExtraction(300) and not Biomes.isExtraction(202), "lifts")
+assert(Biomes.isCaveEnd(99) and Biomes.isCaveEnd(199) and Biomes.isCaveEnd(299) and not Biomes.isCave(202) and not Biomes.isCave(252) and Biomes.isCave(253), "caves")
+assert(Biomes.of(251) == "Catacombs" and Biomes.of(252) == "Tomb" and Biomes.of(250) == "Extraction" and not Biomes.allows("Brute", 251), "deep catacombs")
+assert(select(2, Biomes.stretch(1)) == 100 and Biomes.stretch(250) == 201 and Biomes.stretch(251) == 251, "stretches")
 
 return Biomes

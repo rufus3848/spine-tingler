@@ -23,6 +23,7 @@ local QuotaConfig = require(ReplicatedStorage:WaitForChild("QuotaConfig"))
 local Difficulty = require(ReplicatedStorage:WaitForChild("DifficultyConfig"))
 local LootTools = require(ServerScriptService:WaitForChild("LootTools"))
 local QuotaService = require(ServerScriptService:WaitForChild("QuotaService"))
+local CompanyMark = require(ServerScriptService:WaitForChild("CompanyMark"))
 
 local CONFIG = QuotaConfig.CHUTE
 local SWALLOW = 2.0 -- seconds after the button: the tray is empty (the flap has shut behind them)
@@ -203,6 +204,7 @@ function ChuteService.build(parent, cf)
 	m.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	CollectionService:AddTag(m, "RecoveryChute")
 	m.Parent = parent
+	CompanyMark.on(m, cf * CFrame.new(0, 5.2, -8) * CFrame.Angles(0, math.pi, 0), 2.4, 0.9)
 	return m
 end
 ChuteService._test = setmetatable({}, { __mode = "k" }) -- (Studio tests press the button through this: StationDebug)
