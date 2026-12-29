@@ -81,7 +81,7 @@ local remote = ReplicatedStorage:FindFirstChild("StagingAction") or Instance.new
 remote.Name = "StagingAction"
 remote.Parent = ReplicatedStorage
 
-local phase = "Idle" -- Idle -> Open -> AllReady -> Closed (-> Open again, once: back from Layer 2)
+local phase = "Idle" -- Idle -> Open -> AllReady -> Closed (-> Open again: back from a lift or Layer 2)
 local again = false -- the second time: the run is on, so classes, difficulty, equipment and the quota stay as they are
 local area = nil -- { spawns = { Vector3 }, centre = CFrame, half = Vector3, face = Vector3 } from HeadquartersBuilder
 local members = {} -- [player] = { char = Model?, ready = bool, picked = bool }
@@ -456,6 +456,11 @@ end
 
 -- someone who got down Layer 2's well after the others (does nothing once the area has closed)
 StagingService.join = add
+
+-- a dead player is on their way back (ElevatorService): hold the start for them like for anyone still loading
+function StagingService.expect(plr)
+	joinedAt[plr] = os.clock()
+end
 
 -- is a player on the street right now? (for other scripts)
 function StagingService.isStaging(plr)

@@ -121,6 +121,8 @@ function QuotaService.note(plr, kind, a, b, c)
 	local s = statsFor(plr)
 	if kind == "death" then
 		s.diedBy, s.diedRoom, s.lost = a, b, c or 0
+	elseif kind == "back" then
+		s.diedBy, s.diedRoom = nil, nil -- (given a new body at a lift: ElevatorService)
 	elseif kind == "paid" then
 		s.paid = a -- (what they were paid for getting out: ExtractionService)
 	elseif kind == "revive" then

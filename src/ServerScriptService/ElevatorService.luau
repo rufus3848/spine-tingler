@@ -17,6 +17,7 @@
 	  Verdict    the quota is checked (QuotaService.evaluate)
 	  Ascending -> Arrived   met: up, then the results with RETURN TO LOBBY / CONTINUE RUN (LiftVote remote)
 	  Falling -> Crashed     missed: down, and everyone in it dies
+	  Returned   carrying on: everybody is up in the headquarters (the dead too, in new bodies) until they jump back into the cab
 	  Descending carrying on from the lift before Layer 2: down to it first (the title: DeepClient)
 	  Open       carrying on: the rear gates are open
 	Anyone who dies, bleeds out or leaves stops counting at once, at every stage.
@@ -36,9 +37,12 @@ local ChuteService = require(ServerScriptService:WaitForChild("ChuteService"))
 local LootTools = require(ServerScriptService:WaitForChild("LootTools"))
 local ExtractionService = require(ServerScriptService:WaitForChild("ExtractionService"))
 local Profile = require(ServerScriptService:WaitForChild("PlayerProfile"))
+local ClassService = require(ServerScriptService:WaitForChild("ClassService"))
+local StagingService = require(ServerScriptService:WaitForChild("StagingService"))
 
 local TIME = QuotaConfig.LIFT
 local KILLED_BY = "the lift"
+local HEADQUARTERS_UP = 600 -- studs above the lift the headquarters stands when the team carries on (well clear of everything)
 
 local ElevatorService = {}
 local kit = ServerStorage:WaitForChild("StationKit")
@@ -327,6 +331,58 @@ local function killAll(cab)
 	end
 end
 
+-- a dead player back in the run, in a new body. It appears in the cab; their loading screen then sends them up to the others
+local function newBody(plr)
+	plr:SetAttribute("Respawned", true) -- (SpinetinglerProgress: the same run, so no XP twice for the same rooms)
+	plr:SetAttribute("PermaDead", nil)
+	QuotaService.note(plr, "back")
+	local old = plr.Character
+	plr.Character = nil
+	if old then
+		old:Destroy()
+	end
+	ClassService.spawn(plr)
+end
+
+-- CONTINUE RUN: everybody goes back to the headquarters, the dead too, and jumps in again, landing in this cab
+-- (IntroCutscene's PlayReturn). Comes back when they're down, or at once if it can't be done.
+local function backToHeadquarters(lift, cab)
+	local back = ServerStorage:FindFirstChild("PlayReturn")
+	if not back then
+		return
+	end
+	setState(lift, "Returned")
+	local list, dead = {}, {}
+	for _, s in ipairs(survivors()) do
+		table.insert(list, s.plr)
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr:GetAttribute("PermaDead") and not plr:GetAttribute("Extracted") then
+			table.insert(dead, plr)
+			StagingService.expect(plr)
+		end
+	end
+	task.spawn(function()
+		-- (not before the headquarters is open: that's when a loading screen that finishes puts its player up there)
+		local t0 = os.clock()
+		while ReplicatedStorage:GetAttribute("StagingState") ~= "Open" and os.clock() - t0 < 15 do
+			task.wait(0.1)
+		end
+		for _, plr in ipairs(dead) do
+			if plr.Parent == Players and plr:GetAttribute("PermaDead") then
+				task.spawn(newBody, plr)
+			end
+		end
+	end)
+	pcall(back.Invoke, back, list, cab * CFrame.new(0, 3.2, 0), cab.Position + Vector3.new(0, HEADQUARTERS_UP, 0))
+	for _, s in ipairs(survivors()) do
+		if s.hum.Health > 0 then
+			s.hum.Health = s.hum.MaxHealth -- (everybody starts afresh, not only the ones with new bodies)
+		end
+	end
+	gather(cab)
+end
+
 local function run(model, lift, front, rear, cab, idx)
 	if not waitAboard(lift, cab, idx) then
 		return
@@ -384,6 +440,7 @@ local function run(model, lift, front, rear, cab, idx)
 	-- (from now on anyone new, or lost, is put in the cab: the way back is shut. TombGenerator reads it)
 	model:SetAttribute("Passed", cab * CFrame.new(0, 3.5, 2))
 	model:SetAttribute("ExitPos", model:GetAttribute("WayOut"))
+	backToHeadquarters(lift, cab)
 	if Biomes.isDeep(idx + 1) then
 		lift:SetAttribute("Deep", true) -- (LiftClient: it stops at the bottom, not the top)
 		setState(lift, "Descending")

@@ -353,6 +353,11 @@ task.spawn(function()
 		task.wait(0.2)
 	end
 	loadStatus.Text = ""
+	-- (back from the dead at a lift: the others are up in the headquarters, and the server is about to take us there)
+	local asked = os.clock()
+	while ReplicatedStorage:GetAttribute("StagingAgain") and not player:GetAttribute("InIntro") and os.clock() - asked < 5 do
+		task.wait(0.05)
+	end
 
 	-- The Paris staging area (StagingClient) or the intro cutscene (IntroCutsceneClient) is starting:
 	-- each puts up its own screen and takes over the camera and controls. This screen only goes once

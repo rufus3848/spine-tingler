@@ -50,6 +50,8 @@
 BACK FROM LAYER 2: ENTRANCE (ServerStorage's PlayReturn, called by DeepCatacombs once everybody alive is down the well): a
 second headquarters, high above the catacombs, the same READY and the same jump, which ends in the next room instead of Room 1.
 ReplicatedStorage attribute StagingAgain is set the whole time.
+AT EVERY LIFT the team carries on from it's the same (ElevatorService calls PlayReturn with a third argument, where the
+headquarters goes): they land back in the lift's cab, and StagingAgain is "lift".
 ]]
 
 local Players = game:GetService("Players")
@@ -85,6 +87,8 @@ local JUMP_STAGGER = 0.12 -- (AUTO_JUMP) seconds between one player's jump and t
 local JUMP_WAIT_LIMIT = 60 -- (AUTO_JUMP false) seconds after that: anyone who still hasn't pressed jump (AFK) is moved down (not jumped)
 local LAND_TIMEOUT = 7 -- seconds after a player's jump: not landed by then (stuck) = put down in Room 1
 local RETURN_HEIGHT = 600 -- studs above Layer 2 the second headquarters stands (well clear of everything)
+local LIFT_PAUSE = 2 -- seconds in the lift before they're taken up: the headquarters has to have reached every screen
+local LIFT_GAP = 2.2 -- studs between the players who land in the lift's cab (so six of them fit)
 local REVEAL_DELAY = 0.4 -- black pause at the bottom after the last player has landed
 
 -- The jump's shape (the client reads these, so change them only here)
@@ -323,7 +327,7 @@ end
 
 -- the second headquarters: its shaft goes nowhere (a hidden floor stops the fall behind the black screen)
 local backScene = nil
-local function buildReturn()
+local function buildReturn(at) -- at = the foot of its shaft (nothing = above Layer 2)
 	if backScene then
 		return
 	end
@@ -331,7 +335,7 @@ local function buildReturn()
 	if old then
 		old:Destroy() -- (Room 1's: long empty. The screens look for this name)
 	end
-	local top = ReplicatedStorage:GetAttribute("DeepOrigin") + up(RETURN_HEIGHT)
+	local top = at or ReplicatedStorage:GetAttribute("DeepOrigin") + up(RETURN_HEIGHT)
 	local m, hole, area = buildStreet(top.X, top.Z, top.Y)
 	part(m, "Catch", Vector3.new(60, 4, 60), CFrame.new(top - up(30)), Color3.new(), Enum.Material.Slate, { Transparency = 1, CastShadow = false })
 	area.coffins = {} -- (one coffin each a run)
@@ -734,7 +738,7 @@ local function perform(list)
 	local right = scene.face:Cross(Vector3.yAxis)
 	for i, e in ipairs(landed) do
 		local k = i - (#landed + 1) / 2
-		local spot = scene.land + right * k * 3.2 + scene.face * (i % 2 == 0 and 1.5 or 0)
+		local spot = scene.land + right * k * (scene.gap or 3.2) + scene.face * (i % 2 == 0 and 1.5 or 0)
 		releaseBody(e.plr, e.s, true)
 		e.hrp.AssemblyLinearVelocity = Vector3.zero
 		e.hrp.AssemblyAngularVelocity = Vector3.zero
@@ -771,27 +775,33 @@ local function playIntro(list)
 	return perform(list)
 end
 
--- back from Layer 2: Entrance. land = where in the next room they come out
+-- back from Layer 2: Entrance (once), or from a lift (every time). land = where they come out again;
+-- at = where the headquarters goes (lifts only)
 local returned = false
-local function playReturn(list, land)
+local function playReturn(list, land, at)
 	if ReplicatedStorage:GetAttribute("StagingAgain") then
 		for _, plr in ipairs(list) do -- (down the well after the others: up they come too, if there's still time)
 			StagingService.join(plr)
 		end
 		return true
 	end
-	if returned or not ENABLED then
+	if (returned and not at) or not ENABLED then
 		return false
 	end
-	returned = true
-	buildReturn()
+	returned = returned or not at
+	buildReturn(at)
 	scene = backScene
+	backScene = nil -- (the next one is built afresh)
+	if at then
+		scene.gap = LIFT_GAP
+		task.wait(LIFT_PAUSE)
+	end
 	local look = land.LookVector * Vector3.new(1, 0, 1)
 	scene.land, scene.face = land.Position, look.Magnitude > 0.1 and look.Unit or Vector3.new(0, 0, -1)
 	for _, name in ipairs({ "IntroT0", "IntroJumpOpen", "IntroJumpBy" }) do
 		ReplicatedStorage:SetAttribute(name, nil) -- (the screens wait for the new times)
 	end
-	ReplicatedStorage:SetAttribute("StagingAgain", true)
+	ReplicatedStorage:SetAttribute("StagingAgain", at and "lift" or true)
 	local ok = perform(list)
 	ReplicatedStorage:SetAttribute("StagingAgain", nil)
 	task.delay(5, scene.model.Destroy, scene.model)
@@ -808,8 +818,8 @@ end)
 local function callable(name, play)
 	local playFunction = Instance.new("BindableFunction")
 	playFunction.Name = name
-	playFunction.OnInvoke = function(list, land)
-		local ok, result = pcall(play, typeof(list) == "table" and list or {}, land)
+	playFunction.OnInvoke = function(list, land, at)
+		local ok, result = pcall(play, typeof(list) == "table" and list or {}, land, at)
 		if not ok then
 			ReplicatedStorage:SetAttribute("StagingAgain", nil)
 			warn("[Intro] the cutscene broke, starting the game anyway: " .. tostring(result))

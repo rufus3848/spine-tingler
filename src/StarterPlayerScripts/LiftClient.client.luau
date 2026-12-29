@@ -110,7 +110,7 @@ local function travel(state, t, deep)
 		return -v * (t - r / 2), -v
 	elseif state == "Open" and deep then
 		return -DROP, 0
-	elseif state == "Arrived" or state == "Home" or state == "Open" then
+	elseif state == "Arrived" or state == "Returned" or state == "Home" or state == "Open" then
 		return CLIMB, 0
 	elseif state == "Falling" or state == "Crashed" then
 		t = math.clamp(t, 0, TIME.descend)

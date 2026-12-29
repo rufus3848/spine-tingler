@@ -28,7 +28,7 @@ local paidTo = {} -- [player] = the room XP was already paid up to this run (rev
 
 local function onCharacter(plr, char)
 	-- a revived player carries on the same run; anyone else starts a new one
-	local revived = plr:GetAttribute("ReviveAt") ~= nil
+	local revived = plr:GetAttribute("ReviveAt") ~= nil or plr:GetAttribute("Respawned") == true -- (Respawned: ElevatorService)
 	if not revived then
 		runBest[plr] = 0
 		paidTo[plr] = 0

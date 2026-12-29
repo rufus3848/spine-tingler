@@ -550,6 +550,13 @@ Monster state is shared through attributes on the monster model (`State`, `Flash
 - Downed in the well: back on their feet up there (SpinetinglerRevive, on InStaging). The dead stay dead and spectate. If anything breaks they simply carry on in 252.
 - Playtest it with test players (StudioTestService): leaving really pays the profile.
 
+- AT EVERY LIFT TOO (29 Dec 2026, owner's request): CONTINUE RUN takes the whole team back to a headquarters 600 studs above the lift (`ElevatorService.backToHeadquarters` >
+  PlayReturn with a third argument), THE DEAD INCLUDED, and READY drops them back into the cab; then the gates open (or it goes down to Layer 2). Lift state `Returned`, StagingAgain = "lift".
+  The dead get a new body (`newBody`: clears `PermaDead`, sets `Respawned` so SpinetinglerProgress doesn't pay XP twice for the same rooms); their loading screen sends them up when it finishes,
+  and `StagingService.expect` holds the start for them. What they dropped stays where they died. Everybody is at full health afterwards. RETURN HOME is unchanged.
+- STUDIO AND THE REPO HAD DRIFTED APART on 29 Dec 2026: Studio lacked the 26 Dec work (story, Priest, a lift every two biomes) and had scripts the repo hasn't (BruteMoves, BrutePortal, AsperMotion,
+  AsperFlee, ScareStage...). This change was patched into both separately. Until they're merged, don't connect Rojo or copy whole files either way: it would wipe one side's work.
+
 ## Asper (Layer 2, 23 Dec 2026)
 - A creature's texture loads only once it's drawn (white until then): AsperClient draws Observer and Asper all but see-through on arrival (`Warming`).
 - Observers are 1.5 x their model (`RigScale` on the rig, OBSERVER.SIZE in AsperConfig: keep them equal), mostly come up before your eyes (AHEAD, SOLO_AHEAD),
